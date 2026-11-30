@@ -36,7 +36,7 @@
 //       relatório diário. Nunca inicia conversa nova por conta própria.
 // ============================================================================
 
-const VERSAO = "34.19.1";
+const VERSAO = "34.19.2";
 const SCHEMA_VERSAO = "33.5.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1715,7 +1715,7 @@ async function registrarSaidaTaxa(c, to) {
 // Telegram só no indispensável: assunto sério (atendente pedido, cancelamento, garantia, reclamação, pagamento),
 // falha que impede o atendimento e profissional que não responde. O resto (agendado, acompanhamento, pós-venda)
 // fica registrado no painel (Avisos e problemas), sem tocar no celular da equipe.
-const AVISOS_URGENTES = ["janela-todos:", "retorno:", "bloqueio:", "sem-confirmacao:", "limite:", "ia:", "cancel:", "humano:", "apoio:", "comprovante:", "semcat:", "semprest:", "balcao:",
+const AVISOS_URGENTES = ["prof-fora:", "prof-fora-30:", "janela-todos:", "retorno:", "bloqueio:", "sem-confirmacao:", "limite:", "ia:", "cancel:", "humano:", "apoio:", "comprovante:", "semcat:", "semprest:", "balcao:",
   "falha-consulta:", "falha-aceite:", "acomp-sem:", "sem-resposta:", "falha-cli:", "valor-incerto:", "desist:", "atraso:", "atrasadas:", "guia-humano:", "guia-ia-humano:", "reuniao", "promessa:", "prof-30:"];
 const AVISOS_SEMPRE = ["humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:", "guia-humano:", "promessa:", "prof-30:"];
 function avisoUrgente(c, chave) { return String(c.env.TELEGRAM_AVISOS || "").toLowerCase() === "todos" || AVISOS_URGENTES.some(p => String(chave || "").startsWith(p)); }
@@ -2787,7 +2787,8 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
   // Resposta do cliente a uma pergunta do profissional.
   if (consulta?.pergunta_pendente && d.resposta_para_profissional) {
     const r = await enviarAoPrestador(c, { consulta, caso, texto: `${primeiroNome(consulta.prestador_nome) || "Oi"}, o cliente respondeu: ${d.resposta_para_profissional} (caso ${caso.casoId})`, chave: "resp:" + chaveLote });
-    if (r.ok || r.agendado || r.guardada) { await atualizarConsulta(c, consulta.id, { pergunta_pendente: null }); return { texto: "Obrigado! Vou verificar e já te retorno.", fixa: true }; }
+    if (r.ok || r.agendado || r.guardada) {
+      if (r.guardada) await profissionalForaDaJanela(c, { caso, consulta, pessoa, oque: txt(d.resposta_para_profissional || d.fatos?.preferencia_horario || "recado do cliente", 200), chaveLote }); await atualizarConsulta(c, consulta.id, { pergunta_pendente: null }); return { texto: "Obrigado! Vou verificar e já te retorno.", fixa: true }; }
     await alertarEquipe(c, `Não foi possível repassar ao profissional a resposta do cliente (caso #${caso.casoId}): ${r.erro}`, "falha-resp:" + chaveLote, caso.casoId);
     return { texto: "Um momento, por favor.", fixa: true };
   }
@@ -2797,6 +2798,7 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
     const pergunta = d.resposta_para_profissional;
     const r = await enviarAoPrestador(c, { consulta, caso, texto: `${primeiroNome(consulta.prestador_nome) || "Oi"}, o cliente do caso ${caso.casoId} perguntou: ${pergunta}`, chave: "pergcli:" + chaveLote });
     if (r.ok || r.agendado || r.guardada) {
+      if (r.guardada) await profissionalForaDaJanela(c, { caso, consulta, pessoa, oque: txt(d.resposta_para_profissional || d.fatos?.preferencia_horario || "recado do cliente", 200), chaveLote });
       const anterior = String(consulta.pedido_pendente || "").startsWith("PERGUNTA DO CLIENTE:") ? consulta.pedido_pendente + " / " : "PERGUNTA DO CLIENTE: ";
       await atualizarConsulta(c, consulta.id, { pedido_pendente: txt(anterior + pergunta, 900) });
       return { texto: quandoRetorna(c, r) ? `Boa pergunta! Vou confirmar${quandoRetorna(c, r)} e te respondo.` : "Boa pergunta! Vou confirmar e já te respondo.", fixa: true };
@@ -2812,6 +2814,7 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
       const pref = d.fatos.preferencia_horario || d.resposta_para_profissional || "outro dia/horário";
       const r = await enviarAoPrestador(c, { consulta, caso, texto: `${primeiroNome(consulta.prestador_nome) || "Oi"}, o cliente do caso ${caso.casoId} não consegue nesse horário e pediu outra opção (${pref}). Você teria outro dia ou horário?`, chave: "horario:" + chaveLote });
       if (r.ok || r.agendado || r.guardada) {
+      if (r.guardada) await profissionalForaDaJanela(c, { caso, consulta, pessoa, oque: txt(d.resposta_para_profissional || d.fatos?.preferencia_horario || "recado do cliente", 200), chaveLote });
         await atualizarConsulta(c, consulta.id, { status: "ENVIADA", pedido_pendente: `outro horário: ${pref}` });
         await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
         return { texto: quandoRetorna(c, r) ? `Certo! Vou verificar outro horário${quandoRetorna(c, r)} e te retorno.` : "Certo! Vou verificar outro horário e já te retorno.", fixa: true };
@@ -2826,7 +2829,8 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
   if (d.intencao === "PEDE_ALTERACAO" && consulta && ["AGENDADO", "AGUARDANDO_CONFIRMACAO_PRESTADOR"].includes(caso.etapa)) {
     const pedido = d.resposta_para_profissional || "o cliente pediu uma alteração no atendimento";
     const r = await enviarAoPrestador(c, { consulta, caso, texto: `${primeiroNome(consulta.prestador_nome) || "Oi"}, sobre o caso ${caso.casoId}: ${pedido}. Consegue?`, chave: "alter:" + chaveLote });
-    if (r.ok || r.agendado || r.guardada) { await atualizarConsulta(c, consulta.id, { pedido_pendente: pedido }); return { texto: "Vou verificar e já te retorno.", fixa: true }; }
+    if (r.ok || r.agendado || r.guardada) {
+      if (r.guardada) await profissionalForaDaJanela(c, { caso, consulta, pessoa, oque: txt(d.resposta_para_profissional || d.fatos?.preferencia_horario || "recado do cliente", 200), chaveLote }); await atualizarConsulta(c, consulta.id, { pedido_pendente: pedido }); return { texto: "Vou verificar e já te retorno.", fixa: true }; }
     return { texto: "Um momento, por favor.", fixa: true };
   }
 
@@ -4008,6 +4012,7 @@ async function cron(c) {
   if (sobram(c) > 20) await pendenciasDoDia(c).catch(e => console.error("pendências do dia", e?.message));
   if (sobram(c) > 20) await acompanharServicos(c).catch(e => console.error("acompanhamento de serviços", e?.message));
   if (sobram(c) > 20) await posVendaClientes(c).catch(e => console.error("pós-venda", e?.message));
+  if (sobram(c) > 20) await atualizarClientesEsperando(c).catch(e => console.error("clientes esperando profissional", e?.message));
   if (sobram(c) > 20) await vigiarSemResposta(c).catch(e => console.error("vigia de clientes sem resposta", e?.message));
   if (sobram(c) > 12) await lembrarReunioes(c).catch(e => console.error("reuniões", e?.message));
   // A cada hora: confere se o Telegram da equipe está ligado à DENIA e liga (se não estiver ligado a outro sistema).
@@ -4249,6 +4254,32 @@ async function ligarPara(c, telefone, fala) {
 
 // Vigia: cliente que escreveu há mais de 5 min (até 23 h, a janela do WhatsApp) e ficou sem resposta (nem da DENIA nem da equipe): a DENIA responde
 // (com desculpas pela demora). Se nem assim a resposta sair, aviso urgente à equipe, uma vez por mensagem.
+// O profissional não fala com a Central há mais de 24 h (sem modelo pago, o WhatsApp não deixa mandar): o recado do
+// cliente ficou guardado. A equipe é avisada NA HORA (é ela quem chama o profissional) e, se em 30 min ele não
+// aparecer, o cliente recebe uma atualização — nenhum cliente fica esperando um "já te retorno" que não vem.
+const CLIENTE_ATUALIZAR_ESPERA_MS = 30 * 60000;
+async function profissionalForaDaJanela(c, { caso, consulta, pessoa, oque, chaveLote }) {
+  const nomeCli = pessoa?.nome || caso?.telefone || "o cliente";
+  await alertarEquipe(c, `📵 ${nomeCli} está esperando resposta de ${consulta.prestador_nome || "o profissional"} (caso #${caso.casoId}): "${oque}". ${consulta.prestador_nome || "O profissional"} não fala com a Central há mais de 24 h, então o WhatsApp não deixa a DENIA mandar. Ligue ou mande mensagem do seu celular pedindo para ele responder no número da Central — o recado sai na hora.`, "prof-fora:" + chaveLote, caso.casoId);
+  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind("espera_cli:" + caso.casoId, JSON.stringify({ ms: c.agora(), tel: caso.telefone, pessoaId: pessoa?.id || null, prof: consulta.prestador_tel, nome: consulta.prestador_nome || "" })).run().catch(() => { });
+}
+async function atualizarClientesEsperando(c) {
+  const l = (await c.db.prepare("SELECT chave, valor FROM d30_meta WHERE chave LIKE 'espera_cli:%' LIMIT 20").all().catch(() => null))?.results || [];
+  for (const x of l) {
+    let e = null; try { e = JSON.parse(x.valor || "null"); } catch { e = null; }
+    const casoId = Number(x.chave.split(":")[1]);
+    if (!e || c.agora() - Number(e.ms || 0) < CLIENTE_ATUALIZAR_ESPERA_MS) continue;
+    const vs = variantesTel(e.prof || "");
+    const ainda = vs.length ? await c.db.prepare(`SELECT 1 ok FROM d30_guardadas WHERE caso_id=? AND status='GUARDADA' AND telefone IN (${vs.map(() => "?").join(",")}) LIMIT 1`).bind(casoId, ...vs).first().catch(() => null) : null;
+    await c.db.prepare("DELETE FROM d30_meta WHERE chave=?").bind(x.chave).run().catch(() => { });
+    if (!ainda || !e.tel) continue; // o profissional apareceu (o recado saiu): o fluxo normal segue
+    const caso = await carregarCasoPorId(c, casoId).catch(() => null);
+    if (!caso || ETAPAS_ENCERRADAS.has(caso.etapa)) continue;
+    const r = await enviarAoCliente(c, { tel: e.tel, pessoaId: e.pessoaId, casoId, texto: "Passando para te atualizar: ainda estou aguardando o retorno do profissional. Assim que ele responder, eu te aviso aqui. 🙏", chave: "espera-cli:" + casoId + ":" + e.ms });
+    await evento(c, casoId, r.ok ? "CLIENTE_ATUALIZADO_ESPERA" : "FALHA_ATUALIZAR_ESPERA", `${e.nome || "profissional"} ainda sem responder`).catch(() => { });
+    await alertarEquipe(c, `⏱️ Caso #${casoId}: há 30 min ${e.nome || "o profissional"} não aparece e o recado do cliente continua guardado. O cliente foi atualizado; chame o profissional.`, "prof-fora-30:" + casoId + ":" + e.ms, casoId);
+  }
+}
 async function vigiarSemResposta(c) {
   const agora = c.agora();
   const linhas = (await c.db.prepare("SELECT telefone, MAX(recebido_ms) ult FROM d30_fila WHERE recebido_ms BETWEEN ? AND ? GROUP BY telefone HAVING SUM(CASE WHEN status IN ('PENDENTE','PROCESSANDO') THEN 1 ELSE 0 END)=0 LIMIT 20")
