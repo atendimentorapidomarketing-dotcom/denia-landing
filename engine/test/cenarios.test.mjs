@@ -104,7 +104,8 @@ test("Cenário 7 — prestador: +50% só quando é a parte dele, cliente aceita,
   await a.cliente(CARLOS_ESTOF, "Confirmado");
   assert.equal(a.ultimoPara(CLI), "Atendimento confirmado: amanhã às 14h. Valor: R$ 600,00.");
   assert.equal(a.DB.q("SELECT etapa FROM d30_casos")[0].etapa, "AGENDADO");
-  assert.ok(a.telegram.some(t => /SERVIÇO AGENDADO[\s\S]*Maria[\s\S]*Carlos \(estofador\)[\s\S]*R\$\s600,00/.test(t)));
+  assert.ok((await a.avisos()).some(t => /SERVIÇO AGENDADO[\s\S]*Maria[\s\S]*Carlos \(estofador\)[\s\S]*R\$\s600,00/.test(t)), "agendado fica no painel (não toca no Telegram)");
+  assert.ok(!a.telegram.some(t => /SERVIÇO AGENDADO/.test(t)));
 
   // Cenário 6 — caso maduro: pedido de ajuste vai ao prestador, sem recomeçar a coleta.
   a.llmCliente = (entrada) => {
@@ -1414,27 +1415,33 @@ test("Pede ajuda o mínimo: no mesmo atendimento, um aviso a cada 2 h no Telegra
   assert.ok(a.telegram.some(t => /pediu para falar com um atendente/.test(t)), "pedido de atendente sempre chega");
 });
 
-test("Profissional que não responde: a DENIA lembra uma vez e depois passa ao próximo da mesma área", async () => {
+test("Profissional que não responde: lembrete a cada 5 min, liga aos 15 (se configurado), equipe no Telegram aos 30 e outro profissional aos 60", async () => {
   const QEZIA = "5521998652205", JOAO = "5521993781381";
-  const a = await criarAmbiente();
+  const a = await criarAmbiente({ env: { TWILIO_ACCOUNT_SID: "AC123", TWILIO_AUTH_TOKEN: "tok", TWILIO_NUMERO: "+15550001111" } });
   a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "marcenaria", problema: "armário sob medida", bairro: "Tijuca" } });
   await a.cliente(CLI, "Quero um armário sob medida na Tijuca", { nome: "Paula" });
   assert.equal(a.para(QEZIA).length, 1);
-
-  a.avancar(20 * 60000); await a.cron();
-  assert.equal(a.para(QEZIA).length, 1, "antes do tempo não cobra");
-  a.avancar(25 * 60000); await a.cron();
-  assert.equal(a.para(QEZIA).length, 2, "lembra uma vez");
-  assert.match(a.ultimoPara(QEZIA), /conseguiu ver o pedido de Paula \(Tijuca\)\?/);
+  a.avancar(2 * 60000); await a.cron();
+  assert.equal(a.para(QEZIA).length, 1, "antes de 5 min não cobra");
+  a.avancar(4 * 60000); await a.cron();
+  assert.equal(a.para(QEZIA).length, 2, "5 min: primeiro lembrete");
+  assert.match(a.ultimoPara(QEZIA), /conseguiu ver o atendimento de Paula \(Tijuca\)\?/);
   assert.doesNotMatch(a.ultimoPara(QEZIA), /caso|#\d/i);
   await a.cron();
-  assert.equal(a.para(QEZIA).length, 2, "não repete o lembrete");
+  assert.equal(a.para(QEZIA).length, 2, "não repete no mesmo intervalo");
+  a.avancar(5 * 60000); await a.cron();
+  assert.equal(a.para(QEZIA).length, 3, "10 min: segundo lembrete, com outras palavras");
+  assert.match(a.ultimoPara(QEZIA), /segue aguardando o seu retorno/);
+  a.avancar(5 * 60000); await a.cron();
+  assert.ok(a.registro.some(r => r.canal === "ligacao" && r.para === QEZIA && /atendimento esperando a sua resposta/.test(r.texto)), "15 min: a DENIA liga para ele");
+  assert.ok(!a.telegram.some(t => /não respondeu há/.test(t)), "antes dos 30 min a equipe não é chamada");
+  a.avancar(15 * 60000); await a.cron();
+  assert.ok(a.telegram.some(t => /não respondeu há 3\d min sobre o atendimento de Paula \(Tijuca\)/.test(t)), "30 min: equipe avisada no Telegram");
   assert.equal(a.para(JOAO).length, 0);
-
-  a.avancar(61 * 60000); await a.cron();
-  assert.equal(a.para(QEZIA).length, 2);
-  assert.equal(a.para(JOAO).length, 1, "passou ao próximo marceneiro");
+  a.avancar(31 * 60000); await a.cron();
+  assert.equal(a.para(JOAO).length, 1, "60 min: passou ao próximo marceneiro");
   assert.match(a.ultimoPara(JOAO), /armário sob medida/);
+  assert.match(a.ultimoPara(QEZIA), /passei o atendimento de Paula \(Tijuca\) para outro profissional/);
   assert.equal(a.para(CLI).length, 1, "o cliente não recebe mensagens extras");
 });
 
@@ -2025,7 +2032,7 @@ test("Trava 'prometeu = fez': a resposta diz que vai chamar um atendente e a equ
   a.llmCliente = () => decisao({ resposta: "Entendi! Vou chamar um atendente da equipe para te ajudar com isso.", intencao: "CONVERSA" });
   await a.cliente(CLI, "Quero saber sobre uma nota fiscal antiga");
   assert.match(a.ultimoPara(CLI), /Vou chamar um atendente/);
-  assert.ok((await a.avisos()).some(t => /a DENIA disse ao cliente que a equipe vai dar continuidade/.test(t) && /nota fiscal antiga/.test(t)), "a equipe recebeu o encaminhamento prometido");
+  assert.ok(a.telegram.some(t => /a DENIA disse ao cliente que a equipe vai dar continuidade/.test(t) && /nota fiscal antiga/.test(t)), "a equipe recebeu o encaminhamento prometido no Telegram");
 });
 
 test("Modelo criado pela DENIA e aprovado na Meta: o aviso de novo atendimento ao profissional sai pelo modelo, sem configurar nada", async () => {

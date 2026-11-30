@@ -54,8 +54,11 @@ export async function criarAmbiente({ inicio = "2026-10-07T14:00:00-03:00", env:
     // Testes rodam como no plano pago (limite alto); o teste do limite usa LIMITE_CHAMADAS baixo.
     LIMITE_CHAMADAS: "1000", __agora: () => amb.agora, ...extra
   };
+  amb.registro = [];
   globalThis.fetch = async (url, op = {}) => {
     url = String(url);
+    // Ligação (Twilio): registra para quem e o que a DENIA falou.
+    if (url.startsWith("https://api.twilio.com/")) { const f = new URLSearchParams(String(op.body || "")); amb.registro.push({ canal: "ligacao", para: String(f.get("To") || "").replace(/\D/g, ""), texto: String(f.get("Twiml") || "").replace(/<[^>]+>/g, " ") }); return new Response(JSON.stringify({ sid: "CA1" }), { status: 201, headers: { "content-type": "application/json" } }); }
     const corpo = op.body && typeof op.body === "string" ? JSON.parse(op.body) : op.body;
     const resp = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
     if (url.includes("/messages") && url.includes("graph.facebook.com")) {
