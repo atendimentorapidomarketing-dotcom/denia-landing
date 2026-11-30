@@ -1214,8 +1214,9 @@ test("Fora da janela de 24 h: um aviso só, sem novas tentativas; a mensagem fic
   await a.cliente(CLI, "A fechadura nova está inclusa?");
   assert.equal(a.para(CHAVEIRO).length, antes, "nada enviado enquanto a janela está fechada");
   assert.doesNotMatch(a.ultimoPara(CLI), /Um momento/, "o cliente não fica sem resposta");
+  assert.ok(a.telegram.some(t => /está esperando resposta de Anderson \(chaveiro\)/.test(t)), "cliente esperando: a equipe é avisada para chamar o profissional");
   await falhar(consulta.id); await falhar(consulta.id);
-  assert.equal((await avisos()).length, 1, "nunca o mesmo aviso de novo");
+  assert.equal((await avisos()).filter(t => /não escreve há mais de 24 h/.test(t)).length, 1, "nunca o mesmo aviso de novo");
   // O profissional escreve: recebe primeiro o que ficou guardado (a consulta e a pergunta do cliente).
   a.llmPrestador = () => prest({ tipo: "COMENTARIO" });
   await a.cliente(CHAVEIRO, "Bom dia, vi agora");
@@ -2191,4 +2192,28 @@ test("Conversa assumida pela equipe (pausa de 12 h): cliente esperando 15 min se
   assert.match(a.ultimoPara(CLI) || "", /Desculpe a demora/, "16 min sem ninguém: a DENIA responde");
   assert.equal(a.DB.q("SELECT COUNT(*) n FROM d30_pausas WHERE ate_ms > ?", a.agora)[0].n, 0, "a pausa acabou");
   assert.ok((await a.avisos()).some(t => /voltou a atender/.test(t)));
+});
+
+test("Pergunta do cliente para profissional fora da janela de 24 h: equipe avisada na hora; 30 min sem ele → cliente atualizado", async () => {
+  const a = await criarAmbiente();
+  await iniciarConsultaChaveiro(a);
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 15000, valor_e_final: "SIM", disponibilidade: "amanhã às 10h" });
+  await a.cliente(CHAVEIRO, "Faço amanhã às 10h, 150 já é o valor final");
+  a.avancar(25 * 3600000); // o chaveiro sumiu há mais de 24 h
+  a.metaFalha = corpo => corpo.to === CHAVEIRO ? { code: 131047, message: "Re-engagement message" } : null;
+  a.llmCliente = () => decisao({ resposta: "Vou confirmar.", intencao: "PERGUNTA_PARA_PROFISSIONAL", resposta_para_profissional: "Quanto tempo demora o serviço?" });
+  await a.cliente(CLI, "Quanto tempo demora?");
+  assert.match(a.ultimoPara(CLI), /Vou confirmar/);
+  assert.ok(a.telegram.some(t => /está esperando resposta de Anderson \(chaveiro\)[\s\S]*Quanto tempo demora/.test(t)), "equipe avisada na hora: " + a.telegram.slice(-3).join(" | "));
+  // Segunda pergunta: avisa de novo (não fica calado depois da primeira vez).
+  a.llmCliente = () => decisao({ resposta: "Vou confirmar.", intencao: "PERGUNTA_PARA_PROFISSIONAL", resposta_para_profissional: "Precisa levar a chave?" });
+  await a.cliente(CLI, "Precisa levar a chave?");
+  assert.ok([...a.telegram, ...(await a.avisos())].some(t => /Precisa levar a chave/.test(t)), "a segunda também fica registrada (no painel, sem repetir o Telegram)");
+  const antes = a.para(CLI).length;
+  a.avancar(20 * 60000); await a.cron();
+  assert.equal(a.para(CLI).length, antes, "antes de 30 min não manda nada");
+  a.avancar(12 * 60000); await a.cron();
+  assert.match(a.ultimoPara(CLI), /ainda estou aguardando o retorno do profissional/);
+  await a.cron();
+  assert.equal(a.para(CLI).length, antes + 1, "uma vez só");
 });
