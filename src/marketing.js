@@ -79,7 +79,21 @@ function textoDaResposta(d) {
 // Tipo de uso de cada caminho da OpenAI (para a página Consumo).
 const OPERACAO_OPENAI = { responses: "texto", "images/edits": "imagem", "images/generations": "imagem", "audio/transcriptions": "transcricao", "audio/speech": "voz_falada", "realtime/client_secrets": "voz_sessao" };
 export { openai as openaiBruto };
+// A OpenAI exige a palavra "json" nas MENSAGENS (não basta nas instruções) quando a resposta é json_object.
+function garantirPalavraJson(corpo) {
+  if (!corpo || corpo instanceof FormData || corpo?.text?.format?.type !== "json_object") return corpo;
+  if (/json/i.test(JSON.stringify(corpo.input || ""))) return corpo;
+  const aviso = { type: "input_text", text: "Responda em JSON." };
+  if (typeof corpo.input === "string") return { ...corpo, input: corpo.input + "\n\nResponda em JSON." };
+  const input = Array.isArray(corpo.input) ? [...corpo.input] : [];
+  const i = input.map(m => m?.role).lastIndexOf("user");
+  if (i >= 0 && Array.isArray(input[i].content)) input[i] = { ...input[i], content: [...input[i].content, aviso] };
+  else if (i >= 0 && typeof input[i].content === "string") input[i] = { ...input[i], content: input[i].content + "\n\nResponda em JSON." };
+  else input.push({ role: "user", content: [aviso] });
+  return { ...corpo, input };
+}
 async function openai(env, caminho, corpo, extras = {}) {
+  if (caminho === "responses") corpo = garantirPalavraJson(corpo);
   const inicio = Date.now();
   const modelo = String((corpo instanceof FormData ? corpo.get("model") : corpo?.model) || "");
   const org = orgDoUso(env), operacao = OPERACAO_OPENAI[caminho] || caminho, recurso = recursoDo(env);
