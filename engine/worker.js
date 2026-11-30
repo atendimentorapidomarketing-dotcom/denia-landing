@@ -36,7 +36,7 @@
 //       relatório diário. Nunca inicia conversa nova por conta própria.
 // ============================================================================
 
-const VERSAO = "34.16.0";
+const VERSAO = "34.17.0";
 const SCHEMA_VERSAO = "33.5.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1710,9 +1710,12 @@ async function registrarSaidaTaxa(c, to) {
 // O Telegram da Central é só para o URGENTE (alguém precisa agir agora). O resto (o que o profissional
 // ou o cliente escreveu, falhas de entrega, janela de 24 h, erros técnicos) fica registrado e aparece
 // na página Problemas da plataforma. TELEGRAM_AVISOS=todos volta a mandar tudo.
+// Telegram só no indispensável: assunto sério (atendente pedido, cancelamento, garantia, reclamação, pagamento),
+// falha que impede o atendimento e profissional que não responde. O resto (agendado, acompanhamento, pós-venda)
+// fica registrado no painel (Avisos e problemas), sem tocar no celular da equipe.
 const AVISOS_URGENTES = ["retorno:", "bloqueio:", "sem-confirmacao:", "limite:", "ia:", "cancel:", "humano:", "apoio:", "comprovante:", "semcat:", "semprest:", "balcao:",
-  "falha-consulta:", "falha-aceite:", "acomp-sem:", "sem-resposta:", "falha-cli:", "valor-incerto:", "pos:", "desist:", "atraso:", "atrasadas:", "guia-humano:", "guia-ia-humano:", "agendado:", "reuniao"];
-const AVISOS_SEMPRE = ["humano:", "retorno:", "cancel:", "agendado:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:", "guia-humano:"];
+  "falha-consulta:", "falha-aceite:", "acomp-sem:", "sem-resposta:", "falha-cli:", "valor-incerto:", "desist:", "atraso:", "atrasadas:", "guia-humano:", "guia-ia-humano:", "reuniao", "promessa:", "prof-30:"];
+const AVISOS_SEMPRE = ["humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:", "guia-humano:", "promessa:", "prof-30:"];
 function avisoUrgente(c, chave) { return String(c.env.TELEGRAM_AVISOS || "").toLowerCase() === "todos" || AVISOS_URGENTES.some(p => String(chave || "").startsWith(p)); }
 async function alertarEquipe(c, texto, chave, casoId = null) {
   if (chave && !(await reservarChave(c, "alerta:" + chave))) return;
@@ -4124,37 +4127,76 @@ async function pendenciasDoDia(c) {
     await enviarAoCliente(c, { tel: cli.telefone, pessoaId: cli.id, casoId: caso_id, texto: `Oi${nome ? ", " + nome : ""}! Passando para dizer que sigo acompanhando o seu pedido${caso.fatos.problema || caso.fatos.servico ? ` (${txt(caso.fatos.problema || caso.fatos.servico, 60)})` : ""}. Assim que tiver o retorno, te aviso por aqui. 😊`, chave: `ret-cli:${caso_id}:${hoje}` }).catch(() => { });
   }
 }
+// Profissional que não respondeu a um atendimento novo: lembrete a cada 5 min (com palavras diferentes, educado e
+// direto) até ele responder; aos 15 min a DENIA liga para ele (se a ligação estiver configurada); aos 30 min a equipe
+// é avisada; aos 60 min o pedido passa ao próximo profissional da área. Fora da janela de 24 h do WhatsApp, o modelo
+// aprovado acorda a conversa uma vez (lembretes de texto não chegariam). Tempos ajustáveis nas variáveis.
+const LEMBRETES_PROFISSIONAL = [
+  (n, ref) => `${n}, conseguiu ver o atendimento de ${ref}? O cliente está aguardando. Me responde com o valor e a sua disponibilidade, por favor.`,
+  (n, ref) => `${n}, o cliente (${ref}) segue aguardando o seu retorno. Consegue me responder agora?`,
+  (n, ref) => `${n}, preciso da sua resposta sobre ${ref}: você consegue pegar este serviço? Se não puder, é só responder "não posso".`,
+  (n, ref) => `${n}, ainda estou sem o seu retorno sobre ${ref}. Me diz o valor e quando pode ir, por favor.`
+];
 async function cobrarProfissionais(c) {
   if (!dentroHorarioPrestador(c)) return;
-  const agora = c.agora(), cobrarMs = minutosEnv(c.env, "PROFISSIONAL_COBRAR_MIN", 40), trocarMs = minutosEnv(c.env, "PROFISSIONAL_TROCAR_MIN", 60);
-  const paradas = (await c.db.prepare("SELECT * FROM d30_consultas WHERE status='ENVIADA' AND atualizado_ms < ? AND atualizado_ms > ? ORDER BY atualizado_ms LIMIT 5")
-    .bind(agora - cobrarMs, agora - 3 * 86400000).all())?.results || [];
+  const agora = c.agora(), cadaMs = minutosEnv(c.env, "PROFISSIONAL_COBRAR_MIN", 5), ligarMs = minutosEnv(c.env, "PROFISSIONAL_LIGAR_MIN", 15), equipeMs = minutosEnv(c.env, "PROFISSIONAL_EQUIPE_MIN", 30), trocarMs = minutosEnv(c.env, "PROFISSIONAL_TROCAR_MIN", 60);
+  const paradas = (await c.db.prepare("SELECT * FROM d30_consultas WHERE status='ENVIADA' AND atualizado_ms < ? AND atualizado_ms > ? ORDER BY atualizado_ms LIMIT 8")
+    .bind(agora - Math.min(cadaMs, 5 * 60000) + 1000, agora - 3 * 86400000).all())?.results || [];
   for (const k of paradas) {
     if (sobram(c) < 20) return;
     const caso = await carregarCasoPorId(c, k.caso_id);
     if (!caso || caso.etapa !== "AGUARDANDO_PRESTADOR" || await estaPausado(c, k.prestador_tel) || await estaPausado(c, caso.telefone)) continue;
-    // Ele já falou sobre este atendimento (pergunta, comentário) ou a equipe assumiu: não cobra nem troca.
+    // Ele já falou sobre este atendimento (resposta, pergunta, comentário) ou a equipe assumiu: para de cobrar.
     const prest = await buscarPessoa(c, k.prestador_tel);
     const falou = prest ? await c.db.prepare("SELECT 1 ok FROM mensagens WHERE empresa_id=? AND pessoa_id=? AND caso_id=? AND UPPER(direcao)='ENTRADA' LIMIT 1").bind(EMPRESA_ID, prest.id, k.caso_id).first().catch(() => null) : null;
     const equipe = await c.db.prepare("SELECT 1 ok FROM mensagens WHERE empresa_id=? AND caso_id=? AND UPPER(origem)='HUMANO' LIMIT 1").bind(EMPRESA_ID, k.caso_id).first().catch(() => null);
     if (falou || equipe) continue;
-    const cobrado = await c.db.prepare("SELECT 1 ok FROM d30_envios WHERE chave=?").bind("cobrar:" + k.id).first().catch(() => null);
-    if (!cobrado) {
-      if (!(await reservarChave(c, "cobrar:" + k.id))) continue;
-      const r = await enviarAgoraAoPrestador(c, { consulta: k, caso, texto: `${primeiroNome(k.prestador_nome) || "Oi"}, conseguiu ver o pedido de ${pessoaRef(await refCaso(c, k.caso_id))}? Se não puder pegar, sem problema, é só me avisar.`, chave: "cobrar-msg:" + k.id });
-      await atualizarConsulta(c, k.id, { status: "ENVIADA" }); // marca a hora do lembrete
-      await evento(c, k.caso_id, r.ok ? "PROFISSIONAL_LEMBRADO" : "FALHA_LEMBRETE_PROFISSIONAL", k.prestador_nome);
+    // Início da espera: a hora em que a consulta saiu (guardada na primeira passagem).
+    await c.db.prepare("INSERT OR IGNORE INTO d30_meta(chave,valor) VALUES(?,?)").bind("cons_ini:" + k.id, String(Number(k.atualizado_ms) || agora)).run().catch(() => { });
+    const inicio = Number((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave=?").bind("cons_ini:" + k.id).first().catch(() => null))?.valor || k.atualizado_ms || agora);
+    const espera = agora - inicio, ref = pessoaRef(await refCaso(c, k.caso_id)), nome = primeiroNome(k.prestador_nome) || "Oi";
+    if (espera >= trocarMs) {
+      // Uma hora sem resposta: passa ao próximo profissional da área (se não houver, a equipe é avisada).
+      await atualizarConsulta(c, k.id, { status: "EXPIRADA" });
+      await evento(c, k.caso_id, "PROFISSIONAL_SEM_RESPOSTA", k.prestador_nome);
+      const pessoa = await c.db.prepare("SELECT * FROM pessoas WHERE id=?").bind(caso.clienteId).first().catch(() => null) || { id: caso.clienteId, telefone: caso.telefone };
+      caso.etapa = "COLETANDO";
+      await salvarCaso(c, caso);
+      if (prest) await enviarAgoraAoPrestador(c, { consulta: k, caso, texto: `${nome}, como não tive retorno, passei o atendimento de ${ref} para outro profissional. Sem problema — no próximo eu te chamo de novo. 👍`, chave: "cobrar-fim:" + k.id }).catch(() => { });
+      await consultarPrestador(c, caso, pessoa, "troca:" + k.id);
       continue;
     }
-    if (agora - Number(k.atualizado_ms || 0) < trocarMs) continue;
-    // Sem resposta depois do lembrete: passa ao próximo profissional da área (se não houver, a equipe é avisada).
-    await atualizarConsulta(c, k.id, { status: "EXPIRADA" });
-    await evento(c, k.caso_id, "PROFISSIONAL_SEM_RESPOSTA", k.prestador_nome);
-    const pessoa = await c.db.prepare("SELECT * FROM pessoas WHERE id=?").bind(caso.clienteId).first().catch(() => null) || { id: caso.clienteId, telefone: caso.telefone };
-    caso.etapa = "COLETANDO";
-    await salvarCaso(c, caso);
-    await consultarPrestador(c, caso, pessoa, "troca:" + k.id);
+    if (espera >= equipeMs) await alertarEquipe(c, `⏱️ ${k.prestador_nome || "O profissional"} não respondeu há ${Math.round(espera / 60000)} min sobre o atendimento de ${ref} (caso #${k.caso_id}), mesmo com lembretes a cada ${Math.round(cadaMs / 60000)} min. Ligue para ele${k.prestador_tel ? ` (${k.prestador_tel})` : ""}. Aos ${Math.round(trocarMs / 60000)} min passo para outro profissional.`, "prof-30:" + k.id, k.caso_id);
+    if (espera >= ligarMs && ligacaoConfigurada(c) && await reservarChave(c, "ligar-prof:" + k.id)) {
+      const f = caso.fatos || {};
+      const lig = await ligarPara(c, k.prestador_tel, `Olá ${nome}, aqui é a Denia, da Central de Atendimento. Você tem um atendimento esperando a sua resposta no WhatsApp: ${f.servico || f.problema || "um serviço"}${f.bairro ? ", no bairro " + f.bairro : ""}. Por favor, responda pelo WhatsApp. Obrigada!`);
+      await evento(c, k.caso_id, lig.ok ? "LIGACAO_PROFISSIONAL" : "FALHA_LIGACAO_PROFISSIONAL", lig.ok ? `ligação para ${k.prestador_nome}` : lig.erro);
+    }
+    // Lembrete de texto a cada N minutos (no máximo até a troca). Fora da janela: não empilha mensagens guardadas.
+    const n = Math.floor(espera / cadaMs);
+    if (n < 1 || await c.db.prepare("SELECT 1 ok FROM d30_envios WHERE chave=?").bind("cobrar-janela:" + k.id).first().catch(() => null)) continue;
+    if (!(await reservarChave(c, `cobrar:${k.id}:${n}`))) continue;
+    const r = await enviarAgoraAoPrestador(c, { consulta: k, caso, texto: LEMBRETES_PROFISSIONAL[(n - 1) % LEMBRETES_PROFISSIONAL.length](nome, ref), chave: `cobrar-msg:${k.id}:${n}` });
+    if (!r.ok && (r.guardada || foraDaJanela(r))) await reservarChave(c, "cobrar-janela:" + k.id);
+    await evento(c, k.caso_id, r.ok ? "PROFISSIONAL_LEMBRADO" : "FALHA_LEMBRETE_PROFISSIONAL", `${k.prestador_nome} (lembrete ${n})`);
   }
+}
+
+// Ligação de voz (Twilio): a DENIA liga e fala a mensagem (voz em português). Precisa de TWILIO_ACCOUNT_SID,
+// TWILIO_AUTH_TOKEN e TWILIO_NUMERO (o número que liga). Sem isso, não liga (e nada quebra).
+function ligacaoConfigurada(c) { return Boolean(String(c.env.TWILIO_ACCOUNT_SID || "").trim() && String(c.env.TWILIO_AUTH_TOKEN || "").trim() && String(c.env.TWILIO_NUMERO || "").trim()); }
+async function ligarPara(c, telefone, fala) {
+  if (c.sim) { (c.registro || []).push({ canal: "ligacao", para: telefone, texto: fala }); return { ok: true, id: "sim.ligacao" }; }
+  if (!ligacaoConfigurada(c)) return { ok: false, erro: "ligação não configurada" };
+  const sid = String(c.env.TWILIO_ACCOUNT_SID).trim(), token = String(c.env.TWILIO_AUTH_TOKEN).trim(), de = String(c.env.TWILIO_NUMERO).trim();
+  const esc = t => String(t).replace(/[<&>"]/g, ch => ({ "<": "&lt;", "&": "&amp;", ">": "&gt;", '"': "&quot;" })[ch]);
+  const twiml = `<Response><Say language="pt-BR" voice="Polly.Camila">${esc(fala)}</Say><Pause length="1"/><Say language="pt-BR" voice="Polly.Camila">${esc(fala)}</Say></Response>`;
+  try {
+    const corpo = new URLSearchParams({ To: "+" + digitos(telefone), From: de.startsWith("+") ? de : "+" + digitos(de), Twiml: twiml, Timeout: "30" });
+    const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Calls.json`, { method: "POST", headers: { authorization: "Basic " + btoa(`${sid}:${token}`), "content-type": "application/x-www-form-urlencoded" }, body: corpo.toString(), signal: AbortSignal.timeout(15000) });
+    const d = await r.json().catch(() => ({}));
+    return r.ok ? { ok: true, id: d.sid } : { ok: false, erro: txt(d.message || `HTTP ${r.status}`, 200) };
+  } catch (e) { return { ok: false, erro: txt(e.message, 200) }; }
 }
 
 // Vigia: cliente que escreveu há mais de 5 min (até 23 h, a janela do WhatsApp) e ficou sem resposta (nem da DENIA nem da equipe): a DENIA responde
