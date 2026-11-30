@@ -4528,6 +4528,54 @@ test("Ordens de serviço da Central: o atendimento no WhatsApp vira cliente, pro
   assert.equal((await p.req("/api/orgs/1/adm/agenda", { quem: "cont" })).status, 403, "fora do financeiro, nada");
 });
 
+test("OS da Central: divisão da oficina (só o total conhecido), gastos da OS e da oficina no financeiro e lucro do mês", async () => {
+  const p = await criarPlataforma();
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  assert.equal((await p.req("/api/orgs/1/integracao", { metodo: "POST", quem: "admin", corpo: { engine_url: "https://engine.test/", token: TOKEN_ENGINE } })).status, 200);
+  const os = (cam, op = {}) => p.req(`/api/orgs/1/os/${cam}`, { quem: "admin", ...op });
+  await os("sincronizar", { metodo: "POST", corpo: {} });
+  const E = p.engine.DB, agora = Date.now();
+  await E.prepare("INSERT INTO pessoas(id,empresa_id,nome,telefone,tipo) VALUES(601,1,'Rita Lima','5521977775555','CLIENTE')").run();
+  // Marcenaria: o profissional só disse o total que o cliente pagou (R$ 1.000).
+  await E.prepare("INSERT INTO d30_casos(caso_id,cliente_id,telefone,etapa,fatos_json,criado_ms,atualizado_ms) VALUES(9101,601,'5521977775555','CONCLUIDO',?,?,?)").bind(JSON.stringify({ categoria: "MARCENARIA", servico: "armário" }), agora - 3600000, agora).run();
+  await E.prepare("INSERT INTO d30_consultas(caso_id,cliente_id,cliente_tel,prestador_id,prestador_tel,prestador_nome,area,status,valor_prestador,valor_cliente,criado_ms,atualizado_ms) VALUES(9101,601,'5521977775555','p-ze','5521966664444','Zé Marceneiro','MARCENARIA','CONFIRMADA',NULL,100000,?,?)").bind(agora - 3000000, agora).run();
+  await os("sincronizar", { metodo: "POST", corpo: {} });
+  const mes = new Date(agora - 3 * 3600000).toISOString().slice(0, 7);
+  let o = (await os(`ordens?mes=${mes}`)).dados.ordens[0];
+  assert.equal(o.valor_prof_cent, null, "sem regra, não inventa a divisão");
+  assert.equal((await os(`resumo?mes=${mes}`)).dados.totais.sem_divisao, 1, "o painel mostra que falta a divisão");
+  // A dona ensina: a oficina fica com 30% (padrão) e 25% em marcenaria.
+  const rg = await os("regras", { metodo: "PUT", corpo: { padrao_pct: "30", por_servico: [{ servico: "Marcenaria", pct: "25" }] } });
+  assert.equal(rg.status, 200, JSON.stringify(rg.dados)); assert.equal(rg.dados.reaplicadas, 1);
+  o = (await os(`ordens?mes=${mes}`)).dados.ordens[0];
+  assert.deepEqual([o.valor_cliente_cent, o.valor_prof_cent, o.comissao_cent], [100000, 75000, 25000], "Zé recebe 750, a oficina fica com 250");
+  const fin = (await p.req(`/api/orgs/1/fin/lancamentos?mes=${mes}`, { quem: "admin" })).dados.lancamentos;
+  assert.equal(fin.find(l => /Comissão OS 9101/.test(l.descricao))?.valor_cent, 25000, "a parte da oficina entra no financeiro");
+  // Gastos: um da OS (material) e um da oficina (anúncio).
+  assert.equal((await os("gastos", { metodo: "POST", corpo: { descricao: "Dobradiças", valor: "80,00", categoria: "Material", os: "9101", data: `${mes}-02` } })).status, 200);
+  const g2 = await os("gastos", { metodo: "POST", corpo: { descricao: "Anúncio no Instagram", valor: "120", categoria: "Marketing e anúncios", data: `${mes}-03` } });
+  assert.equal(g2.status, 200);
+  assert.equal((await os("gastos", { metodo: "POST", corpo: { descricao: "x", valor: "10", os: "99999" } })).status, 400, "OS que não existe");
+  assert.equal((await os("gastos", { metodo: "POST", corpo: { descricao: "x", valor: "0" } })).status, 400, "sem valor");
+  const gl = (await os(`gastos?mes=${mes}`)).dados.gastos;
+  assert.equal(gl.length, 2); assert.equal(gl.find(g => g.os_id)?.caso_id, 9101);
+  const fin2 = (await p.req(`/api/orgs/1/fin/lancamentos?mes=${mes}`, { quem: "admin" })).dados.lancamentos;
+  assert.ok(fin2.some(l => l.tipo === "SAIDA" && l.valor_cent === 8000 && /Dobradiças — OS 9101/.test(l.descricao)));
+  assert.ok(fin2.some(l => l.tipo === "SAIDA" && l.valor_cent === 12000 && l.categoria === "Marketing e anúncios"));
+  const t = (await os(`resumo?mes=${mes}`)).dados;
+  assert.deepEqual([t.totais.receita_central_cent, t.totais.gastos_os_cent, t.totais.gastos_gerais_cent, t.totais.lucro_oficina_cent], [25000, 8000, 12000, 5000]);
+  const ze = t.por_profissional.find(x => x.nome === "Zé Marceneiro");
+  assert.deepEqual([ze.faturado, ze.profissional, ze.receita, ze.gastos, ze.estimadas], [100000, 75000, 25000, 8000, 1]);
+  // A equipe digita o valor real do profissional: deixa de ser estimado e a regra não mexe mais.
+  await os(`ordens/${o.id}`, { metodo: "PUT", corpo: { valor_prof: "700,00" } });
+  await os("regras", { metodo: "PUT", corpo: { padrao_pct: "40", por_servico: [] } });
+  o = (await os(`ordens?mes=${mes}`)).dados.ordens[0];
+  assert.deepEqual([o.valor_prof_cent, o.comissao_cent], [70000, 30000]);
+  // Apagar o gasto tira do financeiro.
+  assert.equal((await os(`gastos/${g2.dados.id}`, { metodo: "DELETE" })).status, 200);
+  assert.ok(!(await p.req(`/api/orgs/1/fin/lancamentos?mes=${mes}`, { quem: "admin" })).dados.lancamentos.some(l => /Anúncio no Instagram/.test(l.descricao)));
+});
+
 test("Chatbot — painel zerado explica o porquê: número sem envio para a DENIA, liga o recebimento e mostra a última mensagem", async () => {
   const { p, inf } = await duasEmpresasComChatbot();
   p.env.META_APP_ID = "5550001";

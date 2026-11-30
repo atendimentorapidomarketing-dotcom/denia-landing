@@ -36,7 +36,7 @@
 //       relatório diário. Nunca inicia conversa nova por conta própria.
 // ============================================================================
 
-const VERSAO = "34.17.0";
+const VERSAO = "34.18.0";
 const SCHEMA_VERSAO = "33.5.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1118,8 +1118,9 @@ async function carregarCasos(c, pessoa) {
   // Agendamento antigo (>30 dias) deixa de ser o caso ativo.
   for (const k of casos) {
     if (k.etapa === "AGENDADO" && agora - k.atualizadoMs > 30 * 86400000) {
-      k.etapa = "CONCLUIDO";
-      await c.db.prepare("UPDATE d30_casos SET etapa='CONCLUIDO' WHERE caso_id=?").bind(k.casoId).run();
+      k.etapa = "CONCLUIDO"; k.atualizadoMs = agora;
+      await c.db.prepare("UPDATE d30_casos SET etapa='CONCLUIDO', atualizado_ms=? WHERE caso_id=?").bind(agora, k.casoId).run();
+      await evento(c, k.casoId, "CONCLUIDO_AUTOMATICO", "Agendado há mais de 30 dias sem novidade: considerado concluído (confira o valor na OS).").catch(() => { });
     }
   }
   const ativo = casos.find(k => !ETAPAS_ENCERRADAS.has(k.etapa)) || null;
@@ -2630,7 +2631,19 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   // 3) Caso: criar quando surge um pedido; mesclar fatos (o mais recente vale).
   const temFatos = Object.keys(d.fatos).some(k => k !== "nome");
   const temPedido = Boolean(d.fatos.servico || d.fatos.problema);
-  if ((!caso && (temFatos || d.quer)) || (caso && d.novo_pedido && temPedido)) {
+  // Trava de área: o cliente já tem atendimento de uma área (ex.: estofador) e agora pede algo de OUTRA área
+  // (armário, obra…). Mesmo que a IA não tenha marcado "pedido novo", vira atendimento novo — nunca vai para o
+  // profissional do atendimento antigo.
+  let pedidoOutraArea = false;
+  if (caso && !d.novo_pedido && temPedido && caso.fatos?.categoria) {
+    const nova = definirCategoria({ servico: d.fatos.servico, problema: d.fatos.problema, marca: d.fatos.marca, modelo: d.fatos.modelo }, d.fatos.categoria, d.confianca);
+    if (nova && nova !== caso.fatos.categoria) {
+      pedidoOutraArea = true;
+      await evento(c, caso.casoId, "PEDIDO_OUTRA_AREA", `${caso.fatos.categoria} → ${nova}: "${txt(d.fatos.servico || d.fatos.problema, 120)}" virou atendimento novo`).catch(() => { });
+      if (d.intencao === "PERGUNTA_PARA_PROFISSIONAL" || d.intencao === "PEDE_ALTERACAO") d.intencao = "NOVO_PEDIDO";
+    }
+  }
+  if ((!caso && (temFatos || d.quer)) || (caso && (d.novo_pedido || pedidoOutraArea) && temPedido)) {
     caso = await criarCaso(c, pessoa, d.fatos);
     consulta = null; // um caso novo nunca herda a consulta de outro caso
     autorizados = await autorizadosParaCaso(c, null);
@@ -3309,7 +3322,8 @@ const INSTRUCOES_PROFISSIONAL_AGENDADO = `Você é da equipe da Central e fala c
 - Se pergunta algo que está nos fatos/histórico (endereço, horário, valor, o que fazer): responda com o dado certo.
 - Se ele quer remarcar, cancelar, mudar valor, relata problema no local ou algo que você não sabe: precisa_equipe=true e responda que vai verificar e já retorna.
 - servico: "FEITO" se ele diz que o serviço/visita já foi feito ou concluído ("já fiz", "terminei", "ficou pronto", "tudo certo, finalizado"); "NAO_FEITO" se não aconteceu (cliente não estava, faltou material, não deu tempo, vai voltar outro dia) — aí precisa_equipe=true; senão "".
-Nunca invente dado. Responda em JSON {"resposta":"","precisa_equipe":false,"motivo":"","servico":""}`;
+- valor_cobrado: só quando servico="FEITO" e ele ESCREVEU o valor TOTAL que o cliente pagou/vai pagar (ex.: "ficou 350", "cobrei R$ 420"), em reais (número). Se não escreveu, null. Nunca calcule nem deduza.
+Nunca invente dado. Responda em JSON {"resposta":"","precisa_equipe":false,"motivo":"","servico":"","valor_cobrado":null}`;
 
 async function tratarRespostaPrestador(c, { caso, consulta, d, textoTodo, chaveLote, histCaso = [], msgs = [] }) {
   let tipo = String(d?.tipo || "COMENTARIO").toUpperCase();
@@ -3366,7 +3380,14 @@ async function tratarRespostaPrestador(c, { caso, consulta, d, textoTodo, chaveL
         await evento(c, caso.casoId, "SERVICO_CONCLUIDO", `Informado por ${consulta.prestador_nome}: ${txt(textoTodo, 200)}`);
         await responder(resposta || "Perfeito, obrigada! 🙏", "feito");
         await avisarCliente("Que bom, o serviço foi concluído! Ficou tudo certo por aí? 😊", "feito-cli");
-        await alertarEquipe(c, `Serviço concluído: ${consulta.prestador_nome} avisou que terminou o atendimento de ${cliente?.nome || "o cliente"} (caso #${caso.casoId}).`, "concluido:" + caso.casoId, caso.casoId);
+        // Valor final: só o que ele escreveu (o número precisa estar na mensagem). Vai para a OS e o financeiro da Central.
+        const vc = Math.round(Number(o?.valor_cobrado) * 100);
+        const valorDito = Number.isFinite(vc) && vc > 0 && valoresCandidatos(textoTodo).includes(vc) ? vc : null;
+        let obsValor = "";
+        if (valorDito && consulta.valor_cliente == null) { await atualizarConsulta(c, consulta.id, { valor_cliente: valorDito }); obsValor = ` Valor cobrado do cliente: ${moeda(valorDito)} (registrado na OS).`; }
+        else if (valorDito && valorDito !== Number(consulta.valor_cliente)) { await evento(c, caso.casoId, "VALOR_DIFERENTE", `Combinado ${moeda(consulta.valor_cliente)}, profissional disse ${moeda(valorDito)}`); obsValor = ` ATENÇÃO: o combinado era ${moeda(consulta.valor_cliente)} e ele disse ${moeda(valorDito)} — confira o valor na OS.`; }
+        else if (!valorDito && consulta.valor_cliente == null) obsValor = " Ele não disse o valor: preencha o valor cobrado na OS para entrar no financeiro.";
+        await alertarEquipe(c, `Serviço concluído: ${consulta.prestador_nome} avisou que terminou o atendimento de ${cliente?.nome || "o cliente"} (caso #${caso.casoId}).${obsValor}`, "concluido:" + caso.casoId, caso.casoId);
         return;
       }
       if (servico === "NAO_FEITO") { await c.db.prepare("UPDATE d30_acompanhamentos SET status='PROBLEMA', atualizado_ms=? WHERE caso_id=?").bind(c.agora(), caso.casoId).run().catch(() => {}); o.precisa_equipe = true; }
@@ -4284,6 +4305,12 @@ async function acompanharServicos(c) {
     const quando = dataDoServico(consulta?.disponibilidade || caso?.fatos?.preferencia_horario || "", Number(consulta?.atualizado_ms || k.atualizado_ms || agora)) || Number(k.atualizado_ms || agora) + 86400000;
     await c.db.prepare("INSERT OR IGNORE INTO d30_acompanhamentos(caso_id,consulta_id,quando_ms,status,atualizado_ms) VALUES(?,?,?,'AGUARDANDO',?)").bind(k.caso_id, consulta?.id || null, quando, agora).run();
   }
+  // Agendado há mais de 30 dias sem nenhuma novidade (nem do cliente, nem do profissional): considerado concluído e a OS fica sabendo.
+  const antigos = (await c.db.prepare("SELECT caso_id FROM d30_casos WHERE etapa IN ('AGENDADO','EM_ANDAMENTO') AND atualizado_ms < ? LIMIT 20").bind(agora - 30 * 86400000).all().catch(() => null))?.results || [];
+  for (const x of antigos) {
+    await c.db.prepare("UPDATE d30_casos SET etapa='CONCLUIDO', atualizado_ms=? WHERE caso_id=? AND etapa IN ('AGENDADO','EM_ANDAMENTO')").bind(agora, x.caso_id).run().catch(() => { });
+    await evento(c, x.caso_id, "CONCLUIDO_AUTOMATICO", "Agendado há mais de 30 dias sem novidade: considerado concluído (confira o valor na OS).").catch(() => { });
+  }
   await c.db.prepare("UPDATE d30_acompanhamentos SET status='EXPIRADO', atualizado_ms=? WHERE status='AGUARDANDO' AND quando_ms < ?").bind(agora, agora - 7 * 86400000).run().catch(() => {});
   // Perguntou e ele não respondeu em 4 h (de expediente): a equipe confere.
   const semResposta = (await c.db.prepare("SELECT * FROM d30_acompanhamentos WHERE status='PERGUNTADO' AND perguntado_ms < ? LIMIT 5").bind(agora - 4 * 3600000).all().catch(() => null))?.results || [];
@@ -4302,7 +4329,7 @@ async function acompanharServicos(c) {
     const k = caso ? await consultaDoCaso(c, a.caso_id) : null;
     if (!caso || !k || !["AGENDADO", "EM_ANDAMENTO"].includes(caso.etapa)) { await c.db.prepare("UPDATE d30_acompanhamentos SET status='ENCERRADO', atualizado_ms=? WHERE caso_id=?").bind(agora, a.caso_id).run(); continue; }
     if (await estaPausado(c, k.prestador_tel)) continue;
-    const r = await enviarAgoraAoPrestador(c, { consulta: k, caso, texto: `${primeiroNome(k.prestador_nome) || "Oi"}, deu tudo certo no atendimento de ${pessoaRef(await refCaso(c, a.caso_id))}? Já ficou pronto?`, chave: "acomp:" + a.caso_id });
+    const r = await enviarAgoraAoPrestador(c, { consulta: k, caso, texto: `${primeiroNome(k.prestador_nome) || "Oi"}, deu tudo certo no atendimento de ${pessoaRef(await refCaso(c, a.caso_id))}? Já ficou pronto?${k.valor_cliente == null ? " Se sim, me diz o valor total que o cliente pagou, para eu registrar." : ""}`, chave: "acomp:" + a.caso_id });
     await c.db.prepare("UPDATE d30_acompanhamentos SET status='PERGUNTADO', perguntado_ms=?, atualizado_ms=? WHERE caso_id=?").bind(agora, agora, a.caso_id).run();
     await evento(c, a.caso_id, r.ok || r.guardada ? "ACOMPANHAMENTO_PERGUNTADO" : "FALHA_ACOMPANHAMENTO", k.prestador_nome);
   }
@@ -4843,9 +4870,10 @@ async function platformApi(request, env, caminho, metodo) {
   if (caminho === "/platform/os" && metodo === "GET") {
     const q = new URL(request.url).searchParams;
     const desde = Math.max(0, Number(q.get("desde_ms")) || 0), limite = Math.min(500, Math.max(1, Number(q.get("limite")) || 300));
-    const casos = (await c.db.prepare(`SELECT k.*, p.nome AS cliente_nome, p.telefone AS cliente_tel FROM d30_casos k LEFT JOIN pessoas p ON p.id=k.cliente_id
-      WHERE k.atualizado_ms > ? OR k.caso_id IN (SELECT caso_id FROM d30_consultas WHERE atualizado_ms > ?) OR k.caso_id IN (SELECT caso_id FROM d30_midias WHERE criado_ms > ? AND caso_id IS NOT NULL)
-      ORDER BY k.atualizado_ms LIMIT ?`).bind(desde, desde, desde, limite).all())?.results || [];
+    // Ordena pelo mesmo carimbo usado em "proximo_ms" (caso, consulta ou mídia — o mais novo): com muitos casos, nenhum fica para trás.
+    const casos = (await c.db.prepare(`SELECT * FROM (SELECT k.*, p.nome AS cliente_nome, p.telefone AS cliente_tel,
+        MAX(COALESCE(k.atualizado_ms,0), COALESCE((SELECT MAX(atualizado_ms) FROM d30_consultas q WHERE q.caso_id=k.caso_id),0), COALESCE((SELECT MAX(criado_ms) FROM d30_midias m WHERE m.caso_id=k.caso_id),0)) AS carimbo_ms
+      FROM d30_casos k LEFT JOIN pessoas p ON p.id=k.cliente_id) WHERE carimbo_ms > ? ORDER BY carimbo_ms LIMIT ?`).bind(desde, limite).all())?.results || [];
     const ids = casos.map(x => x.caso_id);
     const lista = ids.length ? `(${ids.map(() => "?").join(",")})` : "(NULL)";
     const consultas = ids.length ? (await c.db.prepare(`SELECT * FROM d30_consultas WHERE caso_id IN ${lista} ORDER BY id`).bind(...ids).all())?.results || [] : [];
@@ -4859,7 +4887,7 @@ async function platformApi(request, env, caminho, metodo) {
       const pr = conf ? prest.get(conf.prestador_id) : null;
       const telCli = digitos(k.cliente_tel || k.telefone || "");
       return {
-        caso_id: k.caso_id, etapa: k.etapa, criado_ms: k.criado_ms, atualizado_ms: Math.max(k.atualizado_ms || 0, ...cs.map(x => x.atualizado_ms || 0), ...midias.filter(m => m.caso_id === k.caso_id).map(m => m.criado_ms || 0)), resumo: txt(k.resumo, 600),
+        caso_id: k.caso_id, etapa: k.etapa, criado_ms: k.criado_ms, atualizado_ms: Number(k.carimbo_ms) || k.atualizado_ms || 0, resumo: txt(k.resumo, 600),
         cliente: { id: k.cliente_id, nome: txt(k.cliente_nome || fatos.nome || "", 120), telefone: telCli, bairro: txt(fatos.bairro, 80), cidade: txt(fatos.cidade, 80), endereco: txt(fatos.endereco, 200) },
         servico: txt(CATEGORIAS[fatos.categoria]?.rotulo?.split(" (")[0] || fatos.servico || "", 120), problema: txt(fatos.problema, 300), marca: txt(fatos.marca, 60), modelo: txt(fatos.modelo, 60),
         profissional: conf ? { id: conf.prestador_id || null, nome: txt(conf.prestador_nome || pr?.nome || "", 120), telefone: digitos(conf.prestador_tel || pr?.telefone || ""), area: conf.area || pr?.area || "" } : null,

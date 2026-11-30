@@ -26,14 +26,22 @@ const DDL_OS = [
   `CREATE TABLE IF NOT EXISTS os_anexos (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, os_id INTEGER NOT NULL, tipo TEXT NOT NULL, nome TEXT, mime TEXT, dados TEXT,
     ext_midia INTEGER, origem TEXT, por TEXT, erro TEXT, ms INTEGER)`,
   "CREATE UNIQUE INDEX IF NOT EXISTS os_anexos_ext ON os_anexos(org_id, ext_midia)",
-  "CREATE TABLE IF NOT EXISTS os_sync (org_id INTEGER PRIMARY KEY, desde_ms INTEGER NOT NULL DEFAULT 0, clientes_ms INTEGER, ultimo_ms INTEGER, erro TEXT, novas INTEGER)"
+  "CREATE TABLE IF NOT EXISTS os_sync (org_id INTEGER PRIMARY KEY, desde_ms INTEGER NOT NULL DEFAULT 0, clientes_ms INTEGER, ultimo_ms INTEGER, erro TEXT, novas INTEGER)",
+  // Gastos: de uma OS (material, deslocamento, taxa…) ou da oficina (os_id vazio). Cada um vira uma saída no financeiro.
+  `CREATE TABLE IF NOT EXISTS os_gastos (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, os_id INTEGER, data TEXT NOT NULL, competencia TEXT NOT NULL, descricao TEXT NOT NULL,
+    categoria TEXT, valor_cent INTEGER NOT NULL, pago INTEGER NOT NULL DEFAULT 1, criado_por TEXT, criado_ms INTEGER, atualizado_ms INTEGER)`,
+  "CREATE INDEX IF NOT EXISTS os_gastos_comp ON os_gastos(org_id, competencia)",
+  // Regra de divisão: quanto % do valor do cliente fica com a oficina (padrão e por serviço). Usada quando só se sabe o total.
+  "CREATE TABLE IF NOT EXISTS os_regras (org_id INTEGER PRIMARY KEY, padrao_pct REAL, por_servico TEXT, atualizado_por TEXT, atualizado_ms INTEGER)"
 ];
+const DDL_OS_COLUNAS = ["ALTER TABLE os_ordens ADD COLUMN prof_estimado INTEGER NOT NULL DEFAULT 0"];
 const prontos = new WeakSet();
 export async function garantirOS(env) {
   if (prontos.has(env.DB)) return;
   await garantirFinanceiro(env);
   await garantirAdmin(env); // histórico (adm_historico) e contas
   for (const s of DDL_OS) await env.DB.prepare(s).run();
+  for (const s of DDL_OS_COLUNAS) await env.DB.prepare(s).run().catch(() => { }); // já existe
   prontos.add(env.DB);
 }
 
@@ -134,16 +142,19 @@ async function gravarOrdem(env, k, orgId, o, ms) {
   if (!ehOrdem(o)) return "ignorada";
   const profId = o.profissional ? await gravarProfissional(env, orgId, o.profissional, ms) : null;
   const status = statusDaEtapa(o.etapa, o.a_caminho_ms);
-  const vc = o.consulta?.valor_cliente ?? null, vp = o.consulta?.valor_prestador ?? null;
+  const vc = o.consulta?.valor_cliente ?? null;
+  let vp = o.consulta?.valor_prestador ?? null, estimado = 0;
+  // Só o total é conhecido (o profissional disse quanto o cliente pagou): a parte dele sai da regra de divisão da oficina.
+  if (vc != null && vp == null) { const pct = await pctOficina(env, orgId, o.servico); if (pct != null) { vp = parteProfissional(vc, pct); estimado = 1; } }
   const comissao = vc != null && vp != null && vc >= vp ? vc - vp : null;
   const concluida = status === "CONCLUIDA" ? diaDe(o.atualizado_ms) : null;
   const atual = await env.DB.prepare("SELECT * FROM os_ordens WHERE org_id=? AND caso_id=?").bind(orgId, o.caso_id).first();
   const desc = [o.problema, [o.marca, o.modelo].filter(Boolean).join(" ")].filter(Boolean).join(" — ");
   if (!atual) {
     const r = await env.DB.prepare(`INSERT INTO os_ordens(org_id,caso_id,cliente_id,profissional_id,servico,descricao,endereco,bairro,etapa,status,aberta_ms,agendado_txt,concluida_em,competencia,
-        valor_cliente_cent,valor_prof_cent,comissao_cent,a_caminho_ms,resumo,origem,criado_ms,atualizado_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'whatsapp',?,?) RETURNING id`)
+        valor_cliente_cent,valor_prof_cent,comissao_cent,a_caminho_ms,resumo,origem,criado_ms,atualizado_ms,prof_estimado) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'whatsapp',?,?,?) RETURNING id`)
       .bind(orgId, o.caso_id, clienteId, profId, re(o.servico, 120) || null, re(desc, 400) || null, re(o.cliente?.endereco, 200) || null, re(o.cliente?.bairro, 80) || null, o.etapa || null, status,
-        o.criado_ms || ms, re(o.consulta?.disponibilidade, 200) || null, concluida, (concluida || diaDe(o.criado_ms || ms)).slice(0, 7), vc, vp, comissao, o.a_caminho_ms || null, re(o.resumo, 600) || null, ms, ms).first();
+        o.criado_ms || ms, re(o.consulta?.disponibilidade, 200) || null, concluida, (concluida || diaDe(o.criado_ms || ms)).slice(0, 7), vc, vp, comissao, o.a_caminho_ms || null, re(o.resumo, 600) || null, ms, ms, estimado).first();
     await registrarHistorico(env, orgId, "OS", r.id, "criou", `OS ${o.caso_id}`, `Do atendimento no WhatsApp: ${o.servico || "serviço"}${o.cliente?.nome ? " — " + o.cliente.nome : ""}`, "DENIA (atendimento)", ms, "automatico");
     await lancarNoFinanceiro(env, orgId, r.id, ms);
     return "nova";
@@ -151,7 +162,7 @@ async function gravarOrdem(env, k, orgId, o, ms) {
   // Atualiza só o que a equipe não corrigiu à mão.
   const trav = new Set(lerJson(atual.manual, []));
   const novo = { cliente_id: clienteId, profissional_id: profId, servico: re(o.servico, 120) || null, descricao: re(desc, 400) || null, endereco: re(o.cliente?.endereco, 200) || null, bairro: re(o.cliente?.bairro, 80) || null,
-    etapa: o.etapa || null, status, agendado_txt: re(o.consulta?.disponibilidade, 200) || null, concluida_em: concluida, valor_cliente_cent: vc, valor_prof_cent: vp, comissao_cent: comissao, a_caminho_ms: o.a_caminho_ms || null, resumo: re(o.resumo, 600) || null };
+    etapa: o.etapa || null, status, agendado_txt: re(o.consulta?.disponibilidade, 200) || null, concluida_em: concluida, valor_cliente_cent: vc, valor_prof_cent: vp, comissao_cent: comissao, a_caminho_ms: o.a_caminho_ms || null, resumo: re(o.resumo, 600) || null, prof_estimado: trav.has("valor_prof_cent") ? atual.prof_estimado : estimado };
   if (novo.concluida_em) novo.competencia = novo.concluida_em.slice(0, 7);
   // Comissão = o que o cliente paga − o que o profissional recebe, com os valores que valem (os corrigidos pela equipe têm prioridade).
   const evc = trav.has("valor_cliente_cent") ? atual.valor_cliente_cent : vc, evp = trav.has("valor_prof_cent") ? atual.valor_prof_cent : vp;
@@ -227,6 +238,51 @@ export async function lancarNoFinanceiro(env, orgId, osId, ms) {
 }
 
 // ---------------------------------------------------------------------------
+// Regra de divisão (quanto fica com a oficina) e gastos.
+// ---------------------------------------------------------------------------
+const parteProfissional = (vc, pct) => Math.round(vc * (100 - pct) / 100);
+const normServico = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+export async function lerRegras(env, orgId) {
+  const r = await env.DB.prepare("SELECT * FROM os_regras WHERE org_id=?").bind(orgId).first().catch(() => null);
+  return { padrao_pct: r?.padrao_pct ?? null, por_servico: lerJson(r?.por_servico, []), atualizado_por: r?.atualizado_por || null, atualizado_ms: r?.atualizado_ms || null };
+}
+async function pctOficina(env, orgId, servico) {
+  const r = await lerRegras(env, orgId), alvo = normServico(servico);
+  const esp = alvo ? r.por_servico.find(x => normServico(x.servico) && alvo.includes(normServico(x.servico))) : null;
+  const pct = esp ? Number(esp.pct) : r.padrao_pct;
+  return pct == null || !Number.isFinite(Number(pct)) ? null : Math.min(100, Math.max(0, Number(pct)));
+}
+// Regra nova vale para as OS sem a parte do profissional ou com ela estimada (nunca mexe no que a equipe corrigiu nem em mês fechado — o financeiro já cuida disso).
+async function reaplicarRegras(env, orgId, ms) {
+  const l = (await env.DB.prepare("SELECT id, servico, valor_cliente_cent, manual FROM os_ordens WHERE org_id=? AND (prof_estimado=1 OR valor_prof_cent IS NULL) AND valor_cliente_cent IS NOT NULL").bind(orgId).all()).results || [];
+  let n = 0;
+  for (const o of l) {
+    if (lerJson(o.manual, []).includes("valor_prof_cent")) continue;
+    const pct = await pctOficina(env, orgId, o.servico);
+    const vp = pct == null ? null : parteProfissional(o.valor_cliente_cent, pct);
+    await env.DB.prepare("UPDATE os_ordens SET valor_prof_cent=?, comissao_cent=?, prof_estimado=?, atualizado_ms=? WHERE id=?").bind(vp, vp == null ? null : o.valor_cliente_cent - vp, vp == null ? 0 : 1, ms, o.id).run();
+    await lancarNoFinanceiro(env, orgId, o.id, ms); n++;
+  }
+  return n;
+}
+const CATEGORIAS_GASTO = ["Material", "Deslocamento e combustível", "Taxas e tarifas", "Ferramentas e equipamentos", "Mão de obra extra", "Marketing e anúncios", "Aluguel e contas", "Salários e equipe", "Impostos", "Sistemas e telefone", "Outros"];
+async function espelharGasto(env, orgId, g, ms) {
+  const ch = "osgasto:" + g.id;
+  const fechado = async data => Boolean(await env.DB.prepare("SELECT 1 FROM fin_fechamento WHERE org_id=? AND mes=? AND fechado=1").bind(orgId, String(data).slice(0, 7)).first().catch(() => null));
+  const l = await env.DB.prepare("SELECT id, data FROM fin_lanc WHERE org_id=? AND chave_externa=?").bind(orgId, ch).first();
+  if (l && await fechado(l.data)) return false;
+  if (g.apagar) { if (l) await env.DB.prepare("DELETE FROM fin_lanc WHERE id=?").bind(l.id).run(); return true; }
+  if (await fechado(g.data)) return false;
+  const os = g.os_id ? await env.DB.prepare("SELECT caso_id, id FROM os_ordens WHERE id=? AND org_id=?").bind(g.os_id, orgId).first() : null;
+  const desc = `${g.descricao}${os ? ` — OS ${os.caso_id || "M" + os.id}` : ""}`;
+  if (!l) await env.DB.prepare(`INSERT INTO fin_lanc(org_id,tipo,descricao,valor_cent,categoria,data,pago,pago_em,contato,obs,origem,chave_externa,criado_por,criado_ms,atualizado_ms,competencia)
+      VALUES(?,'SAIDA',?,?,?,?,?,?,NULL,?,'os',?,?,?,?,?)`).bind(orgId, desc, g.valor_cent, g.categoria || "Outros", g.data, g.pago ? 1 : 0, g.pago ? g.data : null, os ? "Gasto da OS" : "Gasto da oficina", ch, g.criado_por || "equipe", ms, ms, g.data.slice(0, 7)).run();
+  else await env.DB.prepare("UPDATE fin_lanc SET descricao=?, valor_cent=?, categoria=?, data=?, competencia=?, pago=?, pago_em=?, atualizado_ms=? WHERE id=?")
+    .bind(desc, g.valor_cent, g.categoria || "Outros", g.data, g.data.slice(0, 7), g.pago ? 1 : 0, g.pago ? g.data : null, ms, l.id).run();
+  return true;
+}
+
+// ---------------------------------------------------------------------------
 // Resumo do mês (sempre separado por mês) e os 12 meses para os gráficos.
 // ---------------------------------------------------------------------------
 export async function resumoOS(env, orgId, mes) {
@@ -235,7 +291,9 @@ export async function resumoOS(env, orgId, mes) {
   const conc = ordens.filter(o => o.status === "CONCLUIDA");
   const soma = (l, f) => l.reduce((t, o) => t + (Number(f(o)) || 0), 0);
   const receitaCentral = o => o.quem_recebe === "CENTRAL" ? (o.valor_cliente_cent || 0) - (o.valor_prof_cent || 0) : (o.comissao_cent || 0);
-  const agrupar = (f, val = o => o.valor_cliente_cent || 0) => { const m = new Map(); for (const o of conc) { const k0 = f(o) || "—"; const e = m.get(k0) || { nome: k0, os: 0, faturado: 0, receita: 0 }; e.os++; e.faturado += val(o); e.receita += receitaCentral(o); m.set(k0, e); } return [...m.values()].sort((a, b) => b.faturado - a.faturado); };
+  const gastos = await q("SELECT * FROM os_gastos WHERE org_id=? AND competencia=?", orgId, mes).catch(() => []);
+  const gastoDaOS = new Map(); for (const g of gastos) if (g.os_id) gastoDaOS.set(g.os_id, (gastoDaOS.get(g.os_id) || 0) + g.valor_cent);
+  const agrupar = (f, val = o => o.valor_cliente_cent || 0) => { const m = new Map(); for (const o of conc) { const k0 = f(o) || "—"; const e = m.get(k0) || { nome: k0, os: 0, faturado: 0, receita: 0, profissional: 0, gastos: 0, estimadas: 0 }; e.os++; e.faturado += val(o); e.receita += receitaCentral(o); e.profissional += o.valor_prof_cent || 0; e.gastos += gastoDaOS.get(o.id) || 0; if (o.prof_estimado) e.estimadas++; m.set(k0, e); } return [...m.values()].sort((a, b) => b.faturado - a.faturado); };
   const doze = await q(`SELECT competencia mes, COUNT(*) os, SUM(CASE WHEN status='CONCLUIDA' THEN 1 ELSE 0 END) concluidas, SUM(CASE WHEN status='CONCLUIDA' THEN COALESCE(valor_cliente_cent,0) ELSE 0 END) faturado,
       SUM(CASE WHEN status='CONCLUIDA' THEN (CASE WHEN quem_recebe='CENTRAL' THEN COALESCE(valor_cliente_cent,0)-COALESCE(valor_prof_cent,0) ELSE COALESCE(comissao_cent,0) END) ELSE 0 END) receita
     FROM os_ordens WHERE org_id=? AND competencia BETWEEN ? AND ? GROUP BY competencia ORDER BY competencia`, orgId, somarMes(mes, -11), mes);
@@ -248,7 +306,10 @@ export async function resumoOS(env, orgId, mes) {
       clientes_pendentes: conc.filter(o => o.cliente_pagto !== "PAGO").length, clientes_a_conferir: conc.filter(o => o.cliente_pagto === "A_CONFERIR").length,
       comissoes_a_receber_cent: soma(conc.filter(o => o.quem_recebe !== "CENTRAL" && o.prof_repasse !== "PAGO"), o => o.comissao_cent),
       repasses_a_pagar_cent: soma(conc.filter(o => o.quem_recebe === "CENTRAL" && o.prof_repasse !== "PAGO"), o => o.valor_prof_cent),
-      nf_a_emitir: conc.filter(o => o.nf_status === "PENDENTE").length, sem_valor: conc.filter(o => !o.valor_cliente_cent).length
+      nf_a_emitir: conc.filter(o => o.nf_status === "PENDENTE").length, sem_valor: conc.filter(o => !o.valor_cliente_cent).length,
+      sem_divisao: conc.filter(o => o.valor_cliente_cent && o.valor_prof_cent == null).length, divisao_estimada: conc.filter(o => o.prof_estimado).length,
+      gastos_os_cent: soma(gastos.filter(g => g.os_id), g => g.valor_cent), gastos_gerais_cent: soma(gastos.filter(g => !g.os_id), g => g.valor_cent),
+      lucro_oficina_cent: soma(conc, receitaCentral) - soma(gastos, g => g.valor_cent)
     },
     por_profissional: agrupar(o => o.prof_nome), por_servico: agrupar(o => o.servico), por_bairro: agrupar(o => o.bairro), doze_meses: doze
   };
@@ -281,6 +342,76 @@ export async function rotasOS(request, env, k, orgId, papel, resto) {
     return r.erro ? json({ erro: "Não consegui ler o atendimento: " + r.erro }, 502) : json({ ok: true, ...r });
   }
   if (area === "resumo" && metodo === "GET") return json(await resumoOS(env, orgId, mesPedido()));
+
+  // ----- Regra de divisão (quanto fica com a oficina)
+  if (area === "regras" && metodo === "GET") return json({ ...(await lerRegras(env, orgId)), categorias_gasto: CATEGORIAS_GASTO });
+  if (area === "regras" && metodo === "PUT") {
+    if (!admin) return json({ erro: "Só o administrador muda a divisão." }, 403);
+    const { c, erro } = await corpo(); if (erro) return json({ erro }, 400);
+    const pct = v => v === null || v === "" || v === undefined ? null : Number(String(v).replace(",", "."));
+    const padrao = pct(c.padrao_pct);
+    if (padrao != null && !(padrao >= 0 && padrao <= 100)) return json({ erro: "A porcentagem da oficina vai de 0 a 100." }, 400);
+    const lista = [];
+    for (const x of Array.isArray(c.por_servico) ? c.por_servico.slice(0, 60) : []) {
+      const nome = re(x?.servico, 80), p0 = pct(x?.pct);
+      if (!nome) continue;
+      if (!(p0 >= 0 && p0 <= 100)) return json({ erro: `Porcentagem inválida para "${nome}".` }, 400);
+      lista.push({ servico: nome, pct: p0 });
+    }
+    await env.DB.prepare("INSERT INTO os_regras(org_id,padrao_pct,por_servico,atualizado_por,atualizado_ms) VALUES(?,?,?,?,?) ON CONFLICT(org_id) DO UPDATE SET padrao_pct=excluded.padrao_pct, por_servico=excluded.por_servico, atualizado_por=excluded.atualizado_por, atualizado_ms=excluded.atualizado_ms")
+      .bind(orgId, padrao, JSON.stringify(lista), eu.nome, ms).run();
+    await registrarHistorico(env, orgId, "OS", 0, "atualizou", "Divisão da oficina", `Oficina fica com ${padrao ?? "—"}% (padrão)${lista.length ? "; " + lista.map(x => `${x.servico}: ${x.pct}%`).join(", ") : ""}`, eu.nome, ms, "manual").catch(() => { });
+    const reaplicadas = await reaplicarRegras(env, orgId, ms);
+    return json({ ok: true, reaplicadas, ...(await lerRegras(env, orgId)) });
+  }
+
+  // ----- Gastos (da OS ou da oficina)
+  if (area === "gastos" && !id1 && metodo === "GET") {
+    const mes = mesPedido();
+    const l = await q(`SELECT g.*, o.caso_id, o.servico, p.nome AS prof_nome FROM os_gastos g LEFT JOIN os_ordens o ON o.id=g.os_id AND o.org_id=g.org_id LEFT JOIN os_profissionais p ON p.id=o.profissional_id
+      WHERE g.org_id=? AND g.competencia=? ORDER BY g.data DESC, g.id DESC`, orgId, mes);
+    return json({ gastos: l, mes, categorias: CATEGORIAS_GASTO });
+  }
+  if (area === "gastos" && (metodo === "POST" || (id1 && metodo === "PUT"))) {
+    const { c, erro } = await corpo(); if (erro) return json({ erro }, 400);
+    const valor = centavos(c.valor);
+    const data = dataValida(c.data) ? c.data : hoje;
+    const descricao = re(c.descricao, 160);
+    if (!descricao) return json({ erro: "Diga o que foi o gasto." }, 400);
+    if (!(valor > 0)) return json({ erro: "Informe o valor do gasto." }, 400);
+    let osId = null;
+    if (c.os !== undefined && c.os !== null && String(c.os).trim() !== "") {
+      const ref = String(c.os).trim().replace(/^#|^os\s*/i, "");
+      const o = /^m\d+$/i.test(ref) ? await env.DB.prepare("SELECT id FROM os_ordens WHERE org_id=? AND id=?").bind(orgId, Number(ref.slice(1))).first()
+        : await env.DB.prepare("SELECT id FROM os_ordens WHERE org_id=? AND (caso_id=? OR id=?) ORDER BY caso_id=? DESC LIMIT 1").bind(orgId, Number(ref) || -1, Number(c.os_id) || -1, Number(ref) || -1).first();
+      if (!o) return json({ erro: `Não achei a OS ${ref}.` }, 400);
+      osId = o.id;
+    }
+    const categoria = CATEGORIAS_GASTO.includes(c.categoria) ? c.categoria : "Outros";
+    const pago = c.pago === false || c.pago === 0 ? 0 : 1;
+    if (id1) {
+      const atual = await env.DB.prepare("SELECT * FROM os_gastos WHERE id=? AND org_id=?").bind(id1, orgId).first();
+      if (!atual) return json({ erro: "Gasto não encontrado." }, 404);
+      const g = { ...atual, os_id: osId, data, descricao, categoria, valor_cent: valor, pago };
+      if (!(await espelharGasto(env, orgId, g, ms))) return json({ erro: "O mês deste gasto está fechado no financeiro." }, 409);
+      await env.DB.prepare("UPDATE os_gastos SET os_id=?, data=?, competencia=?, descricao=?, categoria=?, valor_cent=?, pago=?, atualizado_ms=? WHERE id=?").bind(osId, data, data.slice(0, 7), descricao, categoria, valor, pago, ms, id1).run();
+      return json({ ok: true, id: id1 });
+    }
+    const r = await env.DB.prepare("INSERT INTO os_gastos(org_id,os_id,data,competencia,descricao,categoria,valor_cent,pago,criado_por,criado_ms,atualizado_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id")
+      .bind(orgId, osId, data, data.slice(0, 7), descricao, categoria, valor, pago, eu.nome, ms, ms).first();
+    if (!(await espelharGasto(env, orgId, { id: r.id, os_id: osId, data, descricao, categoria, valor_cent: valor, pago, criado_por: eu.nome }, ms))) {
+      await env.DB.prepare("DELETE FROM os_gastos WHERE id=?").bind(r.id).run();
+      return json({ erro: "O mês deste gasto está fechado no financeiro." }, 409);
+    }
+    return json({ ok: true, id: r.id });
+  }
+  if (area === "gastos" && id1 && metodo === "DELETE") {
+    const atual = await env.DB.prepare("SELECT * FROM os_gastos WHERE id=? AND org_id=?").bind(id1, orgId).first();
+    if (!atual) return json({ erro: "Gasto não encontrado." }, 404);
+    if (!(await espelharGasto(env, orgId, { ...atual, apagar: true }, ms))) return json({ erro: "O mês deste gasto está fechado no financeiro." }, 409);
+    await env.DB.prepare("DELETE FROM os_gastos WHERE id=?").bind(id1).run();
+    return json({ ok: true });
+  }
 
   // ----- Ordens
   if (area === "ordens" && !id1 && metodo === "GET") {
@@ -331,6 +462,14 @@ export async function rotasOS(request, env, k, orgId, papel, resto) {
     if (!campos.length) return json({ ok: true });
     const manual = [...new Set([...lerJson(atual.manual, []), ...campos.filter(x => !["competencia", "comissao_cent"].includes(x))])];
     await env.DB.prepare(`UPDATE os_ordens SET ${campos.map(x => x + "=?").join(",")}, manual=?, atualizado_ms=? WHERE id=?`).bind(...campos.map(x => v[x]), JSON.stringify(manual), ms, id1).run();
+    if (campos.includes("valor_prof_cent")) await env.DB.prepare("UPDATE os_ordens SET prof_estimado=0 WHERE id=?").bind(id1).run();
+    else if (campos.includes("valor_cliente_cent")) { // só o total mudou: a parte do profissional segue a regra da oficina (se não foi digitada)
+      const o = await env.DB.prepare("SELECT servico, valor_cliente_cent, valor_prof_cent, prof_estimado FROM os_ordens WHERE id=?").bind(id1).first();
+      if (o.valor_cliente_cent != null && (o.valor_prof_cent == null || o.prof_estimado)) {
+        const pct = await pctOficina(env, orgId, o.servico);
+        if (pct != null) { const vp = parteProfissional(o.valor_cliente_cent, pct); await env.DB.prepare("UPDATE os_ordens SET valor_prof_cent=?, comissao_cent=?, prof_estimado=1 WHERE id=?").bind(vp, o.valor_cliente_cent - vp, id1).run(); }
+      }
+    }
     const legivel = x => ({ valor_cliente_cent: "valor do cliente", valor_prof_cent: "valor do profissional", comissao_cent: "comissão", cliente_pagto: "pagamento do cliente", prof_repasse: "acerto com o profissional", nf_status: "nota fiscal" }[x] || x.replace(/_/g, " "));
     await registrarHistorico(env, orgId, "OS", id1, "alterou", `OS ${atual.caso_id || id1}`, campos.map(x => `${legivel(x)}: ${/_cent$/.test(x) ? dinheiro(atual[x] || 0) : atual[x] ?? "—"} → ${/_cent$/.test(x) ? dinheiro(v[x] || 0) : v[x] ?? "—"}`).join("; "), eu, ms, "painel");
     await lancarNoFinanceiro(env, orgId, id1, ms);

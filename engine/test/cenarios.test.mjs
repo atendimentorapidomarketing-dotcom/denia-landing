@@ -2064,3 +2064,80 @@ test("Pendências do dia: o profissional que disse 'vou ver' recebe a lista nume
   await a.cliente(QEZIA, "1 – faço por 900, amanhã às 10h");
   assert.match(a.ultimoPara(CLI), /R\$ 900,00/, "o recado foi para a cliente certa");
 });
+
+test("Trava de área: cliente com atendimento do estofador pede um armário — vira atendimento novo e vai ao marceneiro, nunca ao estofador", async () => {
+  const QEZIA = "5521998652205";
+  const a = await criarAmbiente();
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "troca de tecido do sofá", bairro: "Copacabana" } });
+  await a.cliente(CLI, "Quero trocar o tecido do sofá, Copacabana", { nome: "Maria" });
+  const nCarlos = a.para(CARLOS_ESTOF).length;
+  assert.ok(nCarlos >= 1);
+  // A IA erra: trata o pedido novo como pergunta ao profissional do atendimento atual.
+  a.llmCliente = () => decisao({ resposta: "Vou verificar e já te retorno.", intencao: "PERGUNTA_PARA_PROFISSIONAL", novo_pedido: false, quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, resposta_para_profissional: "a cliente quer um armário sob medida", fatos: { servico: "armário sob medida", bairro: "Copacabana" } });
+  await a.cliente(CLI, "Ah, e também quero fazer um armário sob medida");
+  assert.equal(a.para(CARLOS_ESTOF).length, nCarlos, "o estofador não recebe o pedido de armário");
+  assert.ok(a.para(QEZIA).some(e => /armário sob medida/.test(e.texto || "")), "o marceneiro recebe");
+  assert.equal(a.DB.q("SELECT COUNT(*) n FROM d30_casos")[0].n, 2, "virou outro atendimento");
+});
+
+test("OS da Central: concluído com o valor dito pelo profissional; valor diferente do combinado avisa; a sincronização entrega o caso concluído", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "troca de tecido do sofá", bairro: "Copacabana", endereco: "Rua Barata Ribeiro, 200" } });
+  await a.cliente(CLI, "Quero trocar o tecido do sofá, Rua Barata Ribeiro, 200, Copacabana", { nome: "Maria" });
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 60000, valor_e_final: "SIM", disponibilidade: "amanhã às 14h" });
+  await a.cliente(CARLOS_ESTOF, "Faço, 600 final, amanhã às 14h");
+  a.llmCliente = () => decisao({ resposta: "Ótimo!", intencao: "ACEITA_PROPOSTA" });
+  await a.cliente(CLI, "Pode ser");
+  a.llmPrestador = () => prest({ tipo: "CONFIRMA_AGENDAMENTO" });
+  await a.cliente(CARLOS_ESTOF, "Confirmado");
+  const marco = a.agora;
+  a.llmPrestador = () => prest({ tipo: "COMENTARIO" });
+  a.llmProfAgendado = () => ({ resposta: "Perfeito, obrigada! 🙏", precisa_equipe: false, servico: "FEITO", valor_cobrado: 750 });
+  await a.cliente(CARLOS_ESTOF, "Terminei, mas ficou 750 porque trocou a espuma");
+  assert.equal(a.DB.q("SELECT etapa FROM d30_casos")[0].etapa, "CONCLUIDO");
+  assert.ok(a.DB.q("SELECT 1 FROM d30_eventos WHERE tipo='VALOR_DIFERENTE'").length, "valor diferente fica registrado");
+  assert.ok((await a.avisos()).some(t => /combinado era R\$\s?600,00 e ele disse R\$\s?750,00/.test(t)), "a equipe confere no painel");
+  const r = await (await api(a, `/platform/os?desde_ms=${marco - 1}`)).json();
+  assert.ok(r.sucesso, JSON.stringify(r));
+  const os = r.os.find(x => x.etapa === "CONCLUIDO");
+  assert.ok(os, "o caso concluído vem na sincronização da OS");
+  assert.ok(os.atualizado_ms >= marco);
+  assert.equal(r.proximo_ms, Math.max(...r.os.map(x => x.atualizado_ms)));
+});
+
+test("OS da Central: valor que não está escrito na mensagem nunca é registrado", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "troca de tecido do sofá", bairro: "Copacabana", endereco: "Rua Barata Ribeiro, 200" } });
+  await a.cliente(CLI, "Quero trocar o tecido do sofá, Rua Barata Ribeiro, 200, Copacabana", { nome: "Maria" });
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 60000, valor_e_final: "SIM", disponibilidade: "amanhã às 14h" });
+  await a.cliente(CARLOS_ESTOF, "Faço, 600 final, amanhã às 14h");
+  a.llmCliente = () => decisao({ resposta: "Ótimo!", intencao: "ACEITA_PROPOSTA" });
+  await a.cliente(CLI, "Pode ser");
+  a.llmPrestador = () => prest({ tipo: "CONFIRMA_AGENDAMENTO" });
+  await a.cliente(CARLOS_ESTOF, "Confirmado");
+  a.llmPrestador = () => prest({ tipo: "COMENTARIO" });
+  a.llmProfAgendado = () => ({ resposta: "Perfeito!", precisa_equipe: false, servico: "FEITO", valor_cobrado: 900 });
+  await a.cliente(CARLOS_ESTOF, "Terminei agora");
+  assert.equal(a.DB.q("SELECT valor_cliente FROM d30_consultas ORDER BY id DESC")[0].valor_cliente, 60000, "fica o combinado");
+  assert.equal(a.DB.q("SELECT 1 FROM d30_eventos WHERE tipo='VALOR_DIFERENTE'").length, 0);
+});
+
+test("OS da Central: agendado há mais de 30 dias sem novidade é concluído pelo cron e entra na sincronização", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "troca de tecido do sofá", bairro: "Copacabana", endereco: "Rua Barata Ribeiro, 200" } });
+  await a.cliente(CLI, "Quero trocar o tecido do sofá, Rua Barata Ribeiro, 200, Copacabana", { nome: "Maria" });
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 60000, valor_e_final: "SIM", disponibilidade: "amanhã às 14h" });
+  await a.cliente(CARLOS_ESTOF, "Faço, 600 final, amanhã às 14h");
+  a.llmCliente = () => decisao({ resposta: "Ótimo!", intencao: "ACEITA_PROPOSTA" });
+  await a.cliente(CLI, "Pode ser");
+  a.llmPrestador = () => prest({ tipo: "CONFIRMA_AGENDAMENTO" });
+  await a.cliente(CARLOS_ESTOF, "Confirmado");
+  assert.equal(a.DB.q("SELECT etapa FROM d30_casos")[0].etapa, "AGENDADO");
+  const sincronizado = Math.max(...a.DB.q("SELECT atualizado_ms FROM d30_consultas").map(x => x.atualizado_ms), a.DB.q("SELECT atualizado_ms FROM d30_casos")[0].atualizado_ms);
+  a.agora += 32 * 86400000;
+  await a.cron();
+  assert.equal(a.DB.q("SELECT etapa FROM d30_casos")[0].etapa, "CONCLUIDO");
+  const r = await (await api(a, `/platform/os?desde_ms=${sincronizado}`)).json();
+  assert.equal(r.os.length, 1, "a OS fica sabendo da conclusão");
+  assert.equal(r.os[0].etapa, "CONCLUIDO");
+});
