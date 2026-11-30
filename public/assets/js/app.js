@@ -2023,9 +2023,8 @@
     const recarregar = () => blocoNumerosWhatsapp(caixa, opcoes);
     const pontos = agruparSerie(diario, dias.length <= 92 ? "dia" : dias.length <= 370 ? "semana" : "mes", f.metrica);
     const nomeM = (METRICAS.find(x => x[0] === f.metrica) || ["", ""])[1];
-    const csv = () => baixarCsv(`whatsapp-${u.de}-a-${u.ate}.csv`, [["Dia", ...METRICAS.map(x => x[1])], ...diario.map(d => [dataCompleta(d.data), ...METRICAS.map(x => d[x[0]])])]);
     trocar(caixa, h("section", { class: "cartao vidro" },
-      h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Números do WhatsApp" }), botao("Baixar planilha", csv, "btn-secundario btn-pequeno")),
+      h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Números do WhatsApp" }), botao("Baixar planilha (Excel)", (_e, b) => baixarPlanilhaClientes(de, ate, b), "btn-primario btn-pequeno")),
       opcoes.semPeriodo ? null : h("div", { class: "abas abas-chips", style: "margin:10px 0" }, [[7, "7 dias"], [30, "30 dias"], [60, "60 dias"], [90, "90 dias"], [180, "6 meses"], [365, "12 meses"]].map(([v, n]) => h("button", { type: "button", class: "aba" + (f.dias === v ? " ativo" : ""), onclick: () => { f.dias = v; recarregar(); } }, n))),
       h("section", { class: "grade grade-4" }, METRICAS.map(([k, n]) => h("button", { type: "button", class: "metrica vidro metrica-botao" + (f.metrica === k ? " ativo" : ""), "aria-pressed": f.metrica === k ? "true" : "false", onclick: () => { f.metrica = k; recarregar(); } }, h("span", { text: n }), h("strong", { text: numero(soma(k)) }), h("small", { text: `${numero(Math.round((soma(k) / (dias.length || 1)) * 10) / 10)} por dia` }))),
         h("div", { class: "metrica vidro" }, h("span", { text: "Taxa de entrega" }), h("strong", { text: en.taxa_entrega != null ? String(en.taxa_entrega).replace(".", ",") + "%" : "—" }), h("small", { text: `${numero(u.contatos || 0)} contatos diferentes no período` }))),
@@ -2106,7 +2105,6 @@
     const total = st.total || 0, semLoja = (st.por_categoria || []).reduce((s, x) => s + Number(x.sem_loja || 0), 0);
     const pct = n => total ? `${Math.round((n / total) * 100)}%` : "—";
     const pontos = agruparSerie(diario, dias.length <= 92 ? "dia" : "semana", "buscas");
-    const csv = () => baixarCsv(`guia-buscas-${de}-a-${ate}.csv`, [["Categoria", "Tipo", "Buscas", "Sem loja cadastrada"], ...(st.por_categoria || []).map(x => [x.categoria, x.tipo === "PRODUTO" ? "Produto" : "Serviço", x.n, x.sem_loja || 0])]);
     trocar(area,
       h("section", { class: "cartao vidro filtros-desempenho" }, h("div", { class: "abas abas-chips", role: "group", "aria-label": "Período" },
         [[1, "Hoje"], [7, "7 dias"], [30, "30 dias"], [90, "90 dias"], [180, "6 meses"], [365, "12 meses"]].map(([v, n]) => h("button", { type: "button", class: "aba" + (f.dias === v ? " ativo" : ""), "aria-pressed": f.dias === v ? "true" : "false", onclick: () => { f.dias = v; navegar(); } }, n)))),
@@ -2115,7 +2113,7 @@
         metrica("Clientes diferentes", numero(st.contatos || 0), "pessoas que usaram o guia"),
         metrica("Sem gastar IA", pct((via.BOTAO || 0) + (via.PALAVRA || 0)), `${numero((via.BOTAO || 0) + (via.PALAVRA || 0))} pelos botões ou por palavra`),
         metrica("Sem loja cadastrada", numero(semLoja), semLoja ? "procuraram algo que ainda não tem loja" : "toda busca encontrou loja")),
-      h("section", { class: "cartao vidro" }, h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Buscas por dia" }), botao("Baixar planilha", csv, "btn-secundario btn-pequeno")),
+      h("section", { class: "cartao vidro" }, h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Buscas por dia" }), botao("Baixar planilha (Excel)", (_e, b) => baixarPlanilhaClientes(de, ate, b), "btn-primario btn-pequeno")),
         pontos.some(p => p.valor) ? graficoLinha(pontos, null, "Buscas", "") : vazio("Nenhuma busca neste período", "Quando os clientes usarem o guia no WhatsApp, os números aparecem aqui.")),
       h("section", { class: "grade grade-2" },
         h("div", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "O que mais procuram" }),
@@ -2527,6 +2525,18 @@
         try { await zap("respostas", { metodo: "POST", corpo: { respostas } }); estado.respostasZap = null; aviso("Respostas salvas.", "ok"); } catch (e) { aviso(e.message, "erro"); }
       }, "btn-primario") : null));
   }
+  // A planilha profissional de clientes (a mesma do e-mail e de Relatórios) para o período da tela (até 3 meses).
+  async function baixarPlanilhaClientes(de, ate, b) {
+    const t0 = b.textContent; b.textContent = "Gerando planilha…"; b.disabled = true;
+    try {
+      const min = isoLocal(new Date(Date.parse(ate + "T12:00:00Z") - 91 * 86400000));
+      const x = await org(`relatorio?de=${de < min ? min : de}&ate=${ate}&formato=xlsx`);
+      const bin = atob(x.base64), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+      const a = h("a", { href: url, download: x.nome }); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { aviso(e.message, "erro"); } finally { b.textContent = t0; b.disabled = false; }
+  }
   async function abaZapVisao(area, vivo) {
     const f = estado.zapF = estado.zapF || { dias: 30, metrica: "clientes" };
     const de = isoLocal(new Date(Date.now() - (f.dias - 1) * 86400000)), ate = isoLocal(new Date());
@@ -2546,7 +2556,6 @@
     const semLoja = (st.por_opcao || []).reduce((s, x) => s + Number(x.sem || 0), 0);
     const pontos = agruparSerie(diario, dias.length <= 92 ? "dia" : "semana", f.metrica);
     const nomeM = f.metrica === "buscas" ? "Buscas no menu" : f.metrica === "mensagens" ? "Mensagens recebidas" : "Clientes (conversas)";
-    const csv = () => baixarCsv(`chatbot-${de}-a-${ate}.csv`, [["Dia", "Clientes", "Buscas", "Mensagens recebidas"], ...diario.map(d => [dataCompleta(d.data), d.clientes, d.buscas, d.mensagens]), [], ["Opção", "Buscas", "Sem contato cadastrado"], ...(st.por_opcao || []).map(x => [x.caminho, x.n, x.sem || 0])]);
     trocar(area,
       passos.length ? h("section", { class: "grade grade-3" }, passos.map(([t, d, l], i) => passoInicial(String(i + 1).padStart(2, "0"), t, d, l))) : null,
       h("section", { class: "cartao vidro filtros-desempenho" }, h("div", { class: "abas abas-chips", role: "group", "aria-label": "Período" },
@@ -2557,7 +2566,7 @@
         h("button", { type: "button", class: "metrica vidro metrica-botao" + (f.metrica === "buscas" ? " ativo" : ""), onclick: () => { f.metrica = "buscas"; navegar(); } }, h("span", { text: "Buscas no menu" }), h("strong", { text: numero(tot) }), h("small", { text: `${numero(Math.round((tot / (dias.length || 1)) * 10) / 10)} por dia` })),
         metrica("Sem gastar IA", tot ? `${Math.round((((via.BOTAO || 0) + (via.PALAVRA || 0)) / tot) * 100)}%` : "—", `${numero(ms.robo || 0)} respostas do robô · ${numero(ms.ia || 0)} da IA`),
         metrica("Taxa de entrega", en.taxa != null ? String(en.taxa).replace(".", ",") + "%" : "—", `${numero(en.lidas || 0)} lidas · ${numero(en.falhas || 0)} não chegaram`)),
-      h("section", { class: "cartao vidro" }, h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: nomeM + " por dia" }), botao("Baixar planilha", csv, "btn-secundario btn-pequeno")),
+      h("section", { class: "cartao vidro" }, h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: nomeM + " por dia" }), botao("Baixar planilha (Excel)", (_e, b) => baixarPlanilhaClientes(de, ate, b), "btn-primario btn-pequeno")),
         pontos.some(p => p.valor) ? graficoLinha(pontos, null, nomeM, "") : vazio("Nada neste período", "Quando os clientes usarem o WhatsApp, os números aparecem aqui.")),
       h("section", { class: "grade grade-2" },
         h("div", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "O que mais procuram" }), (st.por_opcao || []).length ? barras(st.por_opcao.slice(0, 12).map(x => ({ rotulo: x.caminho, valor: Number(x.n || 0) }))) : vazio("Sem buscas", ""),
