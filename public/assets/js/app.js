@@ -566,12 +566,14 @@
   // Painel
   // ---------------------------------------------------------------------------
 
-  // Clientes que entraram em contato: últimas 24 h, hoje e últimos 7 dias (chatbot e IA somados).
+  // Clientes que entraram em contato: hoje (desde 00:00), os enviados ao Telegram hoje e os últimos 7 dias (chatbot e IA somados).
   async function faixaClientes(caixa) {
     const r = await org("relatorio?resumo=1");
     caixa.replaceChildren(h("section", { class: "grade grade-4" },
-      metrica("Clientes nas últimas 24 horas", numero(r.ultimas_24h.clientes), `${numero(r.ultimas_24h.conversas)} conversas · ${numero(r.ultimas_24h.novos)} novos`),
-      metrica("Clientes hoje", numero(r.hoje.clientes), `${numero(r.hoje.novos)} novos · ${numero(r.hoje.recorrentes)} recorrentes`),
+      metrica("Clientes hoje", numero(r.hoje.clientes), `desde 00:00 · ${numero(r.hoje.novos)} novos · ${numero(r.hoje.recorrentes)} recorrentes`),
+      r.hoje.avisos !== undefined
+        ? metrica("Enviados ao Telegram hoje", numero(r.hoje.avisados || 0), `escolheram uma opção do menu · ${numero(Math.max(0, r.hoje.clientes - (r.hoje.avisados || 0)))} só mandaram mensagem`)
+        : metrica("Conversas hoje", numero(r.hoje.conversas), `${numero(r.hoje.novos)} cliente(s) novo(s)`),
       metrica("Clientes nos últimos 7 dias", numero(r.sete_dias.clientes), `${numero(r.sete_dias.conversas)} conversas · ${numero(r.sete_dias.voltaram)} voltaram`),
       h("a", { class: "metrica vidro metrica-botao", href: "#/relatorios" }, h("span", { text: "Mais procurado nos 7 dias" }), h("strong", { text: r.categorias[0] ? r.categorias[0].categoria : "Sem dados" }), h("small", { text: "Abrir relatórios" }))));
     // Tudo zerado: diz o porquê (número desconectado, mensagens indo para outro sistema, chave errada…) e como resolver.

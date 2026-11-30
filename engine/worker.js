@@ -36,7 +36,7 @@
 //       relatório diário. Nunca inicia conversa nova por conta própria.
 // ============================================================================
 
-const VERSAO = "34.20.0";
+const VERSAO = "34.20.1";
 const SCHEMA_VERSAO = "33.5.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1962,6 +1962,8 @@ async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400,
     if (a.mime.startsWith("image/")) content.push({ type: "input_image", image_url: url, detail: ["low", "auto"].includes(detalhe) ? detalhe : "high" });
     else content.push({ type: "input_file", filename: a.nome || "documento.pdf", file_data: url });
   }
+  // A OpenAI exige a palavra "json" nas mensagens (não basta nas instruções) para json_object.
+  if (!content.some(x => x.type === "input_text" && /json/i.test(x.text || ""))) content.push({ type: "input_text", text: "Responda em JSON." });
   const interna = !modeloForcado && ehTarefaInterna(instrucoes) && String(env.OPENAI_ECONOMIA || "") !== "desligada";
   const corpo = { model: String(modeloForcado || "").trim() || (interna ? modeloEconomico(env) : modelo(env)), instructions: instrucoes, input: [{ role: "user", content }], text: { format: { type: "json_object" } }, max_output_tokens: maxTokens, store: false,
     // Mesma chave para o mesmo tipo de tarefa: as chamadas caem no mesmo cache (o começo repetido sai a 10%).
