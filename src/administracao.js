@@ -1450,11 +1450,18 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
     if (area === "relatorio.xlsx") {
       const v = c0 => Math.round(c0) / 100;
       const abas = [
-        { nome: "Resumo", linhas: [["Item", "Valor"], ["Período", r.nome], ["Entrou", v(r.entrou)], ["Saiu", v(r.saiu)], ["Resultado", v(r.resultado)], ...r.saldos.map(x => [`${x.tipo === "CAIXA" ? "Caixa" : "Banco"} — ${x.nome} em ${br(r.fim)}`, v(x.saldo_cent)]), ["Em aberto (a receber)", v(r.receber.total)], ["Pagos com atraso", r.atrasados.length], ["Multa + juros não cobrados", v(r.atrasados_deixou)]], larguras: [40, 18] },
-        { nome: "Entradas", linhas: [["Data", "Categoria", "Descrição", "Quem", "Forma", "Valor"], ...r.entradas.flatMap(g => g.itens.map(l => [br(l.pago_em), g.categoria, l.descricao, l.contato || "", l.forma || "", v(valorDe(l))]))], larguras: [12, 24, 50, 26, 14, 14] },
-        { nome: "Saídas", linhas: [["Data", "Categoria", "Descrição", "Quem", "Forma", "Valor"], ...r.saidas.flatMap(g => g.itens.map(l => [br(l.pago_em), g.categoria, l.descricao, l.contato || "", l.forma || "", v(valorDe(l))]))], larguras: [12, 24, 50, 26, 14, 14] },
-        { nome: "Em aberto", linhas: [["Vencimento", "Descrição", "Quem", "Valor", "Situação"], ...[...r.receber.antes, ...r.receber.mes].map(l => [br(l.data), l.descricao, l.contato || "", v(l.valor_cent), l.data < r.inicio ? "Anterior" : "Do período"])], larguras: [12, 50, 26, 14, 12] },
-        { nome: "Atrasos", linhas: [["Pago em", "Quem", "Dias", "Aluguel", "Multa + juros"], ...r.atrasados.map(l => [br(l.pago_em), l.contato || l.descricao, l.dias, v(valorDe(l)), v(l.deixou_cent)])], larguras: [12, 40, 8, 14, 14] }
+        { nome: "Resumo", semGrade: true, congelar: false, retrato: true, larguras: [44, 22], mesclar: ["A1:B1", "A2:B2"], rodape: `DENIA · Relatório do mês · ${r.nome}`, linhas: [
+          [{ v: "Relatório do mês", s: "titulo" }], [{ v: `${(await env.DB.prepare("SELECT nome FROM plt_organizacoes WHERE id=?").bind(orgId).first().catch(() => null))?.nome || ""} · ${r.nome}`, s: "sub" }], [],
+          [{ v: "Resultado", s: "secao" }], [{ v: "Indicador", s: "cab" }, { v: "Valor", s: "cab" }],
+          [{ v: "Entrou", s: "kpi" }, { v: v(r.entrou), s: "kpim" }], [{ v: "Saiu", s: "kpi" }, { v: v(r.saiu), s: "kpim" }], [{ v: "Resultado", s: "kpi" }, { v: v(r.resultado), s: "kpim" }],
+          [], [{ v: "Saldos", s: "secao" }], [{ v: "Conta", s: "cab" }, { v: "Saldo", s: "cab" }],
+          ...r.saldos.map(x => [{ v: `${x.tipo === "CAIXA" ? "Caixa" : "Banco"} — ${x.nome} em ${br(r.fim)}`, s: "kpi" }, { v: v(x.saldo_cent), s: "kpim" }]),
+          [], [{ v: "Pendências", s: "secao" }],
+          [{ v: "Em aberto (a receber)", s: "kpi" }, { v: v(r.receber.total), s: "kpim" }], [{ v: "Pagos com atraso", s: "kpi" }, { v: r.atrasados.length, s: "kpiv" }], [{ v: "Multa + juros não cobrados", s: "kpi" }, { v: v(r.atrasados_deixou), s: "kpim" }]] },
+        { nome: "Entradas", titulo: "Entradas", subtitulo: r.nome, total: true, linhas: [["Data", "Categoria", "Descrição", "Quem", "Forma", "Valor"], ...r.entradas.flatMap(g => g.itens.map(l => [br(l.pago_em), g.categoria, l.descricao, l.contato || "", l.forma || "", v(valorDe(l))]))], larguras: [12, 24, 50, 26, 14, 14] },
+        { nome: "Saídas", titulo: "Saídas", subtitulo: r.nome, total: true, linhas: [["Data", "Categoria", "Descrição", "Quem", "Forma", "Valor"], ...r.saidas.flatMap(g => g.itens.map(l => [br(l.pago_em), g.categoria, l.descricao, l.contato || "", l.forma || "", v(valorDe(l))]))], larguras: [12, 24, 50, 26, 14, 14] },
+        { nome: "Em aberto", titulo: "Em aberto (a receber)", subtitulo: r.nome, total: true, linhas: [["Vencimento", "Descrição", "Quem", "Valor", "Situação"], ...[...r.receber.antes, ...r.receber.mes].map(l => [br(l.data), l.descricao, l.contato || "", v(l.valor_cent), l.data < r.inicio ? "Anterior" : "Do período"])], larguras: [12, 50, 26, 14, 12] },
+        { nome: "Atrasos", titulo: "Pagos com atraso", subtitulo: r.nome, total: true, moeda: [3, 4], linhas: [["Pago em", "Quem", "Dias de atraso", "Valor", "Multa + juros"], ...r.atrasados.map(l => [br(l.pago_em), l.contato || l.descricao, l.dias, v(valorDe(l)), v(l.deixou_cent)])], larguras: [12, 40, 14, 14, 14] }
       ];
       return new Response(gerarXlsx(abas), { headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="relatorio-${de ? de + "_" + ate : mes}.xlsx"`, "cache-control": "no-store" } });
     }

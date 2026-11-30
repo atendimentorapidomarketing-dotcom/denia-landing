@@ -832,14 +832,14 @@ export async function rotasFinanceiro(request, env, k, orgId, papel, resto) {
     const data = d => d ? String(d).slice(0, 10).split("-").reverse().join("/") : "";
     const abertas = lancs.filter(l => !l.pago);
     const xlsx = gerarXlsxF([
-      { nome: "DRE competência", linhas: linhasDre(dreC), larguras: [48, ...dreC.meses.map(() => 16), 16] },
-      { nome: "DRE caixa", linhas: linhasDre(dreX), larguras: [48, ...dreX.meses.map(() => 16), 16] },
-      { nome: "Lançamentos", linhas: [["ID", "Competência", "Vencimento", "Pagamento", "Tipo", "Categoria", "Grupo na DRE", "Descrição", "Cliente/fornecedor", "Centro de custo", "Conta", "Forma", "Valor previsto", "Valor pago", "Situação", "Fora da conta", "Anexos", "Lançado por", "Confirmado por", "Observação"],
+      { nome: "DRE competência", titulo: "DRE — regime de competência", subtitulo: de === ate ? nomeMes(de) : `${nomeMes(de)} a ${nomeMes(ate)}`, moeda: "numeros", linhas: linhasDre(dreC), larguras: [48, ...dreC.meses.map(() => 16), 16] },
+      { nome: "DRE caixa", titulo: "DRE — regime de caixa", subtitulo: de === ate ? nomeMes(de) : `${nomeMes(de)} a ${nomeMes(ate)}`, moeda: "numeros", linhas: linhasDre(dreX), larguras: [48, ...dreX.meses.map(() => 16), 16] },
+      { nome: "Lançamentos", titulo: "Lançamentos", colunasTexto: [1], linhas: [["ID", "Competência", "Vencimento", "Pagamento", "Tipo", "Categoria", "Grupo na DRE", "Descrição", "Cliente/fornecedor", "Centro de custo", "Conta", "Forma", "Valor previsto", "Valor pago", "Situação", "Fora da conta", "Anexos", "Lançado por", "Confirmado por", "Observação"],
         ...lancs.map(l => [l.id, l.competencia || String(l.data).slice(0, 7), data(l.data), data(l.pago_em), l.tipo === "ENTRADA" ? "Entrada" : "Saída", l.categoria || "", grupoDe(l), l.descricao, l.contato || "", l.centro || "", l.conta_nome || "", l.forma || "",
           v(l.valor_cent), l.pago ? v(l.valor_pago_cent ?? l.valor_cent) : "", l.pago ? (l.tipo === "ENTRADA" ? "Recebido" : "Pago") : (l.data < hoje ? "Vencido" : "Em aberto"), l.fora_conta ? "sim" : "", l.anexos || 0, l.criado_por || "", l.confirmado_por || "", l.obs || ""])],
         larguras: [8, 11, 11, 11, 8, 26, 34, 44, 26, 18, 16, 14, 13, 13, 11, 8, 8, 24, 24, 30] },
-      { nome: "Em aberto", linhas: [["Vencimento", "Tipo", "Descrição", "Cliente/fornecedor", "Valor", "Situação"], ...abertas.map(l => [data(l.data), l.tipo === "ENTRADA" ? "A receber" : "A pagar", l.descricao, l.contato || "", v(l.valor_cent), l.data < hoje ? "Vencido" : "Em aberto"])], larguras: [12, 11, 44, 26, 13, 11] }
-    ]);
+      { nome: "Em aberto", titulo: "Contas em aberto", linhas: [["Vencimento", "Tipo", "Descrição", "Cliente/fornecedor", "Valor", "Situação"], ...abertas.map(l => [data(l.data), l.tipo === "ENTRADA" ? "A receber" : "A pagar", l.descricao, l.contato || "", v(l.valor_cent), l.data < hoje ? "Vencido" : "Em aberto"])], larguras: [12, 11, 44, 26, 13, 11] }
+    ], { empresa: (await env.DB.prepare("SELECT nome FROM plt_organizacoes WHERE id=?").bind(orgId).first().catch(() => null))?.nome || "", subtitulo: de === ate ? nomeMes(de) : `${nomeMes(de)} a ${nomeMes(ate)}` });
     await registrar("baixou o pacote do contador", null, `${de} a ${ate}`);
     return new Response(xlsx, { headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="contabilidade-${de === ate ? de : de + "_" + ate}.xlsx"`, "cache-control": "no-store" } });
   }

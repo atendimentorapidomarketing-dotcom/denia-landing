@@ -36,7 +36,7 @@
 //       relatório diário. Nunca inicia conversa nova por conta própria.
 // ============================================================================
 
-const VERSAO = "34.19.2";
+const VERSAO = "34.20.0";
 const SCHEMA_VERSAO = "33.5.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -4054,7 +4054,8 @@ const ETAPAS_REVISAO = ["COLETANDO", "AGUARDANDO_PRESTADOR", "AGUARDANDO_CLIENTE
 const INSTRUCOES_REVISAO_ETAPA = `Você cuida do acompanhamento dos atendimentos da Central. Leia TODO o histórico de UM caso (mensagens do cliente, do profissional, da equipe e resumos de ligações) e diga em que etapa o caso REALMENTE está agora.
 Etapas: COLETANDO (ainda entendendo o pedido), AGUARDANDO_PRESTADOR (esperando o profissional responder valor/disponibilidade), AGUARDANDO_CLIENTE (proposta enviada, esperando o cliente), AGUARDANDO_ENDERECO, AGUARDANDO_CONFIRMACAO_PRESTADOR, EQUIPE (a equipe interna assumiu e não dá para saber mais), AGENDADO (dia/horário combinado e confirmado), EM_ANDAMENTO (o profissional já foi ao local, está com o equipamento ou o serviço está sendo feito), CONCLUIDO (serviço feito/entregue, cliente recebeu, pagou ou agradeceu pelo serviço feito), CANCELADO (cliente desistiu, não quis, ou o serviço não vai acontecer).
 Regras: decida pelos FATOS do histórico, inclusive o que a equipe combinou por fora (mensagens da equipe e resumos de ligação valem). Data de agendamento que já passou NÃO significa concluído sem sinal de que o serviço foi feito. confianca ALTA só quando há uma frase clara que comprove (ex.: "o técnico já veio e resolveu", "ficou pronto", "pode vir amanhã às 9h, confirmado", "não quero mais"). Na dúvida, MEDIA ou BAIXA.
-Responda em JSON: {"etapa":"","confianca":"ALTA|MEDIA|BAIXA","data_servico":"dia/horário combinado, se houver","motivo":"1 frase citando a evidência","proximo_passo":"o que falta para o caso andar, em 1 frase"}`;
+Valores (para o financeiro da Central): valor_cliente_reais = o valor TOTAL que o cliente paga/pagou pelo serviço, e valor_profissional_reais = a parte do profissional, SÓ se estiverem ESCRITOS no histórico (ex.: "fica R$ 1.360", "cobrei 1360", "o técnico leva 900"); número em reais. Se não estiver escrito ou houver dúvida, null — nunca calcule nem deduza. profissional = nome do profissional que faz/fez o serviço, se aparecer no histórico.
+Responda em JSON: {"etapa":"","confianca":"ALTA|MEDIA|BAIXA","data_servico":"dia/horário combinado, se houver","motivo":"1 frase citando a evidência","proximo_passo":"o que falta para o caso andar, em 1 frase","valor_cliente_reais":null,"valor_profissional_reais":null,"profissional":""}`;
 
 async function revisarEtapaCaso(c, caso, { aplicar = false, autor = "IA" } = {}) {
   const msgs = (await c.db.prepare(`SELECT m.direcao, m.origem, m.conteudo, m.criado_em, p.tipo, p.nome FROM mensagens m LEFT JOIN pessoas p ON p.id=m.pessoa_id
@@ -4088,8 +4089,42 @@ Responda em JSON.`;
     // Agendado pela equipe: a consulta ao profissional também fica confirmada (a DENIA não pergunta mais "consegue pegar?").
     if (["AGENDADO", "EM_ANDAMENTO", "CONCLUIDO"].includes(etapa) && consulta && !["CONFIRMADA", "RECUSADA", "ENCERRADA"].includes(consulta.status)) await atualizarConsulta(c, consulta.id, { status: "CONFIRMADA", disponibilidade: r.data_servico || consulta.disponibilidade });
   }
+  if (aplicar) r.valores = await aplicarValoresDaRevisao(c, caso, consulta, d, msgs).catch(e => { console.warn("valores da revisão", e?.message); return null; });
   await evento(c, caso.casoId, "REVISAO_IA", `${caso.etapa === etapa || !r.aplicada ? "sugeriu" : "moveu para"} ${etapa} (${r.confianca}) — ${r.motivo} — por ${autor}`, r);
   return r;
+}
+// Valores combinados fora do fluxo (equipe pelo celular, ligação, profissional no meio da conversa) entram na OS:
+// só números que estão ESCRITOS no histórico; nunca sobrescreve um valor já registrado (diferença → a equipe confere).
+async function aplicarValoresDaRevisao(c, caso, consulta, d, msgs) {
+  const textos = msgs.map(m => String(m.conteudo || "")).join("\n");
+  const escritos = new Set(valoresCandidatos(textos));
+  const cent = v => { const n = Math.round(Number(String(v ?? "").replace(",", ".")) * 100); return Number.isFinite(n) && n > 0 && escritos.has(n) ? n : null; };
+  const vc = cent(d?.valor_cliente_reais), vp = cent(d?.valor_profissional_reais);
+  if (!vc && !vp) return null;
+  if (vc && vp && vp > vc) return null; // incoerente: não registra
+  const fechado = ["AGENDADO", "EM_ANDAMENTO", "CONCLUIDO"].includes(caso.etapa);
+  let k = consulta || await c.db.prepare("SELECT * FROM d30_consultas WHERE caso_id=? AND status='CONFIRMADA' ORDER BY id DESC LIMIT 1").bind(caso.casoId).first().catch(() => null);
+  if (!k) {
+    if (!fechado) return null; // ainda negociando: o valor vem pelo fluxo normal
+    // Serviço tocado pela equipe sem consulta no sistema: registra quem faz (pelo nome ou o único da área) para a OS existir.
+    const nome = norm(d?.profissional || "");
+    const daArea = PRESTADORES.filter(x => x.area === caso.fatos?.categoria);
+    const p = (nome && PRESTADORES.find(x => nome.includes(norm(primeiroNome(x.nome))) && norm(primeiroNome(x.nome)).length >= 3)) || (daArea.length === 1 ? daArea[0] : null);
+    const agora = c.agora();
+    k = await c.db.prepare(`INSERT INTO d30_consultas(caso_id,cliente_id,cliente_tel,prestador_id,prestador_tel,prestador_nome,area,status,valor_cliente,valor_prestador,criado_ms,atualizado_ms)
+      VALUES(?,?,?,?,?,?,?,'CONFIRMADA',?,?,?,?) RETURNING *`).bind(caso.casoId, caso.clienteId || null, caso.telefone || "", p?.id || null, p ? p.telefone : "", p?.nome || txt(d?.profissional, 80) || "Profissional (a confirmar)", p?.area || caso.fatos?.categoria || "", vc, vp, agora, agora).first();
+    await evento(c, caso.casoId, "VALOR_REGISTRADO", `Valores lidos na conversa: cliente ${vc ? moeda(vc) : "—"}, profissional ${vp ? moeda(vp) : "—"}${p ? " (" + p.nome + ")" : ""}`).catch(() => { });
+    return { valor_cliente: vc, valor_prestador: vp, criada: true };
+  }
+  const campos = {}, dif = [];
+  if (vc) { if (k.valor_cliente == null) campos.valor_cliente = vc; else if (Number(k.valor_cliente) !== vc) dif.push(`cliente: registrado ${moeda(k.valor_cliente)}, conversa diz ${moeda(vc)}`); }
+  if (vp) { if (k.valor_prestador == null) campos.valor_prestador = vp; else if (Number(k.valor_prestador) !== vp) dif.push(`profissional: registrado ${moeda(k.valor_prestador)}, conversa diz ${moeda(vp)}`); }
+  if (Object.keys(campos).length) {
+    await atualizarConsulta(c, k.id, campos);
+    await evento(c, caso.casoId, "VALOR_REGISTRADO", `Valores lidos na conversa: ${Object.entries(campos).map(([x, v]) => `${x === "valor_cliente" ? "cliente" : "profissional"} ${moeda(v)}`).join(", ")}`).catch(() => { });
+  }
+  if (dif.length && await reservarChave(c, "valor-dif:" + caso.casoId + ":" + dif.join("|"))) await alertarEquipe(c, `Caso #${caso.casoId}: valor na conversa diferente do registrado (${dif.join("; ")}). Confira na OS.`, "valor-dif:" + caso.casoId, caso.casoId).catch(() => { });
+  return { ...campos, diferencas: dif };
 }
 // Cron: casos parados há mais de 6 h (e não revisados nas últimas 12 h) são revisados pela IA, 3 por vez.
 async function revisarCasosParados(c) {
@@ -4099,7 +4134,13 @@ async function revisarCasosParados(c) {
   const casos = (await c.db.prepare(`SELECT * FROM d30_casos k WHERE etapa NOT IN ('CONCLUIDO','CANCELADO') AND atualizado_ms < ? AND atualizado_ms > ?
     AND NOT EXISTS (SELECT 1 FROM d30_eventos e WHERE e.caso_id=k.caso_id AND e.tipo='REVISAO_IA' AND e.criado_ms > ?) ORDER BY atualizado_ms LIMIT 3`)
     .bind(agora - 6 * 3600000, agora - 7 * 86400000, agora - 24 * 3600000).all().catch(() => null))?.results || [];
-  for (const row of casos) {
+  // Serviços concluídos/agendados nos últimos 30 dias sem valor registrado: a IA lê a conversa para achar o valor (2 por vez).
+  const semValor = (await c.db.prepare(`SELECT * FROM d30_casos k WHERE etapa IN ('CONCLUIDO','AGENDADO','EM_ANDAMENTO','EQUIPE') AND atualizado_ms > ?
+    AND NOT EXISTS (SELECT 1 FROM d30_consultas q WHERE q.caso_id=k.caso_id AND q.valor_cliente IS NOT NULL)
+    AND EXISTS (SELECT 1 FROM mensagens m WHERE m.caso_id=k.caso_id)
+    AND NOT EXISTS (SELECT 1 FROM d30_eventos e WHERE e.caso_id=k.caso_id AND e.tipo='REVISAO_IA' AND e.criado_ms > ?) ORDER BY atualizado_ms DESC LIMIT 2`)
+    .bind(agora - 30 * 86400000, agora - 24 * 3600000).all().catch(() => null))?.results || [];
+  for (const row of [...casos, ...semValor.filter(x => !casos.some(y => y.caso_id === x.caso_id))]) {
     try { await revisarEtapaCaso(c, linhaParaCaso(row), { aplicar: true, autor: "revisão automática" }); }
     catch (e) { console.error("revisão de caso", row.caso_id, e?.message); }
   }

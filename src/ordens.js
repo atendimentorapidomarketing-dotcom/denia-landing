@@ -309,7 +309,10 @@ export async function resumoOS(env, orgId, mes) {
       nf_a_emitir: conc.filter(o => o.nf_status === "PENDENTE").length, sem_valor: conc.filter(o => !o.valor_cliente_cent).length,
       sem_divisao: conc.filter(o => o.valor_cliente_cent && o.valor_prof_cent == null).length, divisao_estimada: conc.filter(o => o.prof_estimado).length,
       gastos_os_cent: soma(gastos.filter(g => g.os_id), g => g.valor_cent), gastos_gerais_cent: soma(gastos.filter(g => !g.os_id), g => g.valor_cent),
-      lucro_oficina_cent: soma(conc, receitaCentral) - soma(gastos, g => g.valor_cent)
+      lucro_oficina_cent: soma(conc, receitaCentral) - soma(gastos, g => g.valor_cent),
+      // Agendados/em execução com valor: entram no faturado quando forem concluídos.
+      previsto_cent: soma(ordens.filter(o => ["AGENDADA", "A_CAMINHO", "EM_EXECUCAO"].includes(o.status)), o => o.valor_cliente_cent),
+      previstas: ordens.filter(o => ["AGENDADA", "A_CAMINHO", "EM_EXECUCAO"].includes(o.status)).length
     },
     por_profissional: agrupar(o => o.prof_nome), por_servico: agrupar(o => o.servico), por_bairro: agrupar(o => o.bairro), doze_meses: doze
   };
@@ -552,16 +555,52 @@ export async function rotasOS(request, env, k, orgId, papel, resto) {
   if (area === "exportar" && metodo === "GET") {
     const mes = mesPedido();
     const lista = await q(`SELECT o.*, c.nome AS cliente_nome, c.telefone AS cliente_tel, p.nome AS prof_nome, p.documento AS prof_doc FROM os_ordens o LEFT JOIN os_clientes c ON c.id=o.cliente_id LEFT JOIN os_profissionais p ON p.id=o.profissional_id WHERE o.org_id=? AND o.competencia=? ORDER BY o.concluida_em, o.id`, orgId, mes);
+    const gastos = await q(`SELECT g.*, o.caso_id FROM os_gastos g LEFT JOIN os_ordens o ON o.id=g.os_id WHERE g.org_id=? AND g.competencia=? ORDER BY g.data, g.id`, orgId, mes).catch(() => []);
+    const empresa = (await env.DB.prepare("SELECT nome FROM plt_organizacoes WHERE id=?").bind(orgId).first().catch(() => null))?.nome || "";
     const v = c => c == null ? "" : c / 100;
-    const r = await resumoOS(env, orgId, mes);
+    const fone = t => { const x = digitos(t); return x.length >= 12 ? `(${x.slice(2, 4)}) ${x.slice(4, -4)}-${x.slice(-4)}` : x; };
+    const r = await resumoOS(env, orgId, mes), t = r.totais;
+    const oficina = o => o.quem_recebe === "CENTRAL" ? (o.valor_cliente_cent || 0) - (o.valor_prof_cent || 0) : o.comissao_cent;
+    const kpi = (rot, val, tipo = "moeda", dica = "") => [{ v: rot, s: "kpi" }, { v: val, s: tipo === "moeda" ? "kpim" : "kpiv" }, { v: dica, s: "nota" }];
+    const capa = [
+      [{ v: "Ordens de serviço e ganhos", s: "titulo" }],
+      [{ v: `${empresa ? empresa + " · " : ""}${r.nome}`, s: "sub" }],
+      [],
+      [{ v: "Resultado do mês", s: "secao" }],
+      [{ v: "Indicador", s: "cab" }, { v: "Valor", s: "cab" }, { v: "O que significa", s: "cab" }],
+      kpi("Serviços concluídos", t.concluidas, "n", `${t.os} OS no mês · ${t.em_aberto} em aberto · ${t.canceladas} canceladas`),
+      kpi("Faturado (o que os clientes pagaram)", v(t.faturado_cent), "moeda", "Soma dos serviços concluídos."),
+      kpi("Para os profissionais", v(t.pago_profissionais_cent), "moeda", "A parte de cada profissional/empresa parceira."),
+      kpi("Oficina recebeu", v(t.receita_central_cent), "moeda", "Comissões e serviços que ficam com a oficina."),
+      kpi("Gastos das OS", v(t.gastos_os_cent), "moeda", "Material, deslocamento e outros gastos ligados a uma OS."),
+      kpi("Gastos da oficina", v(t.gastos_gerais_cent), "moeda", "Anúncios, contas e outros gastos gerais."),
+      kpi("Lucro da oficina", v(t.lucro_oficina_cent), "moeda", "Oficina recebeu − todos os gastos."),
+      kpi("Ticket médio", v(t.ticket_medio_cent), "moeda", "Faturado ÷ serviços concluídos."),
+      kpi("A concluir (agendados com valor)", v(t.previsto_cent || 0), "moeda", `${t.previstas || 0} serviço(s) — entram no faturado quando concluídos.`),
+      kpi("A receber dos profissionais", v(t.comissoes_a_receber_cent), "moeda", "Comissões ainda não acertadas."),
+      kpi("A pagar aos profissionais", v(t.repasses_a_pagar_cent), "moeda", "Repasses de serviços que a oficina recebeu."),
+      [],
+      [{ v: "Pontos de atenção", s: "secao" }],
+      [{ v: "Clientes sem pagamento confirmado", s: "kpi" }, { v: t.clientes_pendentes, s: "kpiv" }, { v: "", s: "nota" }],
+      [{ v: "Notas fiscais a emitir", s: "kpi" }, { v: t.nf_a_emitir, s: "kpiv" }, { v: "", s: "nota" }],
+      [{ v: "Concluídas sem valor", s: "kpi" }, { v: t.sem_valor, s: "kpiv" }, { v: "Abra a OS e digite quanto o cliente pagou.", s: "nota" }],
+      [{ v: "Divisão estimada pela regra", s: "kpi" }, { v: t.divisao_estimada || 0, s: "kpiv" }, { v: "Parte do profissional calculada pela % da oficina.", s: "nota" }]
+    ];
     const xlsx = gerarXlsx([
-      { nome: "Ordens", linhas: [["OS", "Aberta em", "Concluída em", "Situação", "Cliente", "Telefone", "Bairro", "Serviço", "Profissional", "CPF/CNPJ do profissional", "Valor do cliente", "Valor do profissional", "Receita da Central", "Quem recebeu do cliente", "Pagamento do cliente", "Pago em", "Acerto com o profissional", "Acertado em", "Nota fiscal", "Nº da NF", "Data da NF"],
-        ...lista.map(o => [o.caso_id || o.id, br(diaDe(o.aberta_ms)), br(o.concluida_em), STATUS_OS[o.status] || o.status, o.cliente_nome || "", o.cliente_tel || "", o.bairro || "", o.servico || "", o.prof_nome || "", o.prof_doc || "", v(o.valor_cliente_cent), v(o.valor_prof_cent),
-          v(o.quem_recebe === "CENTRAL" ? (o.valor_cliente_cent || 0) - (o.valor_prof_cent || 0) : o.comissao_cent), o.quem_recebe === "CENTRAL" ? "Central" : "Profissional", PAGTO[o.cliente_pagto] || o.cliente_pagto, br(o.cliente_pago_em), PAGTO[o.prof_repasse] || o.prof_repasse, br(o.prof_pago_em), NF[o.nf_status] || o.nf_status, o.nf_numero || "", br(o.nf_data)])],
-        larguras: [8, 11, 11, 16, 26, 15, 18, 26, 22, 18, 13, 13, 13, 14, 22, 11, 22, 11, 11, 11, 11] },
-      { nome: "Resumo", linhas: [["Mês", r.nome], ["OS no mês", r.totais.os], ["Concluídas", r.totais.concluidas], ["Faturado (clientes)", v(r.totais.faturado_cent)], ["Pago aos profissionais", v(r.totais.pago_profissionais_cent)], ["Receita da Central", v(r.totais.receita_central_cent)], ["Ticket médio", v(r.totais.ticket_medio_cent)], ["Comissões a receber", v(r.totais.comissoes_a_receber_cent)], ["Notas fiscais a emitir", r.totais.nf_a_emitir]], larguras: [28, 22] },
-      { nome: "Por profissional", linhas: [["Profissional", "OS concluídas", "Faturado", "Receita da Central"], ...r.por_profissional.map(x => [x.nome, x.os, v(x.faturado), v(x.receita)])], larguras: [30, 14, 14, 18] }
-    ]);
+      { nome: "Resumo", linhas: capa, larguras: [40, 20, 60], semGrade: true, congelar: false, retrato: true, mesclar: ["A1:C1", "A2:C2"], rodape: `DENIA · Ordens de serviço · ${r.nome}` },
+      { nome: "Ordens", titulo: "Ordens de serviço", subtitulo: r.nome, total: true, moeda: [10, 11, 12], colunasTexto: [0],
+        linhas: [["OS", "Aberta em", "Concluída em", "Situação", "Cliente", "Telefone", "Bairro", "Serviço", "Profissional / empresa", "CPF/CNPJ do profissional", "Cliente pagou", "Profissional recebe", "Oficina fica", "Quem recebeu do cliente", "Pagamento do cliente", "Pago em", "Acerto com o profissional", "Acertado em", "Nota fiscal", "Nº da NF", "Data da NF"],
+          ...lista.map(o => [String(o.caso_id || "M" + o.id), br(diaDe(o.aberta_ms)), o.concluida_em ? br(o.concluida_em) : "", STATUS_OS[o.status] || o.status, o.cliente_nome || "", fone(o.cliente_tel), o.bairro || "", o.servico || "", o.prof_nome || "", o.prof_doc || "", v(o.valor_cliente_cent), v(o.valor_prof_cent),
+            v(oficina(o)), o.quem_recebe === "CENTRAL" ? "Oficina" : "Profissional", PAGTO[o.cliente_pagto] || o.cliente_pagto, o.cliente_pago_em ? br(o.cliente_pago_em) : "", PAGTO[o.prof_repasse] || o.prof_repasse, o.prof_pago_em ? br(o.prof_pago_em) : "", NF[o.nf_status] || o.nf_status, o.nf_numero || "", o.nf_data ? br(o.nf_data) : ""])],
+        larguras: [9, 12, 12, 16, 26, 16, 18, 24, 24, 18, 14, 15, 13, 14, 24, 12, 24, 12, 11, 10, 12], congelarColunas: 1 },
+      { nome: "Por profissional", titulo: "Quanto cada profissional ganhou", subtitulo: r.nome, total: true, moeda: [2, 3, 4, 5, 6],
+        linhas: [["Profissional / empresa", "Serviços", "Cliente pagou", "Profissional ganhou", "Oficina ficou", "Gastos das OS", "Oficina líquido"],
+          ...r.por_profissional.map(x => [x.nome, x.os, v(x.faturado), v(x.profissional), v(x.receita), v(x.gastos), v(x.receita - x.gastos)])], larguras: [32, 11, 15, 18, 15, 15, 16] },
+      { nome: "Por serviço", titulo: "Ganhos por tipo de serviço", subtitulo: r.nome, total: true, moeda: [2, 3, 4],
+        linhas: [["Serviço", "Serviços", "Cliente pagou", "Profissional ganhou", "Oficina ficou"], ...r.por_servico.map(x => [x.nome, x.os, v(x.faturado), v(x.profissional), v(x.receita)])], larguras: [32, 11, 15, 18, 15] },
+      { nome: "Gastos", titulo: "Gastos do mês", subtitulo: r.nome, total: true, moeda: [5],
+        linhas: [["Data", "O que foi", "Categoria", "De onde", "Situação", "Valor"], ...gastos.map(g => [br(g.data), g.descricao, g.categoria || "Outros", g.os_id ? `OS ${g.caso_id || "M" + g.os_id}` : "Oficina", g.pago ? "Pago" : "A pagar", v(g.valor_cent)])], larguras: [12, 40, 24, 14, 11, 14] }
+    ], { empresa });
     return new Response(xlsx, { headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="ordens-de-servico-${mes}.xlsx"`, "cache-control": "no-store" } });
   }
   return json({ erro: "Rota não encontrada." }, 404);
