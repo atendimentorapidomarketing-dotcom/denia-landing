@@ -8962,17 +8962,17 @@ Botão só com texto = resposta.` })),
   const reais = c => c == null ? "—" : dinheiroFin(c, "BRL");
   async function paginaOS(el, aba, vivo) {
     if (!pode("AGENTE") && !ehContador()) { el.append(cabeca("Ordens de serviço", ""), h("div", { class: "cartao vidro" }, vazio("Acesso restrito", ""))); return; }
-    aba = ["ordens", "clientes", "profissionais"].includes(aba) ? aba : "ordens";
+    aba = ["ordens", "ganhos", "clientes", "profissionais"].includes(aba) ? aba : "ordens";
     const est = await osApi("estado").catch(() => ({ conectado: false }));
     if (!vivo()) return;
-    const abas = h("div", { class: "abas", role: "tablist" }, [["ordens", "Ordens de serviço"], ["clientes", "Clientes"], ["profissionais", "Profissionais"]].map(([k0, n0]) => h("a", { class: "aba" + (k0 === aba ? " ativo" : ""), href: "#/os/" + k0, role: "tab" }, n0)));
+    const abas = h("div", { class: "abas", role: "tablist" }, [["ordens", "Ordens de serviço"], ["ganhos", "Ganhos e gastos"], ["clientes", "Clientes"], ["profissionais", "Profissionais"]].map(([k0, n0]) => h("a", { class: "aba" + (k0 === aba ? " ativo" : ""), href: "#/os/" + k0, role: "tab" }, n0)));
     const sinc = est.sync ? `Última leitura do atendimento: ${quando(est.sync.ultimo_ms)}${est.sync.erro ? " · erro: " + est.sync.erro : ""}` : "";
     el.append(cabeca("Ordens de serviço", "Cada atendimento do WhatsApp com profissional confirmado vira uma OS: cliente, endereço, profissional, valores, pagamento, comprovante e nota fiscal — e o financeiro é preenchido sozinho, mês a mês.",
       !ehContador() && est.conectado ? botao("Ler o atendimento agora", async (_e, b) => { b.disabled = true; b.textContent = "Lendo…"; try { const r = await osApi("sincronizar", { metodo: "POST", corpo: {} }); aviso(`${r.novas} OS nova(s), ${r.atualizadas} atualizada(s), ${r.anexos} comprovante(s).`, "ok"); navegar(); } catch (e) { aviso(e.message, "erro"); b.disabled = false; } }, "btn-secundario") : null,
       !ehContador() ? botao("+ OS manual", () => editarOS(null), "btn-primario") : null), h("div", { class: "pagina-cabeca" }, abas), sinc ? h("p", { class: "sub", text: sinc }) : null,
       est.conectado ? null : h("p", { class: "nota", text: "O atendimento com IA desta empresa não está conectado (Integrações). Dá para lançar OS à mão; com a IA ligada, elas entram sozinhas." }));
     const corpo = h("div", {}, carregando()); el.append(corpo);
-    try { if (aba === "ordens") await osOrdens(corpo, vivo); else if (aba === "clientes") await osClientes(corpo, vivo); else await osProfissionais(corpo, vivo); } catch (e) { if (vivo()) falha(corpo, e); }
+    try { if (aba === "ordens") await osOrdens(corpo, vivo); else if (aba === "ganhos") await osGanhos(corpo, vivo); else if (aba === "clientes") await osClientes(corpo, vivo); else await osProfissionais(corpo, vivo); } catch (e) { if (vivo()) falha(corpo, e); }
   }
   async function osOrdens(el, vivo) {
     const mes = osEstado.mes = osEstado.mes || mesAtualLocal();
@@ -9002,6 +9002,60 @@ Botão só com texto = resposta.` })),
           h("td", {}, botao("Abrir", () => abrirOS(o.id), "btn-secundario btn-pequeno"), o.anexos ? h("span", { class: "prb-meta", text: ` 📎${o.anexos}` }) : null)))))) : vazio("Nenhuma OS neste mês", "As OS entram sozinhas quando um atendimento do WhatsApp tem profissional confirmado.")),
       h("div", { class: "grade grade-2" }, h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Por profissional" }), barras((rs.por_profissional || []).slice(0, 10).map(x => ({ rotulo: `${x.nome} (${x.os})`, valor: x.faturado })), v => reais(v))),
         h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Por serviço" }), barras((rs.por_servico || []).slice(0, 10).map(x => ({ rotulo: `${x.nome} (${x.os})`, valor: x.faturado })), v => reais(v)))));
+  }
+  // Quanto cada profissional/empresa ganhou, quanto ficou com a oficina, os gastos e o lucro do mês.
+  async function osGanhos(el, vivo) {
+    const mes = osEstado.mes = osEstado.mes || mesAtualLocal();
+    const [rs, rg, gs] = await Promise.all([osApi(`resumo?mes=${mes}`), osApi("regras"), osApi(`gastos?mes=${mes}`)]);
+    if (!vivo()) return;
+    const t = rs.totais, admin = pode("ADMIN") && !ehContador();
+    const andar = n0 => { osEstado.mes = somarMesUi(mes, n0); navegar(); };
+    const pctTxt = v => v == null ? "não definida" : String(v).replace(".", ",") + "%";
+    const regraTxt = rg.padrao_pct == null && !rg.por_servico.length ? "Ainda não ensinada" : `Oficina fica com ${pctTxt(rg.padrao_pct)} do valor do cliente${rg.por_servico.length ? " · " + rg.por_servico.map(x => `${x.servico}: ${pctTxt(x.pct)}`).join(" · ") : ""}`;
+    const editarRegras = () => {
+      const padrao = entradaTxt(rg.padrao_pct == null ? "" : String(rg.padrao_pct).replace(".", ","), "Ex.: 33");
+      const linhas = h("div", {});
+      const addLinha = (sv = "", pc = "") => { const a0 = entradaTxt(sv, "Serviço (ex.: Marcenaria)"), b0 = entradaTxt(pc === "" ? "" : String(pc).replace(".", ","), "%"); const l0 = h("div", { class: "fin-duas" }, a0, b0); l0._v = () => ({ servico: a0.value.trim(), pct: b0.value.trim() }); linhas.append(l0); };
+      for (const x of rg.por_servico) addLinha(x.servico, x.pct);
+      addLinha();
+      formulario("Divisão da oficina", [h("p", { class: "nota", text: "Quando o profissional só informa o total que o cliente pagou, a DENIA usa esta regra para separar a parte dele e a parte da oficina. Valores digitados na OS sempre valem mais que a regra." }),
+        campo("A oficina fica com (% do valor do cliente)", padrao, "Vale para todos os serviços sem regra própria."), h("h4", { text: "Por serviço (opcional)" }), linhas, botao("+ serviço", () => addLinha(), "btn-secundario btn-pequeno")], "Salvar",
+        async () => {
+          const r = await osApi("regras", { metodo: "PUT", corpo: { padrao_pct: padrao.value.trim(), por_servico: [...linhas.children].map(l0 => l0._v()).filter(x => x.servico) } });
+          aviso(`Divisão salva.${r.reaplicadas ? ` ${r.reaplicadas} OS recalculada(s).` : ""}`, "ok"); navegar();
+        });
+    };
+    const editarGasto = g => {
+      const desc = entradaTxt(g ? g.descricao : "", "Ex.: Material da obra, combustível, anúncio"), valor = entradaTxt(g ? (g.valor_cent / 100).toFixed(2).replace(".", ",") : "", "0,00");
+      const data = entradaData(g ? g.data : `${mes}-${String(new Date().getDate()).padStart(2, "0")}`.slice(0, 10));
+      const cat = h("select", { class: "entrada" }, gs.categorias.map(c0 => h("option", { value: c0, text: c0 }))); cat.value = g ? g.categoria || "Outros" : "Material";
+      const os0 = entradaTxt(g && g.os_id ? String(g.caso_id || "M" + g.os_id) : "", "Nº da OS (vazio = gasto da oficina)");
+      const pago = h("select", { class: "entrada" }, h("option", { value: "1", text: "Já pago" }), h("option", { value: "0", text: "A pagar" })); pago.value = g && !g.pago ? "0" : "1";
+      formulario(g ? "Editar gasto" : "Novo gasto", [campo("O que foi", desc), h("div", { class: "fin-duas" }, campo("Valor", valor), campo("Data", data)), h("div", { class: "fin-duas" }, campo("Categoria", cat), campo("Situação", pago)),
+        campo("Ligado a uma OS?", os0, "Gasto de um serviço (material, deslocamento) entra no lucro daquela OS. Vazio = gasto geral da oficina.")], "Salvar",
+        async () => { await osApi(g ? `gastos/${g.id}` : "gastos", { metodo: g ? "PUT" : "POST", corpo: { descricao: desc.value, valor: valor.value, data: data.value, categoria: cat.value, os: os0.value.trim() || null, pago: pago.value === "1" } }); aviso("Gasto salvo. Já está no financeiro.", "ok"); navegar(); });
+    };
+    const apagarGasto = async g => { if (!window.confirm(`Apagar o gasto "${g.descricao}"? Ele sai também do financeiro.`)) return; try { await osApi(`gastos/${g.id}`, { metodo: "DELETE" }); aviso("Gasto apagado.", "ok"); navegar(); } catch (e) { aviso(e.message, "erro"); } };
+    const profs = rs.por_profissional || [];
+    trocar(el,
+      h("div", { class: "fin-mes" }, botao("‹", () => andar(-1), "btn-secundario btn-pequeno", { "aria-label": "Mês anterior" }), h("strong", { text: nomeMesUi(mes) }), botao("›", () => andar(1), "btn-secundario btn-pequeno", { "aria-label": "Próximo mês" }),
+        h("span", { style: "flex:1" }), admin ? botao("+ Gasto", () => editarGasto(null), "btn-primario btn-pequeno") : null),
+      h("section", { class: "grade grade-4" }, metrica("Faturado (clientes)", reais(t.faturado_cent), `${t.concluidas} serviço(s) concluído(s)`), metrica("Para os profissionais", reais(t.pago_profissionais_cent), `${profs.length} profissional(is)/empresa(s)`),
+        metrica("Oficina recebeu", reais(t.receita_central_cent), t.divisao_estimada ? `${t.divisao_estimada} pela regra de divisão` : "comissões e serviços"), metrica("Lucro da oficina", reais(t.lucro_oficina_cent), `gastos: ${reais((t.gastos_os_cent || 0) + (t.gastos_gerais_cent || 0))}`)),
+      t.sem_divisao || t.sem_valor ? h("p", { class: "nota", text: [t.sem_valor ? `${t.sem_valor} OS concluída(s) sem valor — abra a OS e digite quanto o cliente pagou.` : "", t.sem_divisao ? `${t.sem_divisao} OS sem a parte do profissional — ensine a divisão abaixo ou digite na OS.` : ""].filter(Boolean).join(" ") }) : null,
+      h("section", { class: "cartao vidro" }, h("div", { class: "fin-mes" }, h("h3", { style: "margin:0", text: "Divisão da oficina" }), h("span", { style: "flex:1" }), admin ? botao("Ensinar a divisão", editarRegras, "btn-secundario btn-pequeno") : null),
+        h("p", { class: "sub", text: regraTxt })),
+      h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Quanto cada um ganhou" }), profs.length ? h("div", { class: "tabela-rolagem" }, h("table", { class: "tabela fin-tabela" },
+        h("thead", {}, h("tr", {}, ["Profissional / empresa", "Serviços", "Cliente pagou", "Profissional ganhou", "Oficina ficou", "Gastos das OS", "Oficina líquido"].map(x => h("th", { text: x })))),
+        h("tbody", {}, profs.map(x => h("tr", {}, h("td", {}, h("strong", { text: x.nome }), x.estimadas ? h("div", { class: "prb-meta", text: `${x.estimadas} pela regra` }) : null), h("td", { text: String(x.os) }), h("td", { text: reais(x.faturado) }),
+          h("td", { text: reais(x.profissional) }), h("td", { text: reais(x.receita) }), h("td", { text: x.gastos ? reais(x.gastos) : "—" }), h("td", {}, h("strong", { text: reais(x.receita - x.gastos) }))))),
+        h("tfoot", {}, h("tr", {}, h("th", { text: "Total" }), h("th", { text: String(t.concluidas) }), h("th", { text: reais(t.faturado_cent) }), h("th", { text: reais(t.pago_profissionais_cent) }), h("th", { text: reais(t.receita_central_cent) }), h("th", { text: reais(t.gastos_os_cent) }), h("th", { text: reais((t.receita_central_cent || 0) - (t.gastos_os_cent || 0)) })))))
+        : vazio("Nenhum serviço concluído neste mês", "Quando o profissional avisa que terminou (ou a equipe conclui a OS), o valor entra aqui.")),
+      h("section", { class: "cartao vidro" }, h("div", { class: "fin-mes" }, h("h3", { style: "margin:0", text: "Gastos do mês" }), h("span", { style: "flex:1" }), h("span", { class: "prb-meta", text: `das OS ${reais(t.gastos_os_cent)} · da oficina ${reais(t.gastos_gerais_cent)}` })),
+        gs.gastos.length ? h("div", { class: "tabela-rolagem" }, h("table", { class: "tabela fin-tabela" }, h("thead", {}, h("tr", {}, ["Data", "O que foi", "Categoria", "OS", "Valor", "Situação", ""].map(x => h("th", { text: x })))),
+          h("tbody", {}, gs.gastos.map(g => h("tr", {}, h("td", { text: dataCurtaFin(g.data) }), h("td", { text: g.descricao }), h("td", { text: g.categoria || "—" }), h("td", { text: g.os_id ? `${g.caso_id || "M" + g.os_id}${g.prof_nome ? " · " + g.prof_nome : ""}` : "Oficina" }),
+            h("td", { text: reais(g.valor_cent) }), h("td", { text: g.pago ? "Pago" : "A pagar" }), h("td", {}, admin ? botao("Editar", () => editarGasto(g), "btn-secundario btn-pequeno") : null, admin ? botao("Apagar", () => apagarGasto(g), "btn-secundario btn-pequeno") : null))))))
+          : vazio("Nenhum gasto neste mês", "Cadastre material, deslocamento, anúncios, contas… Cada gasto entra no financeiro e no lucro da oficina.")));
   }
   async function abrirOS(id) {
     let d;
