@@ -192,7 +192,7 @@ test("Prestador com dois casos: pergunta qual é, e resposta citando a mensagem 
   assert.equal(consultas.length, 2);
   a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 20000, valor_e_final: "SIM", disponibilidade: "hoje às 18h" });
   await a.cliente(CHAVEIRO, "Faço por 200, hoje às 18h");
-  assert.match(a.ultimoPara(CHAVEIRO), /^É sobre qual cliente: /);
+  assert.match(a.ultimoPara(CHAVEIRO), /^É sobre qual cliente\?\n1\) .*\n2\) .*\n\nÉ só responder 1 ou 2\.$/);
   assert.doesNotMatch(a.ultimoPara(CHAVEIRO), /caso\s*#?\d+|#\d+|número/i, "nunca pede número de caso");
   const segunda = consultas[1];
   await a.webhook({ contacts: [{ wa_id: CHAVEIRO }], messages: [{ id: "wamid.ctx.1", from: CHAVEIRO, timestamp: String(Math.floor(a.agora / 1000)), type: "text", text: { body: "Faço por 200, hoje às 18h" }, context: { id: segunda.id } }] });
@@ -1117,7 +1117,7 @@ test("Profissional sem pista de qual atendimento: pergunta uma vez só e depois 
   a.avancar(19 * 3600000); // a conversa com ele esfriou (dia seguinte, em horário comercial)
   a.llmPrestador = () => prest({ tipo: "COMENTARIO" });
   await a.cliente(CHAVEIRO, "consigo amanhã");
-  assert.equal(a.ultimoPara(CHAVEIRO), "É sobre qual cliente: o de abrir porta (Tijuca) ou o de troca de fechadura (Botafogo)?", "pergunta curta, só o essencial");
+  assert.match(a.ultimoPara(CHAVEIRO), /^É sobre qual cliente\?\n1\) .*abrir porta[\s\S]*2\) .*troca de fechadura/, "lista curta, numerada");
   const n = a.para(CHAVEIRO).length;
   await a.cliente(CHAVEIRO, "isso mesmo");
   assert.equal(a.para(CHAVEIRO).length, n, "não repete a pergunta");
@@ -2000,4 +2000,60 @@ test("Técnico a caminho pelo contexto: a atendente pergunta 'já está a caminh
   const m0 = b.para(CLI).length;
   await b.cliente(CHAVEIRO, "Ainda não, saio às 14h");
   assert.doesNotMatch(b.para(CLI).slice(m0).map(e => e.texto).join("\n"), /a caminho/);
+});
+
+test("Profissional com dois atendimentos: a DENIA não chuta — pergunta com lista numerada e, com a resposta '1', o recado vai ao cliente certo", async () => {
+  const a = await criarAmbiente();
+  await iniciarConsultaChaveiro(a, CLI);
+  a.llmCliente = () => decisao({ resposta: "Perfeito, vou consultar o profissional.", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "chaveiro", problema: "abrir porta", bairro: "Tijuca" } });
+  await a.cliente(CLI2, "Preciso abrir a porta, Tijuca");
+  a.avancar(19 * 3600000);
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 20000, valor_e_final: "SIM", disponibilidade: "amanhã às 10h" });
+  await a.cliente(CHAVEIRO, "Faço por 200, amanhã às 10h");
+  const pergunta = a.ultimoPara(CHAVEIRO);
+  assert.match(pergunta, /^É sobre qual cliente\?/);
+  assert.doesNotMatch(a.ultimoPara(CLI) || "", /R\$ 200/); assert.doesNotMatch(a.ultimoPara(CLI2) || "", /R\$ 200/, "nada foi repassado antes de ele dizer");
+  const linhaTijuca = pergunta.split("\n").find(l => /Tijuca/.test(l));
+  const n = linhaTijuca.match(/^(\d)\)/)[1];
+  await a.cliente(CHAVEIRO, n);
+  assert.match(a.ultimoPara(CLI2), /R\$ 200,00/, "o recado que ficou parado foi para o cliente da Tijuca");
+  assert.doesNotMatch(a.ultimoPara(CLI) || "", /R\$ 200/, "o outro cliente não recebe nada");
+});
+
+test("Trava 'prometeu = fez': a resposta diz que vai chamar um atendente e a equipe é avisada na hora", async () => {
+  const a = await criarAmbiente();
+  a.llmCliente = () => decisao({ resposta: "Entendi! Vou chamar um atendente da equipe para te ajudar com isso.", intencao: "CONVERSA" });
+  await a.cliente(CLI, "Quero saber sobre uma nota fiscal antiga");
+  assert.match(a.ultimoPara(CLI), /Vou chamar um atendente/);
+  assert.ok((await a.avisos()).some(t => /a DENIA disse ao cliente que a equipe vai dar continuidade/.test(t) && /nota fiscal antiga/.test(t)), "a equipe recebeu o encaminhamento prometido");
+});
+
+test("Modelo criado pela DENIA e aprovado na Meta: o aviso de novo atendimento ao profissional sai pelo modelo, sem configurar nada", async () => {
+  const a = await criarAmbiente();
+  await a.cliente(CLI, "oi"); // cria as tabelas
+  a.DB.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('modelo_status:denia_novo_atendimento','APPROVED')").run();
+  a.metaFalha = (corpo) => corpo.to === CHAVEIRO && corpo.type === "text" ? { code: 131047, message: "Re-engagement message" } : null;
+  await iniciarConsultaChaveiro(a, CLI2);
+  const env = a.para(CHAVEIRO)[0];
+  assert.equal(env.type, "template"); assert.equal(env.corpo.template.name, "denia_novo_atendimento");
+});
+
+test("Pendências do dia: o profissional que disse 'vou ver' recebe a lista numerada no dia seguinte, responde '1 – valor' e vai ao cliente certo; o cliente recebe retorno", async () => {
+  const QEZIA = "5521998652205";
+  const a = await criarAmbiente();
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "marcenaria", problema: "armário sob medida", bairro: "Tijuca" } });
+  await a.cliente(CLI, "Quero um armário sob medida na Tijuca", { nome: "Paula" });
+  a.llmPrestador = () => prest({ tipo: "COMENTARIO" });
+  await a.cliente(QEZIA, "Vou ver aqui minha agenda e te falo");
+  a.avancar(21 * 3600000); // dia seguinte, 11h
+  await a.cron();
+  const lista = a.ultimoPara(QEZIA);
+  assert.match(lista, /^Bom dia, .*esperando a sua resposta:\n1\) Paula – Tijuca – armário sob medida \(desde ontem\)/);
+  assert.match(a.ultimoPara(CLI), /sigo acompanhando o seu pedido/, "o cliente recebe um retorno");
+  const n = a.para(QEZIA).length;
+  await a.cron();
+  assert.equal(a.para(QEZIA).length, n, "uma vez por dia");
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 90000, valor_e_final: "SIM", disponibilidade: "amanhã às 10h" });
+  await a.cliente(QEZIA, "1 – faço por 900, amanhã às 10h");
+  assert.match(a.ultimoPara(CLI), /R\$ 900,00/, "o recado foi para a cliente certa");
 });

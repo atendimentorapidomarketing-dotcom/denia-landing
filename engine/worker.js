@@ -36,7 +36,7 @@
 //       relatório diário. Nunca inicia conversa nova por conta própria.
 // ============================================================================
 
-const VERSAO = "34.15.0";
+const VERSAO = "34.16.0";
 const SCHEMA_VERSAO = "33.5.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1526,7 +1526,7 @@ async function marcarForaDaJanela(c, to, { codigo = 131047, texto = "", papel = 
   await c.db.prepare("INSERT INTO d30_destinos(telefone,motivo,codigo,desde_ms,ate_ms) VALUES(?, 'JANELA', ?, ?, NULL) ON CONFLICT(telefone) DO UPDATE SET motivo='JANELA', codigo=excluded.codigo, desde_ms=excluded.desde_ms, ate_ms=NULL").bind(tel, codigo, agora).run().catch(() => { });
   if (texto) await guardarParaDepois(c, tel, texto, papel, casoId);
   if (!nome) { const p = await buscarPessoa(c, tel).catch(() => null); nome = p?.nome || ""; tipo = tipo || p?.tipo || ""; }
-  const modelo = String(c.env.WHATSAPP_TEMPLATE_RETOMAR || "").trim();
+  const modelo = await modeloMotor(c, "retomar");
   let retomou = false;
   if (modelo && await reservarChave(c, `retomar:${tel}:${dataSP(agora)}`)) {
     const r = await c.saida.template(tel, modelo, [primeiroNome(nome) || "tudo bem"], { papel: papelLegivel(papel, tipo) });
@@ -1774,7 +1774,7 @@ async function enviarAgoraAoPrestador(c, { consulta, caso, texto, chave, inicial
   const to = consulta.prestador_tel;
   texto = await humanizarCasos(c, texto);
   if (chave && !(await reservarChave(c, "pre:" + chave))) return { ok: true, duplicado: true };
-  const template = String(c.env.WHATSAPP_TEMPLATE_CONSULTA_TECNICO || "").trim();
+  const template = await modeloMotor(c, "consulta");
   let r = await c.saida.texto(to, texto, { papel: "prestador", prestador: consulta.prestador_nome, inicial, inicialComTemplate: Boolean(inicial && template) });
   if (!r.ok && inicial && template && foraDaJanela(r)) {
     const k = caso || await carregarCasoPorId(c, consulta.caso_id);
@@ -2191,6 +2191,8 @@ function semJogarParaProfissional(texto) {
     .replace(/\s+([,.!?])/g, "$1");
 }
 
+// "Vou chamar um atendente", "vou passar para a equipe", "uma pessoa da equipe vai falar com você": promessa de encaminhamento.
+const RE_PROMETE_EQUIPE = /\b(vou|vamos|ja vou|irei|iremos)\b.{0,40}\b(chamar|acionar|encaminhar|transferir|passar|direcionar|repassar|avisar)\b.{0,50}\b(atendente|equipe|time|pessoa|humano|alguem|responsavel|setor|gerente|colega|supervisor)\b|\b(um|uma|nosso|nossa|alguem)\s+(da equipe\s+)?(atendente|pessoa|consultor|consultora|colega|especialista)\b.{0,30}\b(vai|ira)\s+(te\s+)?(chamar|atender|falar|entrar em contato|responder|dar continuidade)/;
 // Divide em frases sem quebrar números: o ponto de "R$ 1.190,00" não termina frase.
 const frasesDe = t => String(t || "").match(/(?:[^.!?]|\.(?=\d))+[.!?]*\s*/g) || [String(t || "")];
 function guardarResposta(texto, g) {
@@ -2670,6 +2672,13 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   if (reuniao?.recusada) texto = `Poxa, nesse horário não dá: ${reuniao.recusada}. ${reuniao.sugestao ? `Pode ser ${dataExtensoSP(reuniao.sugestao)}?` : "Qual outro dia fica bom pra você?"}`;
   else if (reuniao?.nova && reuniao.quando_ms && !confereDataNoTexto(texto, reuniao.quando_ms)) texto = `Prontinho! Sua reunião online ficou marcada para ${dataExtensoSP(reuniao.quando_ms)}. A equipe vai te enviar o link. 😊`;
   if (!texto) return;
+  // Trava "prometeu = fez": se a resposta diz ao cliente que vai chamar/passar para um atendente ou para a equipe,
+  // a equipe é avisada AGORA (com o contexto). A DENIA nunca promete um encaminhamento que não aconteceu.
+  if (!acao.fixa && !d.precisa_humano && RE_PROMETE_EQUIPE.test(norm(texto))) {
+    const nomeCli = pessoa.nome || d.fatos?.nome || tel;
+    const ok = await alertarEquipe(c, `${nomeCli}${caso ? ` (caso #${caso.casoId})` : ""}: a DENIA disse ao cliente que a equipe vai dar continuidade. Última mensagem do cliente: "${txt(msgs.map(m => m.conteudo).join(" "), 250)}". Assuma a conversa.`, "promessa:" + chaveLote, caso?.casoId).then(() => true).catch(() => false);
+    await evento(c, caso?.casoId, ok ? "PROMESSA_CUMPRIDA" : "PROMESSA_FALHOU", `encaminhamento à equipe: ${txt(texto, 160)}`).catch(() => { });
+  }
   const ultimaDenia = [...hist].reverse().find(m => String(m.direcao).toUpperCase() === "SAIDA" && !["HUMANO", "LIGACAO"].includes(String(m.origem).toUpperCase()));
   const ultimaHa = ultimaDenia ? Date.now() - Date.parse(String(ultimaDenia.criado_em || "").replace(" ", "T") + "Z") : Infinity;
   // Ia sair a mesma frase de agora há pouco: em vez de calar, responde com o retorno padrão da etapa.
@@ -2874,7 +2883,7 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     return { texto: quandoRetorna(c, r) ? `Vou verificar o valor e a disponibilidade${quandoRetorna(c, r)} e te retorno.` : "Vou verificar o valor e a disponibilidade e já te retorno.", fixa: true };
   }
   await atualizarConsulta(c, ins.id, { status: "FALHA" });
-  const semTemplate = foraDaJanela(r) && !c.env.WHATSAPP_TEMPLATE_CONSULTA_TECNICO;
+  const semTemplate = foraDaJanela(r) && !(await modeloMotor(c, "consulta"));
   await alertarEquipe(c, `Não consegui enviar a consulta do caso #${caso.casoId} para ${p.nome}: ${r.erro}${semTemplate ? " — o prestador está fora da janela de 24h e não há template aprovado configurado (WHATSAPP_TEMPLATE_CONSULTA_TECNICO)." : ""}`, "falha-consulta:" + ins.id, caso.casoId);
   return { texto: "Um momento, por favor.", fixa: true };
 }
@@ -3014,7 +3023,8 @@ async function consultaDaConversa(c, abertas, pessoa) {
   // a mensagem dele é sobre esse ("qual o bairro?" logo depois do pedido).
   const ord = [...abertas].sort((a, b) => Number(b.atualizado_ms || 0) - Number(a.atualizado_ms || 0));
   const recente = ord[0];
-  if (recente && c.agora() - Number(recente.atualizado_ms || 0) < 6 * 3600000 && (!ord[1] || Number(recente.atualizado_ms) - Number(ord[1].atualizado_ms || 0) >= 10 * 60000)) return recente;
+  // Só vale se esse atendimento acabou de ser mandado (até 1 h) e o anterior é bem mais antigo (30 min ou mais).
+  if (recente && c.agora() - Number(recente.atualizado_ms || 0) < 3600000 && (!ord[1] || Number(recente.atualizado_ms) - Number(ord[1].atualizado_ms || 0) >= 30 * 60000)) return recente;
   return null;
 }
 // Mensagem que o profissional quer que chegue ao cliente: os links vão inteiros (nunca cortados nem resumidos)
@@ -3038,7 +3048,7 @@ function mensagemParaEncaminhar(texto, original, autorizados) {
 
 const INSTRUCOES_IDENTIFICAR = `Você identifica de qual atendimento um PROFISSIONAL parceiro da Central está falando. Pense como uma pessoa experiente da Central que acabou de receber a mensagem: quem está falando, o que vocês conversaram por último e o que ele quer agora. Use tudo: nome do cliente, bairro, endereço, serviço, valores e datas combinados, e o que aparece em fotos, comprovantes ou áudios (valor, data, nome). A conversa mais recente com ele pesa mais.
 Responda SOMENTE JSON {"caso_id":0,"confianca":"BAIXA","motivo":""}. caso_id só da lista. confianca "ALTA" ou "MEDIA" só quando der para saber com segurança; senão caso_id 0 e "BAIXA". Nunca chute.`;
-async function identificarCasoComIA(c, abertas, msgs, textoTodo, pessoa, anexos = []) {
+async function identificarCasoComIA(c, abertas, msgs, textoTodo, pessoa, anexos = [], { soAlta = false } = {}) {
   if (!c.env.OPENAI_API_KEY || sobram(c) < 15) return null;
   try {
     const linhas = [];
@@ -3053,7 +3063,7 @@ async function identificarCasoComIA(c, abertas, msgs, textoTodo, pessoa, anexos 
       .map(m => `${String(m.direcao).toUpperCase() === "ENTRADA" ? "ELE" : "CENTRAL"}${m.caso_id ? ` [#${m.caso_id}]` : ""}: ${txt(m.conteudo, 200)}`).join("\n") : "";
     const o = await openaiJSON(c, INSTRUCOES_IDENTIFICAR, `ATENDIMENTOS ABERTOS COM ELE:\n${linhas.join("\n")}\n\nCONVERSA RECENTE COM ELE (mais antiga primeiro):\n${hist || "-"}\n\nMENSAGEM NOVA DELE:\n${txt(textoTodo, 1500) || "(só anexo)"}${anexos.length ? "\n(há anexo: leia valor, data e nomes)" : ""}\n\nResponda em JSON.`, anexos, 200);
     const id = Number(o?.caso_id || 0), conf = String(o?.confianca || "").toUpperCase();
-    if (!id || !["ALTA", "MEDIA"].includes(conf)) return null;
+    if (!id || !(soAlta ? ["ALTA"] : ["ALTA", "MEDIA"]).includes(conf)) return null;
     const escolhida = abertas.find(k => Number(k.caso_id) === id) || null;
     if (escolhida) await evento(c, id, "CASO_IDENTIFICADO_IA", txt(o?.motivo, 300));
     return escolhida;
@@ -3064,11 +3074,23 @@ async function processarPrestador(c, tel, id, msgs, { apenasRegistrar, chaveLote
   const prest = id.prestador;
   const pessoa = id.pessoa || await obterPessoa(c, tel, prest?.nome || msgs[0]?.nome, "TECNICO");
   const { anexos } = await prepararMidias(c, msgs);
-  const textoTodo = msgs.map(m => m.conteudo).join("\n");
+  let textoTodo = msgs.map(m => m.conteudo).join("\n");
 
   // Vincular ao caso: 1) resposta a uma mensagem nossa  2) "#N"  3) única consulta aberta.
   const abertas = await consultasAbertasPrestador(c, tel);
   let consulta = null;
+  // Perguntamos "é sobre qual cliente?" (lista numerada): "1", "2"… escolhe; a mensagem que ficou parada vai junto.
+  const chaveQual = "qual_pend:" + digitos(tel);
+  let pend = null; try { pend = JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave=?").bind(chaveQual).first().catch(() => null))?.valor || "null"); } catch { pend = null; }
+  if (pend && c.agora() - Number(pend.ms || 0) > 12 * 3600000) pend = null;
+  const soNumero = textoTodo.trim().match(/^\s*(?:o\s+|op[cç][aã]o\s+|numero\s+|n[ºo°]\s*)?([1-9])\s*[.)!]?\s*$/i);
+  if (pend && soNumero && !msgs.some(m => m.mediaId)) consulta = abertas.find(x => Number(x.caso_id) === Number(pend.casos[Number(soNumero[1]) - 1])) || null;
+  // "1 – R$ 150, hoje às 15h" (respondendo à lista de pendências ou à pergunta): o número escolhe, o resto é o recado.
+  const numComRecado = !soNumero && pend ? textoTodo.match(/^\s*([1-9])\s*[-–—:)]\s*([\s\S]{2,})$/) : null;
+  if (numComRecado && !consulta) {
+    const k = abertas.find(x => Number(x.caso_id) === Number(pend.casos[Number(numComRecado[1]) - 1]));
+    if (k) { consulta = k; textoTodo = numComRecado[2].trim(); pend.msgs = []; }
+  }
   for (const m of msgs) {
     if (!m.contextId) continue;
     const ref = await c.db.prepare("SELECT caso_id FROM mensagens WHERE whatsapp_message_id=? LIMIT 1").bind(m.contextId).first();
@@ -3087,11 +3109,34 @@ async function processarPrestador(c, tel, id, msgs, { apenasRegistrar, chaveLote
   if (!consulta && abertas.length > 1) consulta = await consultaPeloContexto(c, abertas, msgs, textoTodo, pessoa);
   // Conversa em andamento: sem outra pista, ele continua falando do atendimento da última mensagem trocada com ele.
   if (!consulta && vistas.length > 1) consulta = await consultaDaConversa(c, vistas, pessoa);
-  // Ainda sem saber: a IA lê como uma pessoa leria (nomes, bairro, serviço, valores, datas, o comprovante) e escolhe.
-  if (!consulta && abertas.length > 1 && !msgs.every(m => !m.mediaId && ehMensagemSocial(m.conteudo))) consulta = await identificarCasoComIA(c, abertas, msgs, textoTodo, pessoa, anexos);
+  // Ainda sem saber: a IA lê como uma pessoa leria (nomes, bairro, serviço, valores, datas, o comprovante) e escolhe —
+  // mas só vale com confiança ALTA. Na dúvida, a DENIA pergunta (nunca chuta o cliente).
+  if (!consulta && abertas.length > 1 && !msgs.every(m => !m.mediaId && ehMensagemSocial(m.conteudo))) consulta = await identificarCasoComIA(c, abertas, msgs, textoTodo, pessoa, anexos, { soAlta: true });
+  // Trava de nome: a mensagem cita o cliente de OUTRO atendimento aberto (e não o deste)? Não repassa: pergunta.
+  if (consulta && abertas.length > 1 && !(soNumero && pend)) {
+    const nomeDe = async k => primeiroNome((await refCaso(c, k.caso_id)).nome || "");
+    const alvoTxt = norm(textoTodo), cita = nm => nm && nm.length >= 3 && new RegExp(`\\b${norm(nm)}\\b`).test(alvoTxt);
+    const meu = await nomeDe(consulta);
+    let outro = false;
+    for (const k of abertas) if (k.caso_id !== consulta.caso_id && norm(await nomeDe(k)) !== norm(meu) && cita(await nomeDe(k))) outro = true;
+    if (outro && !cita(meu)) { await evento(c, consulta.caso_id, "CASO_DUVIDOSO", `mensagem de ${tel} cita outro cliente: perguntando antes de repassar`).catch(() => { }); consulta = null; }
+  }
+  // Resolveu a pergunta "qual cliente?": junta a(s) mensagem(ns) que ficaram paradas e liga ao caso certo.
+  let pendentes = [];
+  if (consulta && pend && pend.casos.map(Number).includes(Number(consulta.caso_id))) {
+    pendentes = (pend.msgs || []).filter(m => m && m.conteudo);
+    await c.db.prepare("DELETE FROM d30_meta WHERE chave=?").bind(chaveQual).run().catch(() => { });
+    if (pendentes.length) {
+      const ws = pendentes.map(m => m.wamid).filter(Boolean);
+      if (ws.length) await c.db.prepare(`UPDATE mensagens SET caso_id=? WHERE whatsapp_message_id IN (${ws.map(() => "?").join(",")})`).bind(consulta.caso_id, ...ws).run().catch(() => { });
+      await evento(c, consulta.caso_id, "CASO_ESCLARECIDO", `${tel} disse de qual atendimento era; ${pendentes.length} mensagem(ns) ligadas a este caso`).catch(() => { });
+    }
+  }
 
   for (const m of msgs) await registrarMensagem(c, { pessoaId: pessoa?.id, casoId: consulta?.caso_id, wamid: m.wamid, direcao: "ENTRADA", origem: "WHATSAPP", tipo: String(m.tipo || "text").toUpperCase(), conteudo: m.conteudo });
   if (apenasRegistrar) return;
+  // A resposta à pergunta ("1", "o da Maria") não é o recado: o recado é a mensagem que ficou parada.
+  if (pendentes.length) { msgs = [...pendentes.map(m => ({ ...m, tipo: "text" })), ...(soNumero ? [] : msgs)]; textoTodo = msgs.map(m => m.conteudo).join("\n"); }
   // O técnico avisou que saiu para o cliente ("a caminho", "saindo agora", "chego em 20 min"), ou respondeu "sim" quando
   // alguém da equipe (ou a DENIA) perguntou se ele já está a caminho: o cliente fica sabendo na hora — mesmo com a
   // equipe na conversa (o aviso vai para o cliente, não para o profissional).
@@ -3128,11 +3173,21 @@ async function processarPrestador(c, tel, id, msgs, { apenasRegistrar, chaveLote
     for (const k of casos.slice(0, 3)) { const r = await refCaso(c, k.casoId); nomes.push((r.nome || `o de ${txt(k.fatos.problema || k.fatos.servico, 40)}`) + (r.bairro ? ` (${r.bairro})` : "")); }
     const nomesCurtos = nomes.length > 1 ? nomes.slice(0, -1).join(", ") + " ou " + nomes.at(-1) : nomes[0] || "o atendimento";
     // Pergunta uma vez só a cada 6 h: se ele não esclareceu, quem resolve é a equipe (nada de repetir a mesma pergunta).
+    // Já perguntamos e ele ainda não respondeu o número: a mensagem nova fica guardada junto (sem repetir a pergunta).
+    if (pend && !soNumero) {
+      pend.msgs = [...(pend.msgs || []), ...msgs.filter(m => !m.mediaId).map(m => ({ wamid: m.wamid, conteudo: m.conteudo }))].slice(-6);
+      await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind(chaveQual, JSON.stringify(pend)).run().catch(() => { });
+    }
     if (!(await reservarChave(c, `qual:${digitos(tel)}:${Math.floor(c.agora() / (6 * 3600000))}`))) {
       await alertarEquipe(c, `${prest?.nome || pessoa?.nome || tel} mandou mensagem e não deu para saber de qual atendimento é (${lista}): "${txt(textoTodo, 300)}". Nada foi repassado. Responda a ele pelo app.`, "qual-equipe:" + chaveLote);
       return;
     }
-    await enviarAgoraAoPrestador(c, { consulta: { ...abertas[0], caso_id: null }, texto: `É sobre qual cliente: ${nomesCurtos}?`, chave: "qual:" + chaveLote });
+    // Lista numerada (até 4): ele responde "1", "2"… ou o nome. A mensagem dele fica guardada e vai ao cliente certo depois.
+    const numerada = [];
+    for (const [i, k] of casos.entries()) { const r = await refCaso(c, k.casoId); numerada.push(`${i + 1}) ${r.nome || "Cliente"}${r.bairro ? ` – ${r.bairro}` : ""}${k.fatos.problema || k.fatos.servico ? ` – ${txt(k.fatos.problema || k.fatos.servico, 40)}` : ""}`); }
+    const guardar = { ms: c.agora(), casos: casos.map(k => k.casoId), msgs: [...((pend && !soNumero ? pend.msgs : []) || []), ...msgs.filter(m => !m.mediaId).map(m => ({ wamid: m.wamid, conteudo: m.conteudo }))].slice(-6) };
+    await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind(chaveQual, JSON.stringify(guardar)).run().catch(() => { });
+    await enviarAgoraAoPrestador(c, { consulta: { ...abertas[0], caso_id: null }, texto: `É sobre qual cliente?\n${numerada.join("\n")}\n\nÉ só responder ${numerada.map((_, i) => i + 1).join(" ou ").replace(/ ou (?=.* ou )/g, ", ")}.`, chave: "qual:" + chaveLote });
     return;
   }
   if (!consulta) return responderProfissionalSemCaso(c, tel, pessoa, prest, msgs, textoTodo, chaveLote);
@@ -3620,6 +3675,37 @@ async function processarLoteIdentificado(c, tel, id, msgs, opts) {
 }
 // A plataforma decide se é um comando da agenda (só para números cadastrados lá) e devolve as respostas.
 // ID da conta do WhatsApp Business (WABA) do número da IA: a variável, ou descoberto pela própria chave da Meta (e guardado).
+// Modelos aprovados que a DENIA cria sozinha na conta do WhatsApp da Central (usados fora da janela de 24 h):
+// o aviso de NOVO atendimento ao profissional e o "tem mensagem esperando por você" (acorda a conversa).
+const MODELOS_MOTOR = {
+  consulta: { nome: "denia_novo_atendimento", env: "WHATSAPP_TEMPLATE_CONSULTA_TECNICO", texto: "Olá! Novo atendimento da Central de Atendimento: {{1}} precisa de {{2}}. Detalhes: {{3}}. Bairro: {{4}}. Código do atendimento: {{5}}. Responda esta mensagem com o valor e a sua disponibilidade.", exemplos: ["Cliente", "chaveiro", "abrir a porta de casa", "Botafogo", "#123"] },
+  retomar: { nome: "denia_mensagem_esperando", env: "WHATSAPP_TEMPLATE_RETOMAR", texto: "Olá, {{1}}! Há uma mensagem da Central de Atendimento esperando por você. Responda esta mensagem para recebê-la.", exemplos: ["João"] }
+};
+async function modeloMotor(c, tipo) {
+  const m = MODELOS_MOTOR[tipo];
+  const fixo = String(c.env[m.env] || "").trim();
+  if (fixo) return fixo;
+  const st = await c.db.prepare("SELECT valor FROM d30_meta WHERE chave=?").bind("modelo_status:" + m.nome).first().catch(() => null);
+  return st?.valor === "APPROVED" ? m.nome : "";
+}
+// Duas vezes por dia: cria na Meta os modelos que faltam e guarda a situação (em análise, aprovado, recusado).
+async function garantirModelosMotor(c) {
+  const token = String(c.env.WHATSAPP_TOKEN || "").trim();
+  if (!token || c.sim || !(await reservarChave(c, "modelos-motor:" + Math.floor(c.agora() / (12 * 3600000))))) return;
+  const waba = await wabaDoMotor(c).catch(() => "");
+  if (!waba) return;
+  const g = async (met, cam, b) => { const r = await fetch(`https://graph.facebook.com/${GRAPH}/${cam}`, { method: met, headers: { authorization: `Bearer ${token}`, ...(b ? { "content-type": "application/json" } : {}) }, body: b ? JSON.stringify(b) : undefined, signal: AbortSignal.timeout(20000) }); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d?.error?.error_user_msg || d?.error?.message || `HTTP ${r.status}`); return d; };
+  try {
+    const ja = (await g("GET", `${encodeURIComponent(waba)}/message_templates?fields=name,status,language&limit=250`)).data || [];
+    for (const m of Object.values(MODELOS_MOTOR)) {
+      if (String(c.env[m.env] || "").trim()) continue;
+      const t = ja.find(x => x.name === m.nome && x.language === "pt_BR");
+      let status = t?.status || "";
+      if (!t) { try { status = (await g("POST", `${encodeURIComponent(waba)}/message_templates`, { name: m.nome, category: "UTILITY", language: "pt_BR", components: [{ type: "BODY", text: m.texto, example: { body_text: [m.exemplos] } }] })).status || "PENDING"; } catch (e) { status = "ERRO: " + txt(e.message, 120); } }
+      await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind("modelo_status:" + m.nome, status).run();
+    }
+  } catch (e) { console.warn("modelos do motor", e?.message); }
+}
 async function wabaDoMotor(c) {
   const fixo = String(c.env.WHATSAPP_WABA_ID || "").replace(/\D/g, "");
   if (fixo) return fixo;
@@ -3867,7 +3953,9 @@ async function cron(c) {
   for (const t of tels) { if (sobram(c) < 25) break; await processarPendentes(c, t.telefone); }
   if (c.atrasadasSemResposta) await alertarEquipe(c, `${c.atrasadasSemResposta} conversa(s) ficaram sem resposta por mais tempo e a DENIA NÃO respondeu sozinha para não mandar mensagens em massa. Veja em Conversas e responda quem ainda precisa.`, "atrasadas:" + Math.floor(agora / 3600000));
   if (sobram(c) > 20) await processarAgendados(c);
+  if (sobram(c) > 20) await garantirModelosMotor(c).catch(e => console.error("modelos do motor", e?.message));
   if (sobram(c) > 20) await cobrarProfissionais(c).catch(e => console.error("profissionais sem resposta", e?.message));
+  if (sobram(c) > 20) await pendenciasDoDia(c).catch(e => console.error("pendências do dia", e?.message));
   if (sobram(c) > 20) await acompanharServicos(c).catch(e => console.error("acompanhamento de serviços", e?.message));
   if (sobram(c) > 20) await posVendaClientes(c).catch(e => console.error("pós-venda", e?.message));
   if (sobram(c) > 20) await vigiarSemResposta(c).catch(e => console.error("vigia de clientes sem resposta", e?.message));
@@ -3994,6 +4082,48 @@ async function processarAgendados(c) {
 // Profissional que não respondeu a consulta: a DENIA lembra uma vez (como uma pessoa da equipe faria) e,
 // se continuar sem resposta, passa o pedido ao próximo profissional da mesma área. O cliente nunca fica esperando à toa.
 function minutosEnv(env, nome, padrao) { const v = Number(env[nome]); return (Number.isFinite(v) && v > 0 ? v : padrao) * 60000; }
+// Todo dia (a partir das 8h): cada profissional recebe a lista do que está esperando resposta dele, numerada —
+// inclusive o que ele respondeu "vou ver" e não voltou. Responder "2" ou "2 – R$ 150, amanhã 10h" liga ao cliente certo.
+// E o cliente que está esperando há muito tempo recebe um retorno (uma vez por dia, só com a conversa aberta).
+async function pendenciasDoDia(c) {
+  if (!dentroHorarioPrestador(c) || horaSP(c.agora()) < 8) return;
+  const agora = c.agora(), hoje = dataSP(agora);
+  const abertas = (await c.db.prepare(`SELECT k.* FROM d30_consultas k JOIN d30_casos s ON s.caso_id=k.caso_id WHERE k.status IN ('ENVIADA','AGUARDANDO_COMPOSICAO','AGUARDANDO_CONFIRMACAO')
+    AND s.etapa IN ('AGUARDANDO_PRESTADOR','AGUARDANDO_CONFIRMACAO_PRESTADOR') AND k.atualizado_ms < ? AND k.atualizado_ms > ? ORDER BY k.atualizado_ms LIMIT 60`).bind(agora - 12 * 3600000, agora - 10 * 86400000).all().catch(() => null))?.results || [];
+  const porProf = new Map();
+  for (const k of abertas) { const t = digitos(k.prestador_tel); if (!porProf.has(t)) porProf.set(t, []); porProf.get(t).push(k); }
+  for (const [t, lista] of porProf) {
+    if (sobram(c) < 20) return;
+    if (await estaPausado(c, t)) continue;
+    if (!(await reservarChave(c, `pend-prof:${t}:${hoje}`))) continue;
+    const itens = lista.slice(0, 6), linhas = [];
+    for (const [i, k] of itens.entries()) {
+      const caso = await carregarCasoPorId(c, k.caso_id), r = await refCaso(c, k.caso_id);
+      const desde = dataSP(Number(k.criado_ms || k.atualizado_ms || agora)), dias = Math.round((Date.parse(hoje + "T12:00:00Z") - Date.parse(desde + "T12:00:00Z")) / 86400000);
+      linhas.push(`${i + 1}) ${r.nome || "Cliente"}${r.bairro ? ` – ${r.bairro}` : ""} – ${txt(caso?.fatos?.problema || caso?.fatos?.servico || "atendimento", 50)}${dias >= 1 ? ` (desde ${dias === 1 ? "ontem" : `${dias} dias`})` : ""}`);
+    }
+    await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind("qual_pend:" + t, JSON.stringify({ ms: agora, casos: itens.map(k => k.caso_id), msgs: [] })).run().catch(() => { });
+    const nome = primeiroNome(itens[0].prestador_nome) || "Oi";
+    const texto = `Bom dia, ${nome}! ${itens.length === 1 ? "Este atendimento da Central está" : "Estes atendimentos da Central estão"} esperando a sua resposta:\n${linhas.join("\n")}\n\nÉ só responder com o número e o valor/disponibilidade (ex.: "1 – R$ 150, amanhã às 10h"), ou dizer se não puder pegar.`;
+    const r = await enviarAgoraAoPrestador(c, { consulta: { ...itens[0], caso_id: null }, texto, chave: `pendencias:${t}:${hoje}` });
+    for (const k of itens) await evento(c, k.caso_id, r.ok ? "PENDENCIA_LEMBRADA" : "PENDENCIA_GUARDADA", `${k.prestador_nome}: lista do dia`).catch(() => { });
+  }
+  // Cliente esperando há mais de 20 h sem nenhuma mensagem nossa: retorno curto (só se a conversa dele estiver aberta).
+  const esperando = (await c.db.prepare("SELECT caso_id FROM d30_casos WHERE etapa IN ('AGUARDANDO_PRESTADOR','AGUARDANDO_CONFIRMACAO_PRESTADOR') AND atualizado_ms < ? AND atualizado_ms > ? LIMIT 20").bind(agora - 20 * 3600000, agora - 7 * 86400000).all().catch(() => null))?.results || [];
+  for (const { caso_id } of esperando) {
+    if (sobram(c) < 20) return;
+    const caso = await carregarCasoPorId(c, caso_id);
+    const cli = caso?.clienteId ? await c.db.prepare("SELECT * FROM pessoas WHERE id=?").bind(caso.clienteId).first().catch(() => null) : null;
+    if (!cli?.telefone || await estaPausado(c, cli.telefone)) continue;
+    const vs = variantesTel(cli.telefone), inV = vs.map(() => "?").join(",");
+    const ent = Number((await c.db.prepare(`SELECT MAX(recebido_ms) m FROM d30_fila WHERE telefone IN (${inV})`).bind(...vs).first().catch(() => null))?.m || 0);
+    const sai = Number((await c.db.prepare(`SELECT MAX(criado_ms) m FROM d30_saidas WHERE telefone IN (${inV})`).bind(...vs).first().catch(() => null))?.m || 0);
+    if (agora - ent > 23 * 3600000 || agora - sai < 20 * 3600000) continue; // janela fechada, ou já falamos com ele
+    if (!(await reservarChave(c, `ret-cli:${caso_id}:${hoje}`))) continue;
+    const nome = primeiroNome(cli.nome || "");
+    await enviarAoCliente(c, { tel: cli.telefone, pessoaId: cli.id, casoId: caso_id, texto: `Oi${nome ? ", " + nome : ""}! Passando para dizer que sigo acompanhando o seu pedido${caso.fatos.problema || caso.fatos.servico ? ` (${txt(caso.fatos.problema || caso.fatos.servico, 60)})` : ""}. Assim que tiver o retorno, te aviso por aqui. 😊`, chave: `ret-cli:${caso_id}:${hoje}` }).catch(() => { });
+  }
+}
 async function cobrarProfissionais(c) {
   if (!dentroHorarioPrestador(c)) return;
   const agora = c.agora(), cobrarMs = minutosEnv(c.env, "PROFISSIONAL_COBRAR_MIN", 40), trocarMs = minutosEnv(c.env, "PROFISSIONAL_TROCAR_MIN", 60);
@@ -4869,7 +4999,7 @@ async function saude(c, { completo = false } = {}) {
     openai_configurado: Boolean(env.OPENAI_API_KEY), whatsapp_configurado: Boolean(env.WHATSAPP_TOKEN),
     verify_token_configurado: Boolean(env.WHATSAPP_VERIFY_TOKEN), assinatura_meta_verificada: Boolean(env.META_APP_SECRET),
     telegram_configurado: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
-    telegram_equipe: await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='telegram_equipe'").first().then(r => { try { return JSON.parse(r?.valor || "null"); } catch { return null; } }).catch(() => null), template_prestador_configurado: Boolean(env.WHATSAPP_TEMPLATE_CONSULTA_TECNICO),
+    telegram_equipe: await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='telegram_equipe'").first().then(r => { try { return JSON.parse(r?.valor || "null"); } catch { return null; } }).catch(() => null), template_prestador_configurado: Boolean(await modeloMotor(c, "consulta").catch(() => "")), modelo_retomar_configurado: Boolean(await modeloMotor(c, "retomar").catch(() => "")),
     painel_protegido: Boolean(senhaPainel(env)), plataforma_cadastro_envio: Boolean(env.PLATAFORMA_API_URL), plataforma_cadastro_consulta: Boolean(env.CRM_CONSULTA_URL), janela_agrupamento_ms: janela(env), markup_percent: Number(env.MARKUP_PERCENT ?? 50)
   };
   try { await c.db.prepare("SELECT 1 AS ok").first(); r.d1 = { configurado: true, operacional: true }; }
