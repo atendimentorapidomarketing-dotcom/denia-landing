@@ -2176,3 +2176,19 @@ test("Trava de bairro: profissional com dois atendimentos fala do bairro do OUTR
   assert.doesNotMatch(a.ultimoPara("5521900000009") || "", /R\$ 300/, "a Clara (Grajaú) não recebe o valor da Rosa");
   assert.ok(/R\$ 300/.test(a.ultimoPara(CLI) || "") || /qual cliente/i.test(a.ultimoPara(MIRELLA) || ""), "ou vai à Rosa (Tijuca), ou pergunta: " + a.ultimoPara(MIRELLA));
 });
+
+test("Conversa assumida pela equipe (pausa de 12 h): cliente esperando 15 min sem resposta → a DENIA volta a atender", async () => {
+  const a = await criarAmbiente();
+  await iniciarConsultaChaveiro(a);
+  a.DB.db.prepare("INSERT OR REPLACE INTO d30_pausas(telefone,ate_ms,motivo) VALUES(?,?,'TAKEOVER')").run(CLI, a.agora + 12 * 3600000);
+  const antes = a.para(CLI).length;
+  a.llmCliente = () => decisao({ resposta: "Desculpe a demora! Já estou verificando com o chaveiro.", intencao: "PERGUNTA" });
+  await a.cliente(CLI, "Alguém aí? Ninguém me responde");
+  assert.equal(a.para(CLI).length, antes, "pausada: a DENIA não responde na hora");
+  a.avancar(10 * 60000); await a.cron();
+  assert.equal(a.para(CLI).length, antes, "10 min: ainda espera a equipe");
+  a.avancar(6 * 60000); await a.cron();
+  assert.match(a.ultimoPara(CLI) || "", /Desculpe a demora/, "16 min sem ninguém: a DENIA responde");
+  assert.equal(a.DB.q("SELECT COUNT(*) n FROM d30_pausas WHERE ate_ms > ?", a.agora)[0].n, 0, "a pausa acabou");
+  assert.ok((await a.avisos()).some(t => /voltou a atender/.test(t)));
+});

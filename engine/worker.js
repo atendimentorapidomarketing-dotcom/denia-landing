@@ -36,7 +36,7 @@
 //       relatório diário. Nunca inicia conversa nova por conta própria.
 // ============================================================================
 
-const VERSAO = "34.19.0";
+const VERSAO = "34.19.1";
 const SCHEMA_VERSAO = "33.5.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -46,6 +46,7 @@ const TZ = "America/Sao_Paulo";
 
 const PAUSA_HUMANA_MS = 10 * 60 * 1000;
 const PAUSA_TAKEOVER_MS = 12 * 60 * 60 * 1000;
+const CLIENTE_ESPERA_PAUSADO_MS = 15 * 60 * 1000; // conversa com a equipe sem resposta: a DENIA volta a atender
 const FILA_EXPIRA_MS = 15 * 60 * 1000;
 // Mensagem atrasada (WhatsApp reenviando, instabilidade): até 12 h a DENIA ainda responde, pedindo desculpas pela demora.
 const LIMITE_ATRASO_MS = 12 * 60 * 60 * 1000; // teto absoluto; o padrão real é atrasoMaximo() (30 min)
@@ -4257,12 +4258,24 @@ async function vigiarSemResposta(c) {
     if (Number(ult?.m || 0) > Number(l.ult)) continue; // escreveu de novo: o lote novo cuida
     let ultMsg = null; try { ultMsg = JSON.parse((await c.db.prepare("SELECT payload FROM d30_fila WHERE telefone=? ORDER BY recebido_ms DESC LIMIT 1").bind(l.telefone).first().catch(() => null))?.payload || "null"); } catch { ultMsg = null; }
     if (ultMsg?.podiaEnviar !== true) continue; // chegou quando a DENIA não podia enviar: ficou com a equipe
-    if (prestadorPorTelefone(l.telefone) || await estaPausado(c, l.telefone) || await pausaGeralAtiva(c).catch(() => false)) continue;
+    if (prestadorPorTelefone(l.telefone) || await pausaGeralAtiva(c).catch(() => false)) continue;
+    // Conversa "com a equipe" (assumida no painel, pelo Telegram ou pelo celular): se o cliente escreveu e ficou
+    // 15 min sem resposta de ninguém, a DENIA volta a atender — cliente nenhum fica esperando.
+    let estavaPausado = false;
+    if (await estaPausado(c, l.telefone)) {
+      if (await numeroBloqueado(c, l.telefone) || agora - Number(l.ult) < CLIENTE_ESPERA_PAUSADO_MS) continue;
+      estavaPausado = true;
+    }
     const id = await identificar(c, l.telefone).catch(() => null);
     if (!id || id.papel !== "CLIENTE" || !id.pessoa) continue;
     const ultima = await c.db.prepare("SELECT id, caso_id, direcao, conteudo FROM mensagens WHERE empresa_id=? AND pessoa_id=? ORDER BY id DESC LIMIT 1").bind(EMPRESA_ID, id.pessoa.id).first().catch(() => null);
     if (!ultima || String(ultima.direcao).toUpperCase() !== "ENTRADA") continue;
     const min = Math.round((agora - Number(l.ult)) / 60000);
+    if (estavaPausado) {
+      await liberarPausa(c, l.telefone);
+      await evento(c, ultima.caso_id, "PAUSA_ENCERRADA_SEM_RESPOSTA", `cliente esperou ${min} min sem resposta da equipe: a DENIA voltou a atender`).catch(() => { });
+      await alertarEquipe(c, `${digitos(l.telefone)} esperou ${min} min sem resposta na conversa que estava com a equipe: a DENIA voltou a atender. Para assumir de novo, responda o cliente.`, "pausa-sem-resposta:" + ultima.id, ultima.caso_id).catch(() => { });
+    }
     // 1ª vez: a própria DENIA responde (a equipe pausou e não voltou, ou algo falhou). Ela é sempre a última a falar.
     if (await reservarChave(c, "retomar:" + ultima.id)) {
       const item = await c.db.prepare("SELECT payload FROM d30_fila WHERE telefone=? ORDER BY recebido_ms DESC LIMIT 1").bind(l.telefone).first().catch(() => null);
