@@ -170,14 +170,33 @@ export function planilhaRelatorio(d, empresa = "", { anterior = null, frequencia
     ...d.conversas.map(c => [dataBR(c.dia), semanaBR(c.dia), horaBR(c.inicio), c.nome || "Sem nome", fone(c.telefone), c.buscas.join("; ") || (av ? "Não escolheu opção (só mandou mensagem)" : "Não informou"), c.mensagens,
       c.vezes, c.recorrente ? "Recorrente" : "Novo", ...(av ? [c.avisos ? `Sim (${c.avisos})` : "Não"] : [])])
   ];
+  // Contatos: uma linha por cliente (como uma lista de contatos profissional), do contato mais recente para o mais antigo.
+  const porCliente = new Map();
+  for (const c of d.conversas) {
+    const x = porCliente.get(c.telefone) || { nome: c.nome, telefone: c.telefone, primeiro: c.inicio, ultimo: c.fim || c.inicio, conversas: 0, mensagens: 0, buscas: new Set(), avisos: 0, recorrente: false };
+    x.nome = x.nome || c.nome; x.primeiro = Math.min(x.primeiro, c.inicio); x.ultimo = Math.max(x.ultimo, c.fim || c.inicio);
+    x.conversas++; x.mensagens += c.mensagens; for (const b of c.buscas) x.buscas.add(b); x.avisos += c.avisos || 0;
+    x.recorrente = x.recorrente || (c.recorrente && c === d.conversas.find(y => y.telefone === c.telefone));
+    porCliente.set(c.telefone, x);
+  }
+  const contatos = [...porCliente.values()].sort((a, b) => b.ultimo - a.ultimo);
+  const abaContatos = {
+    nome: "Contatos", titulo: "Contatos de clientes", subtitulo: `${NOME_FREQ[frequencia] ? "Relatório " + NOME_FREQ[frequencia] + " · " : ""}${dataBR(d.de)} a ${dataBR(d.ate)} · ${contatos.length} cliente(s)`,
+    moeda: [], total: "numeros", congelarColunas: 1, colunasTexto: [1],
+    larguras: [28, 20, 13, 14, 8, 14, 8, 11, 11, 52, ...(av ? [16] : [])],
+    linhas: [["Nome", "WhatsApp", "Tipo de cliente", "Primeiro contato", "Hora", "Último contato", "Hora", "Conversas", "Mensagens", "O que procurou", ...(av ? ["Encaminhado à equipe"] : [])],
+      ...contatos.map(x => [x.nome || "Sem nome", fone(x.telefone), x.recorrente ? "Recorrente" : "Novo", dataBR(diaBR(x.primeiro)), horaBR(x.primeiro), dataBR(diaBR(x.ultimo)), horaBR(x.ultimo), x.conversas, x.mensagens,
+        [...x.buscas].join("; ") || (av ? "Não escolheu opção" : "Não informou"), ...(av ? [x.avisos ? `Sim (${x.avisos})` : "Não"] : [])])]
+  };
   return gerarXlsx([
     { nome: "Resumo", linhas: capa, larguras: A ? [40, 16, 16, 14, 58] : [40, 16, 58], semGrade: true, congelar: false, retrato: true, rodape,
       mesclar: ["A1:E1", "A2:E2", "A3:E3", `A${capa.length}:E${capa.length}`, ...capa.map((l, i) => l[0] && l[0].s === "kpi" && l.length === 2 ? `B${i + 1}:${A ? "E" : "C"}${i + 1}` : null).filter(Boolean)] },
+    abaContatos,
     { nome: "Por dia", linhas: porDia, cabecalho: 0, fimTabela: dias.length, larguras: [12, 15, 10, 9, 12, 11, 9, ...(av ? [14, 16] : []), 24], rodape },
     { nome: "Horários", linhas: horarios, cabecalho: 0, filtro: false, larguras: [18, 12, 11, 24, 3, 16, 11, 11, 24], rodape },
     { nome: "O que buscaram", linhas: buscas, cabecalho: 0, larguras: [9, 50, 10, 12, 16, 24], rodape },
-    { nome: "Clientes", linhas: clientes, cabecalho: 0, congelarColunas: 1, larguras: [11, 14, 7, 26, 20, 50, 10, 12, 14, ...(av ? [16] : [])], rodape }
-  ]);
+    { nome: "Conversas (detalhe)", linhas: clientes, cabecalho: 0, congelarColunas: 1, larguras: [11, 14, 7, 26, 20, 50, 10, 12, 14, ...(av ? [16] : [])], rodape }
+  ], { empresa });
 }
 export function textoRelatorio(d, empresa, { anterior = null, frequencia = "semanal" } = {}) {
   const top = d.categorias.slice(0, 5).map((x, i) => `${i + 1}. ${x.categoria}: ${x.buscas}`).join("\n") || "Sem buscas no período.";

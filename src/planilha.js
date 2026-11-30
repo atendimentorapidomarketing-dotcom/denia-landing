@@ -43,7 +43,7 @@ function coluna(i) { let s = ""; i++; while (i > 0) { const m = (i - 1) % 26; s 
 // Estilos (índice no styles.xml). Uma célula pode ser um valor simples ou { v, s: "nome do estilo" }.
 // Abas com tabela: { cabecalho: n } = linha (0-based) do cabeçalho; as linhas abaixo ganham bordas e zebra,
 // o cabeçalho ganha filtro e fica congelado. Sem "cabecalho", a primeira linha é o cabeçalho (como antes).
-const ESTILO = { normal: 0, cab: 1, titulo: 2, sub: 3, kpi: 4, kpiv: 5, txt: 6, num: 7, pct: 8, total: 9, totaln: 10, nota: 11, zt: 12, zn: 13, zp: 14, barra: 15, zbarra: 16, secao: 17, dec: 18, zdec: 19, totalp: 20, kpip: 21, bom: 22, ruim: 23, kpia: 24, kpiap: 25 };
+const ESTILO = { normal: 0, cab: 1, titulo: 2, sub: 3, kpi: 4, kpiv: 5, txt: 6, num: 7, pct: 8, total: 9, totaln: 10, nota: 11, zt: 12, zn: 13, zp: 14, barra: 15, zbarra: 16, secao: 17, dec: 18, zdec: 19, totalp: 20, kpip: 21, bom: 22, ruim: 23, kpia: 24, kpiap: 25, moeda: 26, zmoeda: 27, totalm: 28, data: 29, zdata: 30, kpim: 31, grupo: 32, grupom: 33, numc: 24, znumc: 34 };
 function abaXml(aba, primeira) {
   const { linhas, larguras } = aba;
   const cab = Number.isInteger(aba.cabecalho) ? aba.cabecalho : 0;
@@ -62,7 +62,7 @@ function abaXml(aba, primeira) {
         const zebra = (r - cab) % 2 === 0;
         s = typeof v === "number" ? (zebra ? ESTILO.zn : ESTILO.num) : (zebra ? ESTILO.zt : ESTILO.txt);
       } else if (obj.s && tabela && r > cab && r <= fimTabela && (r - cab) % 2 === 0) {
-        s = { pct: ESTILO.zp, barra: ESTILO.zbarra, dec: ESTILO.zdec }[obj.s] ?? s;
+        s = { pct: ESTILO.zp, barra: ESTILO.zbarra, dec: ESTILO.zdec, moeda: ESTILO.zmoeda, data: ESTILO.zdata, numc: ESTILO.znumc }[obj.s] ?? s;
       }
       const st = s ? ` s="${s}"` : "";
       if (typeof v === "number" && Number.isFinite(v)) return `<c r="${ref}"${st}><v>${v}</v></c>`;
@@ -84,12 +84,12 @@ function abaXml(aba, primeira) {
 }
 // Cores sóbrias (azul-marinho, cinza e zebra clara), bordas finas, números com milhar e porcentagem.
 const ESTILOS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0"/><numFmt numFmtId="165" formatCode="0.0%"/></numFmts>
+<numFmts count="4"><numFmt numFmtId="164" formatCode="#,##0"/><numFmt numFmtId="165" formatCode="0.0%"/><numFmt numFmtId="166" formatCode="&quot;R$&quot; #,##0.00;[Red]-&quot;R$&quot; #,##0.00"/><numFmt numFmtId="167" formatCode="dd/mm/yyyy"/></numFmts>
 <fonts count="9"><font><sz val="10"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="18"/><color rgb="FF1F3864"/><name val="Calibri"/><family val="2"/></font><font><i/><sz val="10"/><color rgb="FF595959"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="10"/><color rgb="FF1F3864"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="14"/><color rgb="FF1F3864"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="10"/><name val="Calibri"/><family val="2"/></font><font><sz val="10"/><color rgb="FF2E75B6"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="12"/><color rgb="FF1F3864"/><name val="Calibri"/><family val="2"/></font></fonts>
 <fills count="7"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3864"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDEEAF6"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE2EFDA"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFCE4D6"/><bgColor indexed="64"/></patternFill></fill></fills>
 <borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFD9D9D9"/></left><right style="thin"><color rgb="FFD9D9D9"/></right><top style="thin"><color rgb="FFD9D9D9"/></top><bottom style="thin"><color rgb="FFD9D9D9"/></bottom><diagonal/></border><border><left/><right/><top style="medium"><color rgb="FF1F3864"/></top><bottom style="medium"><color rgb="FF1F3864"/></bottom><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="26">
+<cellXfs count="35">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>
@@ -116,13 +116,58 @@ const ESTILOS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sty
 <xf numFmtId="0" fontId="6" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
 <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
 <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+<xf numFmtId="166" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+<xf numFmtId="166" fontId="6" fillId="3" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right"/></xf>
+<xf numFmtId="167" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>
+<xf numFmtId="167" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>
+<xf numFmtId="166" fontId="5" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="6" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"/></xf>
+<xf numFmtId="166" fontId="6" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+<xf numFmtId="164" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
 </cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 // Barrinha de gráfico dentro da célula (funciona no Excel, Google Planilhas e LibreOffice).
 export const barra = (v, max, largura = 16) => max > 0 && v > 0 ? "█".repeat(Math.max(1, Math.round((v / max) * largura))) : "";
 
 // Estrutura igual à de um arquivo salvo pelo Excel (com bookViews e docProps), para o Excel do computador
 // abrir com todas as abas visíveis embaixo.
-export function gerarXlsx(abas) {
+// Modo profissional para abas simples ({ nome, linhas, larguras } com a 1ª linha de cabeçalho): título e subtítulo,
+// cabeçalho azul congelado com filtro, zebra, bordas, R$ nas colunas de dinheiro, datas de verdade (ordenam e
+// filtram), linha de total e rodapé. Opções da aba: moeda (índices, ou "auto" pelo nome da coluna; "numeros" =
+// toda coluna numérica), total (true = soma as colunas de dinheiro/número), titulo, subtitulo, colunasTexto.
+const RE_DINHEIRO = /valor|receita|faturad|comiss|repasse|multa|juros|saldo|entrou|^saiu|resultado|ticket|aluguel|pago aos|a receber|a pagar|lucro|gasto|custo|pre[çc]o|total \(r\$\)|r\$|investid|despesa/i;
+const RE_DATA = /^(\d{2})\/(\d{2})\/(\d{4})$/;
+const serialData = (d, m, a) => Math.round((Date.UTC(a, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+function profissionalizar(aba, meta) {
+  if (aba.auto === false || Number.isInteger(aba.cabecalho) || !(aba.linhas || []).length) return aba;
+  const [cabecalho, ...corpo] = aba.linhas;
+  if ((cabecalho || []).some(v => v && typeof v === "object")) return aba; // já tem estilo próprio
+  const n = cabecalho.length;
+  const moeda = new Set(Array.isArray(aba.moeda) ? aba.moeda : cabecalho.map((h, i) => (aba.moeda === "numeros" ? corpo.some(l => typeof l?.[i] === "number") && i > 0 : RE_DINHEIRO.test(String(h || ""))) ? i : -1).filter(i => i >= 0));
+  const texto = new Set(aba.colunasTexto || []);
+  const linhas = corpo.map(l => (l || []).map((v, i) => {
+    if (v && typeof v === "object") return v;
+    if (typeof v === "number" && moeda.has(i)) return { v, s: "moeda" };
+    if (typeof v === "number" && Number.isInteger(v)) return { v, s: "numc" }; // contagens: centralizadas
+    const d = typeof v === "string" && !texto.has(i) ? v.match(RE_DATA) : null;
+    if (d) return { v: serialData(Number(d[1]), Number(d[2]), Number(d[3])), s: "data" };
+    return v;
+  }));
+  const titulo = aba.titulo || meta.titulo || aba.nome;
+  const sub = [aba.subtitulo || meta.subtitulo, meta.empresa].filter(Boolean).join(" · ");
+  const topo = [[{ v: titulo, s: "titulo" }], [{ v: `${sub ? sub + " · " : ""}gerado pela DENIA em ${meta.geradoEm}`, s: "sub" }], []];
+  const temTotal = aba.total && linhas.length;
+  const tot = temTotal ? [cabecalho.map((_, i) => {
+    if (i === 0) return { v: `Total (${linhas.length} ${linhas.length === 1 ? "linha" : "linhas"})`, s: "total" };
+    const soma = (moeda.has(i) || (aba.total === "numeros" && linhas.some(l => typeof l[i] === "number" || (l[i] && l[i].s === "numc")))) ? linhas.reduce((t, l) => t + (typeof l[i] === "number" ? l[i] : l[i] && typeof l[i].v === "number" && ["moeda", "numc"].includes(l[i].s) ? l[i].v : 0), 0) : null;
+    return soma === null ? { v: "", s: "total" } : { v: Math.round(soma * 100) / 100, s: moeda.has(i) ? "totalm" : "totaln" };
+  })] : [];
+  const mesclar = [`A1:${coluna(Math.max(0, n - 1))}1`, `A2:${coluna(Math.max(0, n - 1))}2`, ...(aba.mesclar || [])];
+  return { ...aba, linhas: [...topo, cabecalho, ...linhas, ...tot], cabecalho: 3, fimTabela: 3 + linhas.length, mesclar, rodape: aba.rodape || `DENIA · ${titulo}${meta.empresa ? " · " + meta.empresa : ""}` };
+}
+export function gerarXlsx(abas, meta = {}) {
+  const geradoEm = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 16).replace(/^(\d{4})-(\d{2})-(\d{2})T/, "$3/$2/$1 às ");
+  abas = abas.map(a => profissionalizar(a, { ...meta, geradoEm }));
   const nomes = abas.map((a, i) => esc(String(a.nome || `Aba ${i + 1}`).replace(/[\\/?*[\]:]/g, " ").slice(0, 31)));
   const agora = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   return zip([

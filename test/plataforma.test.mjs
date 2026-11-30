@@ -3042,7 +3042,7 @@ test("Relatórios — conversas pela janela de 24 h, planilha profissional e env
   const z = Buffer.from(x.base64, "base64");
   assert.equal(z.subarray(0, 2).toString(), "PK");
   const t = z.toString("utf8");
-  for (const aba of ["Resumo", "Por dia", "Horários", "O que buscaram", "Clientes"]) assert.match(t, new RegExp(`name="${aba}"`));
+  for (const aba of ["Resumo", "Contatos", "Por dia", "Horários", "O que buscaram", "Conversas \\(detalhe\\)"]) assert.match(t, new RegExp(`name="${aba}"`));
   assert.match(t, /Ana Lima/); assert.match(t, /Média por dia/); assert.match(t, /10:05/, "hora de Brasília"); assert.match(t, /segunda-feira/);
   assert.match(t, /Período anterior/, "compara com o período anterior"); assert.match(t, /<autoFilter ref="A1:/, "lista com filtro"); assert.match(t, /Horário de pico/);
   assert.doesNotMatch(t, /[\u{1F300}-\u{1FAFF}]/u, "sem emoji na planilha");

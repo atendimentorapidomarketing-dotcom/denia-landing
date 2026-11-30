@@ -2217,3 +2217,23 @@ test("Pergunta do cliente para profissional fora da janela de 24 h: equipe avisa
   await a.cron();
   assert.equal(a.para(CLI).length, antes + 1, "uma vez só");
 });
+
+test("Valores combinados fora do fluxo (equipe/ligação) entram na OS: só o que está escrito; nunca inventa", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  a.llmCliente = () => decisao({ resposta: "Vou consultar.", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "reforma de estofado", problema: "reformar sofá de 3 lugares", bairro: "Tijuca", nome: "Lúcia" } });
+  await a.cliente(CLI, "Quero reformar meu sofá de 3 lugares, Tijuca", { nome: "Lúcia" });
+  const caso = casoAtual(a);
+  await (await api(a, `/platform/conversations/${pessoaDe(a, CLI)}/note`, { method: "POST", body: JSON.stringify({ texto: "Fechei com a cliente por telefone: R$ 1.360, o Carlos faz e já entregou.", autor: "Ana" }) })).json();
+  // A IA "acha" 1.500 (não está escrito): não registra.
+  a.llmRevisao = () => ({ etapa: "CONCLUIDO", confianca: "ALTA", motivo: "Equipe disse que já entregou.", valor_cliente_reais: 1500, profissional: "Carlos" });
+  await (await api(a, `/platform/cases/${caso}/review`, { method: "POST", body: JSON.stringify({ aplicar: true }) })).json();
+  assert.equal(a.DB.q("SELECT valor_cliente FROM d30_consultas WHERE caso_id=? ORDER BY id DESC", caso)[0].valor_cliente, null, "número que não está na conversa nunca entra");
+  // O valor escrito (1.360) entra.
+  a.llmRevisao = () => ({ etapa: "CONCLUIDO", confianca: "ALTA", motivo: "Equipe disse que já entregou.", valor_cliente_reais: 1360, profissional: "Carlos" });
+  await (await api(a, `/platform/cases/${caso}/review`, { method: "POST", body: JSON.stringify({ aplicar: true }) })).json();
+  assert.equal(a.DB.q("SELECT valor_cliente FROM d30_consultas WHERE caso_id=? ORDER BY id DESC", caso)[0].valor_cliente, 136000);
+  assert.equal(a.DB.q("SELECT etapa FROM d30_casos WHERE caso_id=?", caso)[0].etapa, "CONCLUIDO");
+  const os = (await (await api(a, "/platform/os?desde_ms=0")).json()).os.find(x => x.caso_id === caso);
+  assert.equal(os.consulta.valor_cliente, 136000, "a OS da Central recebe o valor");
+  assert.equal(os.etapa, "CONCLUIDO");
+});

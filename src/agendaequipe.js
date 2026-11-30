@@ -812,11 +812,11 @@ const TIPO_NOME = { compromisso: "Compromisso", lembrete: "Lembrete", tarefa: "T
 export function xlsxRelatorioAgenda(r, moeda = "BRL") {
   const dt = ms => ms ? quando(ms) : "";
   const abas = [
-    { nome: "Itens", linhas: [["Código", "Tipo", "Descrição", "Data", "Hora", "Prioridade", "Categoria", "Pessoal/Profissional", "Responsável", "Situação", "Valor", "Criado por", "Criado em", "Alterado por", "Alterado em", "Concluído/confirmado por", "Concluído em", "Adiamentos"],
+    { nome: "Itens", titulo: "Agenda e tarefas", ...(moeda === "BRL" ? {} : { moeda: [] }), linhas: [["Código", "Tipo", "Descrição", "Data", "Hora", "Prioridade", "Categoria", "Pessoal/Profissional", "Responsável", "Situação", "Valor", "Criado por", "Criado em", "Alterado por", "Alterado em", "Concluído/confirmado por", "Concluído em", "Adiamentos"],
       ...r.linhas.map(l => [l.cod, TIPO_NOME[l.tipo], l.titulo, br(l.data), l.hora || "", NOME_PRIORIDADE[l.prioridade], l.categoria, l.escopo === "PESSOAL" ? "Pessoal" : l.escopo === "PROFISSIONAL" ? "Profissional" : "", l.responsavel, NOME_SITUACAO[l.situacao], l.valor_cent !== undefined ? l.valor_cent / 100 : "",
         l.criado_por, dt(l.criado_ms), l.alterado_por, dt(l.alterado_ms), l.feito_por, l.feito_ms ? dt(l.feito_ms) : l.feito_em ? br(l.feito_em) : "", l.adiado_n])], larguras: [9, 12, 44, 11, 7, 18, 14, 14, 22, 13, 12, 22, 15, 22, 15, 24, 15, 10] },
-    { nome: "Por pessoa", linhas: [["Pessoa", "Itens sob responsabilidade", "Concluiu", "Concluiu de outras pessoas", "Atrasadas"], ...r.por_pessoa.map(p => [p.nome, p.responsavel, p.concluiu, p.de_outros, p.atrasadas])], larguras: [30, 24, 12, 24, 12] },
-    { nome: "Histórico", linhas: [["Quando", "Quem", "Ação", "Item", "Detalhe", "Canal"], ...r.historico.map(h => [dt(h.ms), h.por || "", h.acao, `${h.tipo === "AGENDA" ? "C" : h.tipo === "TAREFA" ? "T" : "P"}${h.item_id || ""} ${h.titulo || ""}`, h.detalhe || "", h.canal || ""])], larguras: [15, 24, 20, 44, 50, 12] }
+    { nome: "Por pessoa", titulo: "Resultado por pessoa", total: "numeros", linhas: [["Pessoa", "Itens sob responsabilidade", "Concluiu", "Concluiu de outras pessoas", "Atrasadas"], ...r.por_pessoa.map(p => [p.nome, p.responsavel, p.concluiu, p.de_outros, p.atrasadas])], larguras: [30, 24, 12, 24, 12] },
+    { nome: "Histórico", titulo: "Histórico de alterações", linhas: [["Quando", "Quem", "Ação", "Item", "Detalhe", "Canal"], ...r.historico.map(h => [dt(h.ms), h.por || "", h.acao, `${h.tipo === "AGENDA" ? "C" : h.tipo === "TAREFA" ? "T" : "P"}${h.item_id || ""} ${h.titulo || ""}`, h.detalhe || "", h.canal || ""])], larguras: [15, 24, 20, 44, 50, 12] }
   ];
   return gerarXlsx(abas);
 }
