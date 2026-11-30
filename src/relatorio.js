@@ -138,9 +138,13 @@ export function planilhaRelatorio(d, empresa = "", { anterior = null, frequencia
     [{ v: "Horário de pico", s: "kpi" }, { v: Math.max(...porHora) ? `${String(horaPico).padStart(2, "0")}h às ${String(horaPico + 1).padStart(2, "0")}h (${porHora[horaPico]} conversas)` : "—", s: "txt" }],
     [{ v: "Mais procurado", s: "kpi" }, { v: d.categorias[0] ? `${d.categorias[0].categoria} (${d.categorias[0].buscas})` : "—", s: "txt" }],
     [],
-    [{ v: "Os 5 mais procurados", s: "secao" }],
+    [{ v: "Ranking do que foi mais procurado", s: "secao" }],
     [{ v: "O que buscaram", s: "cab" }, { v: "Buscas", s: "cab" }, { v: "% do total", s: "cab" }],
-    ...(d.categorias.length ? d.categorias.slice(0, 5).map((x, i) => [{ v: `${i + 1}. ${x.categoria}`, s: "txt" }, { v: x.buscas, s: "kpia" }, { v: x.buscas / totBuscas, s: "kpiap" }]) : [[{ v: "Sem buscas no período.", s: "nota" }]]),
+    ...(d.categorias.length ? [
+      ...d.categorias.slice(0, 10).map((x, i) => [{ v: `${i + 1}º ${x.categoria}`, s: "txt" }, { v: x.buscas, s: "kpia" }, { v: x.buscas / totBuscas, s: "kpiap" }]),
+      ...(d.categorias.length > 10 ? [[{ v: `Outros (${d.categorias.length - 10} itens)`, s: "txt" }, { v: d.categorias.slice(10).reduce((t, x) => t + x.buscas, 0), s: "kpia" }, { v: d.categorias.slice(10).reduce((t, x) => t + x.buscas, 0) / totBuscas, s: "kpiap" }]] : []),
+      [{ v: `Total (${d.categorias.length} ${d.categorias.length === 1 ? "item procurado" : "itens procurados"})`, s: "total" }, { v: totBuscas, s: "totaln" }, { v: 1, s: "totalp" }]
+    ] : [[{ v: "Sem buscas no período.", s: "nota" }]]),
     [],
     [{ v: "Como contamos: cliente = cada número de WhatsApp diferente; conversa = começa na primeira mensagem e vale 24 horas; novo = primeiro contato da vida com a empresa. As outras abas trazem o detalhe por dia, por horário, o que buscaram e cada cliente.", s: "nota" }]
   ];
@@ -161,9 +165,16 @@ export function planilhaRelatorio(d, empresa = "", { anterior = null, frequencia
         ...(sem ? [sem.nome, sem.n, { v: sem.n / totC, s: "pct" }, { v: barra(sem.n, maxS), s: "barra" }] : [])];
     })
   ];
+  // Ranking completo, com total (buscas, 100% e clientes diferentes que buscaram algo).
+  let acum = 0;
   const buscas = [
-    ["Posição", "O que buscaram", "Buscas", "% das buscas", "Clientes diferentes", "Gráfico"],
-    ...d.categorias.map((x, i) => [i + 1, x.categoria, x.buscas, { v: x.buscas / totBuscas, s: "pct" }, x.clientes, { v: barra(x.buscas, maxCat), s: "barra" }])
+    [{ v: "Ranking do que foi mais procurado", s: "titulo" }],
+    [{ v: `${dataBR(d.de)} a ${dataBR(d.ate)}${empresa ? " · " + empresa : ""} · do mais procurado para o menos procurado`, s: "sub" }],
+    [],
+    ["Posição", "O que buscaram", "Buscas", "% das buscas", "% acumulado", "Clientes diferentes", "Gráfico"],
+    ...d.categorias.map((x, i) => { acum += x.buscas; return [`${i + 1}º`, x.categoria, x.buscas, { v: x.buscas / totBuscas, s: "pct" }, { v: acum / totBuscas, s: "pct" }, x.clientes, { v: barra(x.buscas, maxCat), s: "barra" }]; }),
+    ...(d.categorias.length ? [[{ v: "Total", s: "total" }, { v: `${d.categorias.length} ${d.categorias.length === 1 ? "item" : "itens"}`, s: "total" }, { v: d.categorias.reduce((t, x) => t + x.buscas, 0), s: "totaln" }, { v: 1, s: "totalp" }, { v: "", s: "total" },
+      { v: T.escolheram, s: "totaln" }, { v: "", s: "total" }]] : [])
   ];
   const clientes = [
     ["Data", "Dia", "Hora", "Nome", "Telefone (WhatsApp)", "O que procurou", "Mensagens", "Conversas no período", "Tipo de cliente", ...(av ? ["Encaminhado à equipe"] : [])],
@@ -194,17 +205,18 @@ export function planilhaRelatorio(d, empresa = "", { anterior = null, frequencia
     abaContatos,
     { nome: "Por dia", linhas: porDia, cabecalho: 0, fimTabela: dias.length, larguras: [12, 15, 10, 9, 12, 11, 9, ...(av ? [14, 16] : []), 24], rodape },
     { nome: "Horários", linhas: horarios, cabecalho: 0, filtro: false, larguras: [18, 12, 11, 24, 3, 16, 11, 11, 24], rodape },
-    { nome: "O que buscaram", linhas: buscas, cabecalho: 0, larguras: [9, 50, 10, 12, 16, 24], rodape },
+    { nome: "Ranking procurados", linhas: buscas, cabecalho: 3, fimTabela: 3 + d.categorias.length, larguras: [9, 50, 10, 12, 13, 18, 24], mesclar: ["A1:G1", "A2:G2"], rodape },
     { nome: "Conversas (detalhe)", linhas: clientes, cabecalho: 0, congelarColunas: 1, larguras: [11, 14, 7, 26, 20, 50, 10, 12, 14, ...(av ? [16] : [])], rodape }
   ], { empresa });
 }
 export function textoRelatorio(d, empresa, { anterior = null, frequencia = "semanal" } = {}) {
-  const top = d.categorias.slice(0, 5).map((x, i) => `${i + 1}. ${x.categoria}: ${x.buscas}`).join("\n") || "Sem buscas no período.";
+  const totB = d.categorias.reduce((t, x) => t + x.buscas, 0);
+  const top = d.categorias.length ? [...d.categorias.slice(0, 10).map((x, i) => `${i + 1}º ${x.categoria}: ${x.buscas} (${Math.round((x.buscas / totB) * 100)}%)`), `Total: ${totB} busca(s) em ${d.categorias.length} item(ns)`].join("\n") : "Sem buscas no período.";
   const cmp = (a, b) => anterior && b !== undefined ? ` (antes: ${b}; ${fmtVar(pctVar(a, b))})` : "";
   return [`Relatório ${NOME_FREQ[frequencia] || ""} de atendimento${empresa ? " - " + empresa : ""}`, `Período: ${dataBR(d.de)} a ${dataBR(d.ate)}`, "",
     `Clientes que entraram em contato: ${d.totais.clientes}${cmp(d.totais.clientes, anterior?.totais.clientes)}`, ...(d.tem_avisos ? [`Escolheram uma opção no menu: ${d.totais.escolheram} | Avisos enviados ao Telegram: ${d.totais.avisos} (de ${d.totais.avisados} clientes)`] : []), `Novos: ${d.totais.novos} | Recorrentes: ${d.totais.recorrentes}`, `Conversas: ${d.totais.conversas}`, `Clientes que voltaram no período: ${d.totais.voltaram}`, "",
     "Clientes por dia:", ...d.por_dia.map(x => `${semanaBR(x.dia)}, ${dataBR(x.dia)}: ${x.clientes}`), "",
-    "Mais procurados:", top, "", "A planilha completa (nome, telefone, data, horário e o que cada cliente procurou) segue em anexo.",
+    "Ranking do que foi mais procurado:", top, "", "A planilha completa (nome, telefone, data, horário e o que cada cliente procurou) segue em anexo.",
     "Para mudar a frequência (diário, semanal ou mensal), o horário ou quem recebe: Relatórios, no painel da DENIA."].join("\n");
 }
 export function base64(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); }
