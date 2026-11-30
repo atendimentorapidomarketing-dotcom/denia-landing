@@ -205,12 +205,14 @@ test("Falha da Meta: cliente não recebe 'enviamos' e equipe é avisada", async 
   const a = await criarAmbiente();
   a.metaFalha = (corpo) => corpo.to === CHAVEIRO ? { code: 131047, message: "Re-engagement message" } : null;
   await iniciarConsultaChaveiro(a);
-  assert.equal(a.ultimoPara(CLI), "Um momento, por favor.");
-  assert.ok(a.telegram.some(t => /fora da janela de 24h/.test(t)));
+  assert.doesNotMatch(a.ultimoPara(CLI), /enviamos|enviei/i);
+  assert.equal(a.ultimoPara(CLI), "Vou verificar o valor e a disponibilidade com o profissional e te retorno.");
+  assert.ok(a.telegram.some(t => /Nenhum profissional de .* falou com a Central nas últimas 24 h[\s\S]*Anderson \(chaveiro\) mandar um "oi"/.test(t)), a.telegram.join("\n"));
+  assert.equal(a.DB.q("SELECT status FROM d30_consultas")[0].status, "ENVIADA", "o pedido fica guardado para ele e sai quando ele escrever");
 });
 
 test("Fora da janela de 24h com template configurado: usa o template", async () => {
-  const a = await criarAmbiente({ env: { WHATSAPP_TEMPLATE_CONSULTA_TECNICO: "consulta_prestador" } });
+  const a = await criarAmbiente({ env: { WHATSAPP_TEMPLATE_CONSULTA_TECNICO: "consulta_prestador", WHATSAPP_USAR_MODELOS: "1" } });
   a.metaFalha = (corpo) => corpo.to === CHAVEIRO && corpo.type === "text" ? { code: 131047, message: "Re-engagement message" } : null;
   await iniciarConsultaChaveiro(a);
   assert.equal(a.para(CHAVEIRO)[0].type, "template");
@@ -1223,7 +1225,7 @@ test("Fora da janela de 24 h: um aviso só, sem novas tentativas; a mensagem fic
 });
 
 test("Fora da janela com modelo de retomada configurado: manda o modelo uma vez por dia", async () => {
-  const a = await criarAmbiente({ env: { WHATSAPP_TEMPLATE_RETOMAR: "retomar_conversa" } });
+  const a = await criarAmbiente({ env: { WHATSAPP_TEMPLATE_RETOMAR: "retomar_conversa", WHATSAPP_USAR_MODELOS: "1" } });
   a.llmCliente = () => decisao({ resposta: "Oi, Marcos! Tudo certo?" });
   await a.cliente(CLI, "oi", { nome: "Marcos" });
   const id = a.para(CLI).at(-1).id;
@@ -1856,7 +1858,7 @@ test("Prova 3 — serviço novo de cliente antigo continua sendo pedido novo (a 
 });
 
 test("Prova 4 — pós-venda: 3 dias depois pergunta ao cliente; 'ficou ótimo' pede avaliação no Google; 'voltou a pingar' vira garantia", async () => {
-  const a = await criarAmbiente({ inicio: "2026-10-07T11:00:00-03:00", env: { WHATSAPP_TEMPLATE_POS_VENDA: "pos_venda", LINK_AVALIACAO_GOOGLE: "https://g.page/r/central/review" } });
+  const a = await criarAmbiente({ inicio: "2026-10-07T11:00:00-03:00", env: { WHATSAPP_USAR_MODELOS: "1", WHATSAPP_TEMPLATE_POS_VENDA: "pos_venda", LINK_AVALIACAO_GOOGLE: "https://g.page/r/central/review" } });
   const caso = await clienteComServicoConcluido(a);
   a.DB.db.prepare("UPDATE d30_casos SET atualizado_ms=? WHERE caso_id=?").run(a.agora - 3.2 * 86400000, caso);
   const antes = a.para(CLI).length;
@@ -1876,7 +1878,7 @@ test("Prova 4 — pós-venda: 3 dias depois pergunta ao cliente; 'ficou ótimo' 
 });
 
 test("Prova 5 — pós-venda com problema vira garantia (sem valor) e avisa a equipe", async () => {
-  const a = await criarAmbiente({ inicio: "2026-10-07T11:00:00-03:00", env: { WHATSAPP_TEMPLATE_POS_VENDA: "pos_venda" } });
+  const a = await criarAmbiente({ inicio: "2026-10-07T11:00:00-03:00", env: { WHATSAPP_USAR_MODELOS: "1", WHATSAPP_TEMPLATE_POS_VENDA: "pos_venda" } });
   const caso = await clienteComServicoConcluido(a);
   a.DB.db.prepare("UPDATE d30_casos SET atualizado_ms=? WHERE caso_id=?").run(a.agora - 3.2 * 86400000, caso);
   await a.cron();
@@ -1887,7 +1889,7 @@ test("Prova 5 — pós-venda com problema vira garantia (sem valor) e avisa a eq
 });
 
 test("Prova 6 — do serviço ao marketing: foto do técnico + cliente satisfeito + autorização → foto pronta para virar post", async () => {
-  const a = await criarAmbiente({ inicio: "2026-10-07T11:00:00-03:00", env: { WHATSAPP_TEMPLATE_POS_VENDA: "pos_venda", LINK_AVALIACAO_GOOGLE: "https://g.page/r/central/review", DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  const a = await criarAmbiente({ inicio: "2026-10-07T11:00:00-03:00", env: { WHATSAPP_USAR_MODELOS: "1", WHATSAPP_TEMPLATE_POS_VENDA: "pos_venda", LINK_AVALIACAO_GOOGLE: "https://g.page/r/central/review", DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
   await iniciarConsultaChaveiro(a);
   a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 15000, valor_e_final: "SIM", disponibilidade: "dia 15 às 10h" });
   await a.cliente(CHAVEIRO, "Faço dia 15 às 10h, 150 já é o valor final");
@@ -2036,7 +2038,7 @@ test("Trava 'prometeu = fez': a resposta diz que vai chamar um atendente e a equ
 });
 
 test("Modelo criado pela DENIA e aprovado na Meta: o aviso de novo atendimento ao profissional sai pelo modelo, sem configurar nada", async () => {
-  const a = await criarAmbiente();
+  const a = await criarAmbiente({ env: { WHATSAPP_USAR_MODELOS: "1" } });
   await a.cliente(CLI, "oi"); // cria as tabelas
   a.DB.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('modelo_status:denia_novo_atendimento','APPROVED')").run();
   a.metaFalha = (corpo) => corpo.to === CHAVEIRO && corpo.type === "text" ? { code: 131047, message: "Re-engagement message" } : null;
@@ -2140,4 +2142,37 @@ test("OS da Central: agendado há mais de 30 dias sem novidade é concluído pel
   const r = await (await api(a, `/platform/os?desde_ms=${sincronizado}`)).json();
   assert.equal(r.os.length, 1, "a OS fica sabendo da conclusão");
   assert.equal(r.os[0].etapa, "CONCLUIDO");
+});
+
+test("Sem modelos da Meta (padrão): não cria nem usa modelo; profissional sem conversa há 24 h → vai ao próximo da área", async () => {
+  const a = await criarAmbiente({ env: { WHATSAPP_TEMPLATE_CONSULTA_TECNICO: "consulta_prestador" } });
+  const PRIMEIRO = "5521978791765", SEGUNDO = "5521980347727"; // Mirella e Paulo (higienização)
+  a.metaFalha = corpo => corpo.to === PRIMEIRO ? { code: 131047, message: "Re-engagement message" } : null;
+  a.llmCliente = () => decisao({ resposta: "Vou consultar.", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "higienização", problema: "higienização de sofá", bairro: "Tijuca", nome: "Rosa" } });
+  await a.cliente(CLI, "Quero higienizar o sofá, Tijuca", { nome: "Rosa" });
+  assert.ok(!a.para(PRIMEIRO).some(m => m.type === "template"), "nunca usa modelo");
+  assert.match(a.ultimoPara(SEGUNDO) || "", /higienização de sofá/, "o pedido vai ao Paulo");
+  assert.ok(a.DB.q("SELECT 1 FROM d30_eventos WHERE tipo='PROFISSIONAL_FORA_DA_JANELA'").length);
+  assert.ok(!a.telegram.some(t => /Nenhum profissional/.test(t)), "a equipe não precisa agir");
+  // O Paulo responde e o valor vai à cliente certa.
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 25000, valor_e_final: "SIM", disponibilidade: "amanhã às 10h" });
+  await a.cliente(SEGUNDO, "Faço por 250, amanhã às 10h");
+  assert.match(a.ultimoPara(CLI), /R\$ 250,00/);
+});
+
+test("Trava de bairro: profissional com dois atendimentos fala do bairro do OUTRO cliente — pergunta antes de repassar", async () => {
+  const a = await criarAmbiente();
+  const pedir = async (tel, nome, bairro) => {
+    a.llmCliente = () => decisao({ resposta: "Vou consultar.", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "higienização", problema: "higienização de sofá", bairro, nome } });
+    await a.cliente(tel, "Higienização de sofá, " + bairro, { nome });
+  };
+  await pedir(CLI, "Rosa", "Tijuca");
+  a.avancar(40 * 60000);
+  await pedir("5521900000009", "Clara", "Grajaú");
+  a.avancar(3 * 60000);
+  // A conversa mais recente é a da Clara (Grajaú), mas ele fala da Tijuca, sem dizer o nome.
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 30000, valor_e_final: "SIM", disponibilidade: "hoje às 16h" });
+  await a.cliente(MIRELLA, "O da Tijuca eu faço por 300 hoje às 16h");
+  assert.doesNotMatch(a.ultimoPara("5521900000009") || "", /R\$ 300/, "a Clara (Grajaú) não recebe o valor da Rosa");
+  assert.ok(/R\$ 300/.test(a.ultimoPara(CLI) || "") || /qual cliente/i.test(a.ultimoPara(MIRELLA) || ""), "ou vai à Rosa (Tijuca), ou pergunta: " + a.ultimoPara(MIRELLA));
 });

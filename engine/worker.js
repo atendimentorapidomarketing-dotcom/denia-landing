@@ -36,7 +36,7 @@
 //       relatório diário. Nunca inicia conversa nova por conta própria.
 // ============================================================================
 
-const VERSAO = "34.18.0";
+const VERSAO = "34.19.0";
 const SCHEMA_VERSAO = "33.5.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1714,7 +1714,7 @@ async function registrarSaidaTaxa(c, to) {
 // Telegram só no indispensável: assunto sério (atendente pedido, cancelamento, garantia, reclamação, pagamento),
 // falha que impede o atendimento e profissional que não responde. O resto (agendado, acompanhamento, pós-venda)
 // fica registrado no painel (Avisos e problemas), sem tocar no celular da equipe.
-const AVISOS_URGENTES = ["retorno:", "bloqueio:", "sem-confirmacao:", "limite:", "ia:", "cancel:", "humano:", "apoio:", "comprovante:", "semcat:", "semprest:", "balcao:",
+const AVISOS_URGENTES = ["janela-todos:", "retorno:", "bloqueio:", "sem-confirmacao:", "limite:", "ia:", "cancel:", "humano:", "apoio:", "comprovante:", "semcat:", "semprest:", "balcao:",
   "falha-consulta:", "falha-aceite:", "acomp-sem:", "sem-resposta:", "falha-cli:", "valor-incerto:", "desist:", "atraso:", "atrasadas:", "guia-humano:", "guia-ia-humano:", "reuniao", "promessa:", "prof-30:"];
 const AVISOS_SEMPRE = ["humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:", "guia-humano:", "promessa:", "prof-30:"];
 function avisoUrgente(c, chave) { return String(c.env.TELEGRAM_AVISOS || "").toLowerCase() === "todos" || AVISOS_URGENTES.some(p => String(chave || "").startsWith(p)); }
@@ -1779,7 +1779,7 @@ async function enviarAgoraAoPrestador(c, { consulta, caso, texto, chave, inicial
   texto = await humanizarCasos(c, texto);
   if (chave && !(await reservarChave(c, "pre:" + chave))) return { ok: true, duplicado: true };
   const template = await modeloMotor(c, "consulta");
-  let r = await c.saida.texto(to, texto, { papel: "prestador", prestador: consulta.prestador_nome, inicial, inicialComTemplate: Boolean(inicial && template) });
+  let r = await c.saida.texto(to, texto, { papel: "prestador", prestador: consulta.prestador_nome, inicial, inicialComTemplate: Boolean(inicial && template), casoId: consulta.caso_id || null });
   if (!r.ok && inicial && template && foraDaJanela(r)) {
     const k = caso || await carregarCasoPorId(c, consulta.caso_id);
     const f = k?.fatos || {};
@@ -2483,7 +2483,7 @@ async function posVendaClientes(c) {
   const dias = Math.max(1, Math.min(30, Number(c.env.POS_VENDA_DIAS) || 3));
   const l = (await c.db.prepare("SELECT * FROM d30_casos WHERE etapa='CONCLUIDO' AND atualizado_ms BETWEEN ? AND ? AND COALESCE(json_extract(fatos_json,'$.pos_venda_ms'),0)=0 AND COALESCE(json_extract(fatos_json,'$.retorno_aberto'),0)=0 ORDER BY atualizado_ms LIMIT 5")
     .bind(agora - (dias + 4) * 86400000, agora - dias * 86400000).all().catch(() => null))?.results || [];
-  const modelo = String(c.env.WHATSAPP_TEMPLATE_POS_VENDA || "").trim();
+  const modelo = usaModelos(c) ? String(c.env.WHATSAPP_TEMPLATE_POS_VENDA || "").trim() : "";
   for (const linha of l) {
     if (sobram(c) < 15) return;
     const caso = linhaParaCaso(linha);
@@ -2899,8 +2899,24 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     return { texto: quandoRetorna(c, r) ? `Vou verificar o valor e a disponibilidade${quandoRetorna(c, r)} e te retorno.` : "Vou verificar o valor e a disponibilidade e já te retorno.", fixa: true };
   }
   await atualizarConsulta(c, ins.id, { status: "FALHA" });
-  const semTemplate = foraDaJanela(r) && !(await modeloMotor(c, "consulta"));
-  await alertarEquipe(c, `Não consegui enviar a consulta do caso #${caso.casoId} para ${p.nome}: ${r.erro}${semTemplate ? " — o prestador está fora da janela de 24h e não há template aprovado configurado (WHATSAPP_TEMPLATE_CONSULTA_TECNICO)." : ""}`, "falha-consulta:" + ins.id, caso.casoId);
+  const semTemplate = (foraDaJanela(r) || r.guardada) && !(await modeloMotor(c, "consulta"));
+  // Sem modelo aprovado, quem não escreveu nas últimas 24 h não recebe o pedido agora: tenta o próximo da mesma área
+  // (a mensagem guardada para este é descartada sozinha, porque a consulta dele ficou como FALHA).
+  if (semTemplate && !escolhido && PRESTADORES.some(x => x.area === area && x.id !== p.id && !tentados.has(x.id))) {
+    await evento(c, caso.casoId, "PROFISSIONAL_FORA_DA_JANELA", `${p.nome} não fala com a Central há mais de 24 h: tentando o próximo de ${CATEGORIAS[area]?.rotulo || area}`).catch(() => { });
+    return consultarPrestador(c, caso, pessoa, chaveLote);
+  }
+  if (semTemplate) {
+    // Ninguém da área está na janela: o pedido fica guardado para o PRIMEIRO profissional tentado e sai sozinho quando ele escrever.
+    const primeiro = await c.db.prepare("SELECT * FROM d30_consultas WHERE caso_id=? AND status='FALHA' ORDER BY id LIMIT 1").bind(caso.casoId).first().catch(() => null) || ins;
+    await atualizarConsulta(c, primeiro.id, { status: "ENVIADA" });
+    await reservarChave(c, "cobrar-janela:" + primeiro.id); // lembretes não se empilham na fila dele
+    await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
+    await evento(c, caso.casoId, "CONSULTA_GUARDADA", `${primeiro.prestador_nome}: sai quando ele escrever para a Central`).catch(() => { });
+    await alertarEquipe(c, `Nenhum profissional de ${CATEGORIAS[area]?.rotulo || area} falou com a Central nas últimas 24 h, então o WhatsApp não deixa a DENIA mandar o pedido de ${nomeCli} (caso #${caso.casoId}): ${txt(caso.fatos.problema || caso.fatos.servico, 120)}${caso.fatos.bairro ? ", " + caso.fatos.bairro : ""}. Peça para ${primeiro.prestador_nome} mandar um "oi" para o número da Central — o pedido sai para ele na hora. Se em 1 h ninguém responder, eu aviso de novo.`, "janela-todos:" + caso.casoId, caso.casoId);
+    return { texto: "Vou verificar o valor e a disponibilidade com o profissional e te retorno.", fixa: true };
+  }
+  await alertarEquipe(c, `Não consegui enviar a consulta do caso #${caso.casoId} para ${p.nome}: ${r.erro}`, "falha-consulta:" + ins.id, caso.casoId);
   return { texto: "Um momento, por favor.", fixa: true };
 }
 
@@ -2991,11 +3007,7 @@ async function consultaPeloContexto(c, abertas, msgs, textoTodo, pessoaPrest) {
       const ref = await c.db.prepare("SELECT conteudo FROM mensagens WHERE whatsapp_message_id=? LIMIT 1").bind(m.contextId).first().catch(() => null);
       if (ref?.conteudo) citados.push(ref.conteudo);
     }
-    // Sem citação: a última mensagem que a equipe ou a DENIA mandou para ele.
-    if (!citados.length && pessoaPrest?.id) {
-      const ult = await c.db.prepare("SELECT conteudo FROM mensagens WHERE empresa_id=? AND pessoa_id=? AND UPPER(direcao)='SAIDA' ORDER BY id DESC LIMIT 2").bind(EMPRESA_ID, pessoaPrest.id).all().catch(() => null);
-      for (const x of ult?.results || []) citados.push(x.conteudo || "");
-    }
+    // Sem citação, só vale o que ELE escreveu: o que nós mandamos por último não diz de quem ele está falando agora.
     const alvo = norm([textoTodo, ...citados].join(" "));
     // Nomes curtos ("Bia", "Ana") também contam, como palavra inteira.
     const pontuar = (v, peso, min = 4) => { let p = 0; for (const w of new Set(norm(v).split(/[^a-z0-9]+/).filter(x => x.length >= min))) if (min < 4 ? new RegExp(`\\b${w}\\b`).test(alvo) : alvo.includes(w)) p += peso; return p; };
@@ -3024,7 +3036,7 @@ async function palavrasDoCliente(c, caso) {
 async function consultaDaConversa(c, abertas, pessoa) {
   if (!pessoa?.id) return null;
   const vs = variantesTel(pessoa.telefone || "");
-  const quente = vs.length ? await c.db.prepare(`SELECT 1 ok FROM d30_saidas WHERE telefone IN (${vs.map(() => "?").join(",")}) AND criado_ms > ? LIMIT 1`).bind(...vs, c.agora() - 12 * 3600000).first().catch(() => null) : null;
+  const quente = vs.length ? await c.db.prepare(`SELECT 1 ok FROM d30_saidas WHERE telefone IN (${vs.map(() => "?").join(",")}) AND criado_ms > ? LIMIT 1`).bind(...vs, c.agora() - 3 * 3600000).first().catch(() => null) : null;
   if (!quente) return null;
   // Acabamos de perguntar "de qual atendimento?" (mensagem sem caso): a resposta dele não decide sozinha.
   const ultima = await c.db.prepare("SELECT caso_id, direcao FROM mensagens WHERE empresa_id=? AND pessoa_id=? ORDER BY id DESC LIMIT 1").bind(EMPRESA_ID, pessoa.id).first().catch(() => null);
@@ -3041,6 +3053,10 @@ async function consultaDaConversa(c, abertas, pessoa) {
   const recente = ord[0];
   // Só vale se esse atendimento acabou de ser mandado (até 1 h) e o anterior é bem mais antigo (30 min ou mais).
   if (recente && c.agora() - Number(recente.atualizado_ms || 0) < 3600000 && (!ord[1] || Number(recente.atualizado_ms) - Number(ord[1].atualizado_ms || 0) >= 30 * 60000)) return recente;
+  // O pedido mais novo chegou a ele há poucos minutos (até 10) e o anterior bem antes (10 min ou mais): a mensagem é sobre ele
+  // (a trava de nome/bairro/rua ainda confere se ele não está falando de outro cliente).
+  const porCriacao = [...abertas].sort((a, b) => Number(b.criado_ms || 0) - Number(a.criado_ms || 0));
+  if (porCriacao[0] && c.agora() - Number(porCriacao[0].criado_ms || 0) <= 10 * 60000 && (!porCriacao[1] || Number(porCriacao[0].criado_ms) - Number(porCriacao[1].criado_ms || 0) >= 10 * 60000)) return porCriacao[0];
   return null;
 }
 // Mensagem que o profissional quer que chegue ao cliente: os links vão inteiros (nunca cortados nem resumidos)
@@ -3130,12 +3146,17 @@ async function processarPrestador(c, tel, id, msgs, { apenasRegistrar, chaveLote
   if (!consulta && abertas.length > 1 && !msgs.every(m => !m.mediaId && ehMensagemSocial(m.conteudo))) consulta = await identificarCasoComIA(c, abertas, msgs, textoTodo, pessoa, anexos, { soAlta: true });
   // Trava de nome: a mensagem cita o cliente de OUTRO atendimento aberto (e não o deste)? Não repassa: pergunta.
   if (consulta && abertas.length > 1 && !(soNumero && pend)) {
-    const nomeDe = async k => primeiroNome((await refCaso(c, k.caso_id)).nome || "");
-    const alvoTxt = norm(textoTodo), cita = nm => nm && nm.length >= 3 && new RegExp(`\\b${norm(nm)}\\b`).test(alvoTxt);
-    const meu = await nomeDe(consulta);
+    // Sinais de quem é o cliente: primeiro nome, bairro e rua (sem número). Se ele cita o de OUTRO atendimento e não o deste, pergunta.
+    const sinaisDe = async k => {
+      const r = await refCaso(c, k.caso_id), caso = await carregarCasoPorId(c, k.caso_id).catch(() => null), f = caso?.fatos || {};
+      const rua = norm(String(f.endereco || "").split(/[,\-–]/)[0]).replace(/^(rua|r|av|avenida|travessa|tv|estrada|estr|praca|alameda)\.?\s+/, "").trim();
+      return [primeiroNome(r.nome || ""), r.bairro || f.bairro || "", rua].map(x => norm(x).trim()).filter(x => x.length >= 3);
+    };
+    const alvoTxt = norm(textoTodo), cita = nm => nm && nm.length >= 3 && new RegExp(`\\b${nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(alvoTxt);
+    const meus = await sinaisDe(consulta);
     let outro = false;
-    for (const k of abertas) if (k.caso_id !== consulta.caso_id && norm(await nomeDe(k)) !== norm(meu) && cita(await nomeDe(k))) outro = true;
-    if (outro && !cita(meu)) { await evento(c, consulta.caso_id, "CASO_DUVIDOSO", `mensagem de ${tel} cita outro cliente: perguntando antes de repassar`).catch(() => { }); consulta = null; }
+    for (const k of abertas) if (k.caso_id !== consulta.caso_id) for (const sx of await sinaisDe(k)) if (!meus.includes(sx) && cita(sx)) outro = true;
+    if (outro && !meus.some(cita)) { await evento(c, consulta.caso_id, "CASO_DUVIDOSO", `mensagem de ${tel} cita outro cliente: perguntando antes de repassar`).catch(() => { }); consulta = null; }
   }
   // Resolveu a pergunta "qual cliente?": junta a(s) mensagem(ns) que ficaram paradas e liga ao caso certo.
   let pendentes = [];
@@ -3705,7 +3726,11 @@ const MODELOS_MOTOR = {
   consulta: { nome: "denia_novo_atendimento", env: "WHATSAPP_TEMPLATE_CONSULTA_TECNICO", texto: "Olá! Novo atendimento da Central de Atendimento: {{1}} precisa de {{2}}. Detalhes: {{3}}. Bairro: {{4}}. Código do atendimento: {{5}}. Responda esta mensagem com o valor e a sua disponibilidade.", exemplos: ["Cliente", "chaveiro", "abrir a porta de casa", "Botafogo", "#123"] },
   retomar: { nome: "denia_mensagem_esperando", env: "WHATSAPP_TEMPLATE_RETOMAR", texto: "Olá, {{1}}! Há uma mensagem da Central de Atendimento esperando por você. Responda esta mensagem para recebê-la.", exemplos: ["João"] }
 };
+// Modelos (pagos) só com WHATSAPP_USAR_MODELOS=1. Desligado: nada é criado na Meta e fora da janela de 24 h a
+// mensagem fica guardada (sai quando a pessoa escrever) e a equipe é avisada no painel.
+const usaModelos = c => String(c.env.WHATSAPP_USAR_MODELOS || "").trim() === "1";
 async function modeloMotor(c, tipo) {
+  if (!usaModelos(c)) return "";
   const m = MODELOS_MOTOR[tipo];
   const fixo = String(c.env[m.env] || "").trim();
   if (fixo) return fixo;
@@ -3715,7 +3740,7 @@ async function modeloMotor(c, tipo) {
 // Duas vezes por dia: cria na Meta os modelos que faltam e guarda a situação (em análise, aprovado, recusado).
 async function garantirModelosMotor(c) {
   const token = String(c.env.WHATSAPP_TOKEN || "").trim();
-  if (!token || c.sim || !(await reservarChave(c, "modelos-motor:" + Math.floor(c.agora() / (12 * 3600000))))) return;
+  if (!token || c.sim || !usaModelos(c) || !(await reservarChave(c, "modelos-motor:" + Math.floor(c.agora() / (12 * 3600000))))) return;
   const waba = await wabaDoMotor(c).catch(() => "");
   if (!waba) return;
   const g = async (met, cam, b) => { const r = await fetch(`https://graph.facebook.com/${GRAPH}/${cam}`, { method: met, headers: { authorization: `Bearer ${token}`, ...(b ? { "content-type": "application/json" } : {}) }, body: b ? JSON.stringify(b) : undefined, signal: AbortSignal.timeout(20000) }); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d?.error?.error_user_msg || d?.error?.message || `HTTP ${r.status}`); return d; };
@@ -4183,7 +4208,8 @@ async function cobrarProfissionais(c) {
       const pessoa = await c.db.prepare("SELECT * FROM pessoas WHERE id=?").bind(caso.clienteId).first().catch(() => null) || { id: caso.clienteId, telefone: caso.telefone };
       caso.etapa = "COLETANDO";
       await salvarCaso(c, caso);
-      if (prest) await enviarAgoraAoPrestador(c, { consulta: k, caso, texto: `${nome}, como não tive retorno, passei o atendimento de ${ref} para outro profissional. Sem problema — no próximo eu te chamo de novo. 👍`, chave: "cobrar-fim:" + k.id }).catch(() => { });
+      const naoViu = await c.db.prepare("SELECT 1 ok FROM d30_envios WHERE chave=?").bind("cobrar-janela:" + k.id).first().catch(() => null);
+      if (prest && !naoViu) await enviarAgoraAoPrestador(c, { consulta: k, caso, texto: `${nome}, como não tive retorno, passei o atendimento de ${ref} para outro profissional. Sem problema — no próximo eu te chamo de novo. 👍`, chave: "cobrar-fim:" + k.id }).catch(() => { });
       await consultarPrestador(c, caso, pessoa, "troca:" + k.id);
       continue;
     }
