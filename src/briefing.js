@@ -31,6 +31,9 @@ export async function montarBriefing(env, { orgId, usuario, papel, agoraMs, moed
   const din = c => dinheiro(c || 0, moeda);
   const urgente = [], atencao = [], oportunidades = [], aconteceu = [];
 
+  // ----- Exclusão da empresa agendada: aparece no topo até ser cancelada ou acontecer.
+  const exc = await um(env, "SELECT excluir_em FROM plt_organizacoes WHERE id=?", orgId);
+  if (exc.excluir_em) urgente.push({ texto: `Exclusão da empresa agendada para ${new Date(Number(exc.excluir_em) - 3 * HORA).toISOString().slice(0, 10).split("-").reverse().join("/")}`, detalhe: "Todos os dados serão apagados. Para desistir: Conta e segurança → Dados da empresa.", link: "#/conta" });
   // ----- Avisos e problemas abertos (os mesmos da tela Problemas).
   const problemas = await problemasAbertos(env, orgId, agoraMs, avisosCentral).catch(() => []);
   const graves = problemas.filter(p => p.gravidade === "ALTA");

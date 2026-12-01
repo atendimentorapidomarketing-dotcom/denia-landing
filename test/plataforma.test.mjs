@@ -4640,6 +4640,58 @@ test("DENIA Impact: contagens comprovadas, tempo devolvido pelas premissas, cust
   assert.equal(r2.dias, 30); assert.equal(r2.serie.length, 30);
 });
 
+test("Segurança: login em 2 etapas (TOTP), código de recuperação de uso único, exportação sem segredos e exclusão agendada com desistência", async () => {
+  const { codigoAgora } = await import("../src/doisfatores.js");
+  const p = await criarPlataforma();
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  // Um dono com senha própria.
+  const add = await p.req("/api/orgs/1/membros", { metodo: "POST", quem: "admin", corpo: { nome: "Dona", email: "dona@central.test", papel: "OWNER" } });
+  await p.entrar("dona", "dona@central.test", add.dados.senha_temporaria);
+  const SENHA = "SenhaDaDona2099!";
+  await p.req("/api/conta", { metodo: "POST", quem: "dona", corpo: { acao: "senha", atual: add.dados.senha_temporaria, nova: SENHA } });
+  // Liga o login em 2 etapas.
+  const ini = (await p.req("/api/conta", { metodo: "POST", quem: "dona", corpo: { acao: "2fa_iniciar" } })).dados;
+  assert.match(ini.uri, /^otpauth:\/\/totp\/DENIA:dona%40central\.test\?secret=[A-Z2-7]+&issuer=DENIA/);
+  const seg = ini.segredo.replace(/ /g, "");
+  assert.equal((await p.req("/api/conta", { metodo: "POST", quem: "dona", corpo: { acao: "2fa_ativar", codigo: "000000" } })).status, 400, "código errado não liga");
+  const at = await p.req("/api/conta", { metodo: "POST", quem: "dona", corpo: { acao: "2fa_ativar", codigo: await codigoAgora(seg, Date.now()) } });
+  assert.equal(at.status, 200, JSON.stringify(at.dados)); assert.equal(at.dados.codigos.length, 8);
+  assert.equal((await p.req("/api/eu", { quem: "dona" })).dados.usuario.dois_fatores, true);
+  // Entrar: a senha certa pede o código; sem código não há sessão.
+  const s1 = await p.entrar("d2", "dona@central.test", SENHA);
+  assert.equal(s1.dados.precisa_codigo, true); assert.equal((await p.req("/api/eu", { quem: "d2" })).status, 401, "sem código, sem sessão");
+  const errado = await p.req("/api/entrar", { metodo: "POST", quem: "d2", corpo: { email: "dona@central.test", senha: SENHA, codigo: "123456" } });
+  assert.equal(errado.status, 401);
+  // O mesmo código que ligou não serve de novo (anti-repetição); o código de recuperação entra uma vez só.
+  const rec = at.dados.codigos[0];
+  assert.equal((await p.req("/api/entrar", { metodo: "POST", quem: "d3", corpo: { email: "dona@central.test", senha: SENHA, codigo: rec.toLowerCase() } })).status, 200, "código de recuperação entra");
+  assert.equal((await p.req("/api/eu", { quem: "d3" })).status, 200);
+  assert.equal((await p.req("/api/entrar", { metodo: "POST", quem: "d4", corpo: { email: "dona@central.test", senha: SENHA, codigo: rec } })).status, 401, "e não entra de novo");
+  assert.equal((await p.req("/api/eu", { quem: "d3" })).dados.usuario.codigos_recuperacao, 7);
+  // Exportação: os dados da empresa, nunca segredos.
+  await p.req("/api/orgs/1/fin/lancamentos", { metodo: "POST", quem: "admin", corpo: { tipo: "ENTRADA", descricao: "Venda de teste", valor: "10,00", data: "2099-10-01" } });
+  const ex = await p.req("/api/orgs/1/dados/exportar", { quem: "admin" });
+  assert.equal(ex.status, 200);
+  const txt = JSON.stringify(ex.dados);
+  assert.match(txt, /Venda de teste/); assert.ok(ex.dados.tabelas.fin_lanc.length >= 1);
+  assert.doesNotMatch(txt, /senha_hash|token_cifrado|totp/i, "nada de segredo no arquivo");
+  // Exclusão: só o dono, com o nome e a senha; 7 dias para desistir; depois o relógio apaga.
+  assert.equal((await p.req("/api/orgs/1/dados/excluir", { metodo: "POST", quem: "d3", corpo: { nome: "outro nome", senha: SENHA } })).status, 400);
+  assert.equal((await p.req("/api/orgs/1/dados/excluir", { metodo: "POST", quem: "d3", corpo: { nome: "Central de Atendimento", senha: "errada" } })).status, 400);
+  const nomeOrg = (await p.req("/api/eu", { quem: "d3" })).dados.organizacoes.find(o => o.id === 1).nome;
+  const ag = await p.req("/api/orgs/1/dados/excluir", { metodo: "POST", quem: "d3", corpo: { nome: nomeOrg, senha: SENHA } });
+  assert.equal(ag.status, 200, JSON.stringify(ag.dados));
+  assert.ok((await p.req("/api/orgs/1/briefing", { quem: "d3" })).dados.urgente.some(x => /Exclusão da empresa agendada/.test(x.texto)));
+  const { exclusoesDoCron } = await import("../src/dados.js");
+  assert.deepEqual(await exclusoesDoCron(p.env, Date.now()), [], "antes de 7 dias nada é apagado");
+  assert.equal((await p.req("/api/orgs/1/dados/cancelar-exclusao", { metodo: "POST", quem: "d3", corpo: {} })).status, 200);
+  assert.deepEqual(await exclusoesDoCron(p.env, Date.now() + 8 * 86400000), [], "cancelada: nunca apaga");
+  await p.req("/api/orgs/1/dados/excluir", { metodo: "POST", quem: "d3", corpo: { nome: nomeOrg, senha: SENHA } });
+  assert.deepEqual(await exclusoesDoCron(p.env, Date.now() + 8 * 86400000), [1], "depois de 7 dias, apaga");
+  assert.equal(p.env.DB.db.prepare("SELECT COUNT(*) n FROM fin_lanc WHERE org_id=1").get().n, 0);
+  assert.equal(p.env.DB.db.prepare("SELECT COUNT(*) n FROM plt_organizacoes WHERE id=1").get().n, 0);
+});
+
 test("Chatbot — painel zerado explica o porquê: número sem envio para a DENIA, liga o recebimento e mostra a última mensagem", async () => {
   const { p, inf } = await duasEmpresasComChatbot();
   p.env.META_APP_ID = "5550001";
