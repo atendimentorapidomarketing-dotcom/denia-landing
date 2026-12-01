@@ -1548,3 +1548,44 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .gx-coluna { fill: var(--gx-1); }
 .gx-coluna.destaque { fill: var(--gx-3); }
 .gx-coluna.negativa { fill: var(--gx-desce); }
+
+/* ---------- Resumo ao abrir e painel executivo ---------- */
+.brf-caixa { display: grid; gap: 16px; margin-bottom: 4px; }
+.brf { display: grid; gap: 16px; border-left: 3px solid var(--borda-forte); }
+.brf-urgente { border-left-color: #fb7185; } .brf-atencao { border-left-color: #fbbf24; } .brf-ok { border-left-color: #4ade80; }
+.brf-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.brf-topo h3 { margin: 2px 0 0; font-size: 19px; letter-spacing: -0.01em; }
+.brf-desde { font-size: 12px; color: var(--texto-3); text-transform: uppercase; letter-spacing: .06em; }
+.brf-selo { font-size: 12px; font-weight: 600; padding: 4px 11px; border-radius: 99px; border: 1px solid var(--borda); white-space: nowrap; }
+.brf-selo.urgente { color: #fb7185; border-color: rgba(251, 113, 133, .4); background: rgba(244, 63, 94, .08); }
+.brf-selo.atencao { color: #fbbf24; border-color: rgba(251, 191, 36, .4); background: rgba(245, 158, 11, .08); }
+.brf-selo.ok { color: #4ade80; border-color: rgba(74, 222, 128, .35); background: rgba(34, 197, 94, .08); }
+.brf-aconteceu { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.brf-rot { font-size: 12.5px; color: var(--texto-3); margin-right: 2px; }
+.brf-chip { font-size: 12.5px; color: var(--texto-2); background: rgba(148, 163, 214, .08); border: 1px solid var(--borda); padding: 4px 10px; border-radius: 99px; text-decoration: none; }
+.brf-chip:hover { color: var(--texto); border-color: var(--borda-forte); }
+.brf-grade { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.brf-col { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.brf-col h4, .brf-hoje h4 { margin: 0 0 2px; font-size: 12px; color: var(--texto-3); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+.brf-item { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; padding: 8px 10px; border-radius: 10px; background: rgba(148, 163, 214, .045); border: 1px solid transparent; text-decoration: none; color: var(--texto-2); }
+.brf-item:hover { border-color: var(--borda-forte); background: rgba(148, 163, 214, .08); }
+.brf-item strong { display: block; color: var(--texto); font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+.brf-item small { display: block; font-size: 12px; color: var(--texto-3); margin-top: 2px; line-height: 1.4; }
+.brf-ic { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; font-size: 12px; font-weight: 800; background: rgba(148, 163, 214, .12); color: var(--texto-2); }
+.brf-item.urgente .brf-ic { background: rgba(244, 63, 94, .16); color: #fb7185; }
+.brf-item.atencao .brf-ic { background: rgba(245, 158, 11, .16); color: #fbbf24; }
+.brf-item.oport .brf-ic { background: rgba(51, 140, 237, .16); color: #6aabf1; }
+.brf-vazio { margin: 0; font-size: 13px; color: var(--texto-3); }
+.brf-hoje { border-top: 1px solid var(--borda); padding-top: 12px; display: grid; gap: 10px; }
+.brf-hoje-linha { display: flex; flex-wrap: wrap; gap: 8px; }
+.brf-num { display: grid; gap: 1px; padding: 8px 14px; border-radius: 10px; background: rgba(148, 163, 214, .05); border: 1px solid var(--borda); text-decoration: none; min-width: 92px; }
+.brf-num strong { font-size: 17px; color: var(--texto); font-variant-numeric: tabular-nums; }
+.brf-num span { font-size: 11.5px; color: var(--texto-3); }
+.brf-num.ruim strong { color: #fb7185; }
+.brf-agenda { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.brf-agenda li { display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; font-size: 13.5px; color: var(--texto-2); padding: 4px 0; border-bottom: 1px dashed var(--borda); }
+.brf-agenda li b { color: var(--texto); font-variant-numeric: tabular-nums; }
+.brf-agenda li em { font-style: normal; color: var(--texto-3); font-size: 12px; }
+.brf-exec { display: grid; gap: 14px; }
+@media (max-width: 900px) { .brf-grade { grid-template-columns: 1fr; } }
+.grade-auto { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }

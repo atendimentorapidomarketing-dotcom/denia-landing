@@ -90,7 +90,7 @@
     const leg = lista.length > 1 ? legenda(lista.map((sr, k) => ({ nome: sr.nome, cor: sr.cor || CORES[k % 3], tracejado: sr.tracejado }))) : null;
     return comTabela(h("div", {}, leg, responsivo(w => desenhoSeries(op, w))), ["", ...lista.map(sr => sr.nome)], rot0.slice(0, n0).map((r, i) => [r.rotulo, ...lista.map(sr => { const p = i < sr.pontos.length ? sr.pontos[i] : (sr.projecao || [])[i - sr.pontos.length]; return p ? formato(p.valor) + (i >= sr.pontos.length ? " (estimativa)" : "") : "—"; })]));
   }
-  function desenhoSeries({ series: lista, formato = num, area = false, empilhar = false, altura = 260, zero = true, marcarUltimo = true }, L) {
+  function desenhoSeries({ series: lista, formato = num, formatoEixo = null, area = false, empilhar = false, altura = 260, zero = true, marcarUltimo = true }, L) {
     const estreito = L < 560, A = estreito ? 220 : altura;
     const n = Math.max(...lista.map(x => x.pontos.length + (x.projecao ? x.projecao.length : 0)));
     const base = lista[0].pontos, rotulos = [...base, ...(lista[0].projecao || [])];
@@ -99,7 +99,7 @@
     const valores = empilhar ? acum.slice(0, base.length) : lista.flatMap(x => [...x.pontos, ...(x.projecao || [])].map(p => Number(p.valor) || 0));
     const vmin = zero ? 0 : Math.min(...valores), vmax = Math.max(...valores, zero ? 1 : -Infinity);
     const sc = escala(zero ? 0 : vmin - (vmax - vmin) * 0.08, vmax);
-    const rotY = sc.marcas.map(formato), mE = Math.min(80, 12 + Math.max(...rotY.map(t => t.length)) * 6.6);
+    const rotY = sc.marcas.map(formatoEixo || formato), mE = Math.min(80, 12 + Math.max(...rotY.map(t => t.length)) * 6.6);
     const m = { e: mE, d: 14, t: 16, b: 30 }, larg = L - m.e - m.d, alt = A - m.t - m.b;
     const x = i => m.e + (n < 2 ? larg / 2 : (i / (n - 1)) * larg), y = v => m.t + alt - ((v - sc.ini) / (sc.fim - sc.ini)) * alt;
     const svg = s("svg", { viewBox: `0 0 ${L} ${A}`, class: "gx-svg", role: "img", "aria-label": lista.map(sr => `${sr.nome}: ${sr.pontos.length} pontos`).join("; ") });
@@ -152,7 +152,7 @@
 
   // ---------------------------------------------------------------------------------------------
   // Rosca (composição de um total): até 3 fatias com cor; o resto vira "Outros" (cinza). Total no centro.
-  function rosca({ fatias, formato = num, centro = "Total" }) {
+  function rosca({ fatias, formato = num, formatoCentro = null, centro = "Total" }) {
     const ord = [...fatias].filter(f => f.valor > 0).sort((a, b) => b.valor - a.valor);
     // Até 3 cores; o que passar disso vira uma fatia cinza ("Outros", ou o próprio nome se for uma só).
     const lista = ord.length > 3 ? [...ord.slice(0, 3), { nome: ord.length === 4 ? ord[3].nome : "Outros", valor: ord.slice(3).reduce((t, f) => t + f.valor, 0), outros: true }] : ord;
@@ -174,7 +174,8 @@
       svg.append(fatia);
       ang += frac * Math.PI * 2;
     });
-    svg.append(s("text", { x: C, y: C - 2, class: "gx-centro-v", "text-anchor": "middle" }, formato(total)), s("text", { x: C, y: C + 18, class: "gx-centro-r", "text-anchor": "middle" }, centro));
+    const tTotal = (formatoCentro || formato)(total), tam = tTotal.length > 11 ? 14 : tTotal.length > 8 ? 17 : 22; // cabe sempre dentro do anel
+    svg.append(s("text", { x: C, y: C - 2, class: "gx-centro-v", "text-anchor": "middle", style: `font-size:${tam}px` }, tTotal), s("text", { x: C, y: C + 18, class: "gx-centro-r", "text-anchor": "middle" }, centro));
     caixa.append(svg);
     const leg = h("ul", { class: "gx-rosca-leg" }, lista.map((f, k) => h("li", {}, h("i", { class: "gx-amostra", style: `--c:${f.outros ? "var(--gx-cinza)" : CORES[k % 3]}` }), h("span", { text: f.nome }), h("b", { text: pct(f.valor / total * 100) }), h("em", { text: formato(f.valor) }))));
     return comTabela(h("div", { class: "gx-rosca-grade" }, caixa, leg), ["Parte", "Valor", "% do total"], lista.map(f => [f.nome, formato(f.valor), pct(f.valor / total * 100)]));
@@ -365,5 +366,9 @@
     return { inclinacao: a, projecao: Array.from({ length: adiante }, (_, k) => Math.max(0, Math.round(a * (n + k) + b))) };
   }
 
-  window.DeniaGraficos = { responsivo, colunas, series, rosca, calendario, velocimetro, cascata, pareto, bolhas, funil, tendencia, tabela, comTabela, escala };
+  // Valor compacto para eixos e centros ("R$ 6 mil", "R$ 1,2 mi"): o valor exato fica na dica e na tabela.
+  function compacto(moeda = "BRL") {
+    return v => new Intl.NumberFormat(LOCALE(), { style: "currency", currency: moeda, notation: "compact", maximumFractionDigits: Math.abs(v) >= 1000 ? 1 : 0 }).format(Number(v) || 0);
+  }
+  window.DeniaGraficos = { compacto, responsivo, colunas, series, rosca, calendario, velocimetro, cascata, pareto, bolhas, funil, tendencia, tabela, comTabela, escala };
 })();
