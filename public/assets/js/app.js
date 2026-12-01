@@ -6888,28 +6888,9 @@ Botão só com texto = resposta.` })),
       agenda, historico.children.length ? historico : h("section", { class: "cartao vidro" }, vazio("Nenhum mapa medido ainda", "Escolha a busca e o raio e toque em Medir agora.")));
   }
 
-  // Colunas (uma série, eixo a partir do zero) com a dica ao passar o dedo/mouse.
+  // Colunas: desenho responsivo da biblioteca de gráficos (mede o lugar onde aparece, com dica e tabela).
   function graficoColunas(itens, { formato = numero, nome = "" } = {}) {
-    const disponivel = Math.round(Math.max(280, Math.min(1500, ((document.getElementById("conteudo") || {}).clientWidth || window.innerWidth) - 96)));
-    const L = disponivel, A = 220, m = { e: 48, d: 8, t: 12, b: 28 }, larg = L - m.e - m.d, alt = A - m.t - m.b;
-    const max = Math.max(1, ...itens.map(x => x.valor || 0));
-    const passo = (() => { const bruto = max / 4, ordem = Math.pow(10, Math.floor(Math.log10(bruto))); return [1, 2, 2.5, 5, 10].find(x => x * ordem >= bruto) * ordem; })();
-    const topo = passo * Math.ceil(max / passo), y = v => m.t + alt - (v / topo) * alt, slot = larg / Math.max(1, itens.length), bw = Math.max(3, Math.min(38, slot * 0.66));
-    const svg = document.createElementNS(SVG_NS, "svg"), el = (tag, at) => { const n0 = document.createElementNS(SVG_NS, tag); for (const [k0, v] of Object.entries(at)) n0.setAttribute(k0, v); return n0; };
-    svg.setAttribute("viewBox", `0 0 ${L} ${A}`); svg.setAttribute("class", "grafico-svg"); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${nome}: ${itens.length} colunas`);
-    for (let v = 0; v <= topo + 1e-9; v += passo) { svg.appendChild(el("line", { x1: m.e, x2: L - m.d, y1: y(v), y2: y(v), class: "grafico-grade" })); const t0 = el("text", { x: m.e - 8, y: y(v) + 4, class: "grafico-eixo", "text-anchor": "end" }); t0.textContent = formato(v); svg.appendChild(t0); }
-    const cada = Math.max(1, Math.ceil(itens.length / Math.max(3, Math.floor(L / 70))));
-    const dica = h("div", { class: "grafico-dica oculto", role: "status" });
-    itens.forEach((x, i) => {
-      const cx = m.e + slot * i + slot / 2, hgt = Math.max(0, alt - (y(x.valor || 0) - m.t));
-      svg.appendChild(el("rect", { x: cx - bw / 2, y: y(x.valor || 0), width: bw, height: hgt, rx: Math.min(4, bw / 2), class: "grafico-coluna" + (x.destaque ? " destaque" : "") }));
-      if (i % cada === 0 || i === itens.length - 1) { const t0 = el("text", { x: cx, y: A - 8, class: "grafico-eixo", "text-anchor": "middle" }); t0.textContent = x.curto || x.rotulo; svg.appendChild(t0); }
-      const alvo = el("rect", { x: m.e + slot * i, y: m.t, width: slot, height: alt, fill: "transparent" });
-      alvo.addEventListener("pointerenter", () => { dica.replaceChildren(h("strong", { text: x.rotulo }), h("span", { text: `${nome ? nome + ": " : ""}${formato(x.valor || 0)}` }), x.extra ? h("span", { class: "grafico-dica-comp", text: x.extra }) : null); dica.style.left = `${(cx / L) * 100}%`; dica.classList.remove("oculto"); });
-      alvo.addEventListener("pointerleave", () => dica.classList.add("oculto"));
-      svg.appendChild(alvo);
-    });
-    return h("div", { class: "grafico" }, svg, dica);
+    return window.DeniaGraficos.colunas({ itens, formato, nome });
   }
   const mesCurtoG = m => { const [a, mm] = m.split("-"); return `${["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][Number(mm) - 1]}/${a.slice(2)}`; };
 
@@ -6920,46 +6901,100 @@ Botão só com texto = resposta.` })),
     const cartao = (titulo, sub, ...filhos) => h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: titulo }), sub ? h("p", { class: "sub", text: sub }) : null, ...filhos);
     const blocos = [];
     const des = d.desempenho;
+    const G = window.DeniaGraficos;
+    const nf1 = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 });
+    const pctTxt = v => `${nf1.format(Math.round(v * 10) / 10)}%`;
+    const varTxt = v => `${v >= 0 ? "+" : "−"}${nf1.format(Math.abs(Math.round(v * 10) / 10))}%`;
     if (des && des.meses && des.meses.length) {
       const meses = des.meses, ult = meses[meses.length - 1];
       const parcial = ult && ult.dias < 28;
-      const serie = (campo, f = x => x[campo]) => meses.map(x => ({ rotulo: `${nomeMesUi(x.mes)}${x.dias < 28 ? ` (${x.dias} dias)` : ""}`, curto: mesCurtoG(x.mes), valor: f(x) }));
+      const completos = meses.filter(x => x.dias >= 28);
+      const ponto = (x, v) => ({ rotulo: `${nomeMesUi(x.mes)}${x.dias < 28 ? ` (${x.dias} dias)` : ""}`, curto: mesCurtoG(x.mes), valor: v });
+      const serie = (campo, f = x => x[campo]) => meses.map(x => ponto(x, f(x)));
       const t = des.totais || {};
+      const conv = x => x.visualizacoes ? (x.interacoes / x.visualizacoes) * 100 : 0;
+      const convMedia = t.visualizacoes ? (t.interacoes / t.visualizacoes) * 100 : 0;
+      // ----- O que os números dizem (leitura escrita, sem IA: só fatos medidos).
+      const leitura = [];
+      const a1 = completos[completos.length - 1], a0 = completos[completos.length - 2];
+      if (a1 && a0 && a0.visualizacoes) { const v = (a1.visualizacoes / a0.visualizacoes - 1) * 100; leitura.push([v >= 0 ? "bom" : "ruim", v >= 0 ? "▲" : "▼", `Em ${nomeMesUi(a1.mes)} o perfil foi visto ${numero(a1.visualizacoes)} vezes: `, `${varTxt(v)} em relação a ${nomeMesUi(a0.mes)}.`]); }
+      const mesmo = a1 ? meses.find(x => x.mes === `${Number(a1.mes.slice(0, 4)) - 1}${a1.mes.slice(4)}` && x.dias >= 28) : null;
+      if (mesmo && mesmo.visualizacoes) { const v = (a1.visualizacoes / mesmo.visualizacoes - 1) * 100; leitura.push([v >= 0 ? "bom" : "ruim", v >= 0 ? "▲" : "▼", "Comparado com o mesmo mês do ano passado: ", `${varTxt(v)} (${numero(mesmo.visualizacoes)} → ${numero(a1.visualizacoes)}).`]); }
+      const ult6 = completos.slice(-6).map(x => x.visualizacoes), tend = G.tendencia(ult6, 3);
+      if (ult6.length >= 4) { const m6 = ult6.reduce((s0, v) => s0 + v, 0) / ult6.length, ritmo = m6 ? (tend.inclinacao / m6) * 100 : 0; leitura.push([Math.abs(ritmo) < 1.5 ? "dica" : ritmo > 0 ? "bom" : "ruim", Math.abs(ritmo) < 1.5 ? "→" : ritmo > 0 ? "▲" : "▼", "Tendência dos últimos 6 meses: ", Math.abs(ritmo) < 1.5 ? "estável." : `${ritmo > 0 ? "subindo" : "caindo"} cerca de ${pctTxt(Math.abs(ritmo))} ao mês. Mantido esse ritmo, o próximo mês fica perto de ${numero(tend.projecao[0])} visualizações (estimativa).`]); }
+      if (a1 && a1.visualizacoes) { const c = conv(a1), dif = c - convMedia; leitura.push([dif >= 0 ? "bom" : "ruim", dif >= 0 ? "✓" : "!", `Conversão em ${nomeMesUi(a1.mes)}: ${pctTxt(c)} `, `de quem viu o perfil ligou, pediu rota, foi ao site ou mandou mensagem (média dos 18 meses: ${pctTxt(convMedia)}).`]); }
+      if (des.semana && des.semana.some(x => x.visualizacoes)) { const dias = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"], ord = [...des.semana].sort((a, b) => b.visualizacoes - a.visualizacoes); leitura.push(["dica", "★", `${dias[ord[0].dia][0].toUpperCase() + dias[ord[0].dia].slice(1)} é o dia mais forte `, `(média de ${numero(ord[0].visualizacoes)} visualizações; ${dias[ord[6].dia]} é o mais fraco, ${numero(ord[6].visualizacoes)}). Publique posts e ofertas na véspera e no dia.`]); }
+      if ((t.maps || 0) + (t.buscas || 0)) { const pm = t.maps / (t.maps + t.buscas) * 100; leitura.push(["dica", "◎", `${pctTxt(pm)} das visualizações vêm do Google Maps `, pm >= 50 ? "— fotos, horário e avaliações pesam mais que o texto: mantenha fotos novas e responda todas as avaliações." : "— a Pesquisa domina: o nome dos serviços na descrição e nos posts ajuda a aparecer mais."]); }
+      const pal = (des.palavras || []).filter(x => x.buscas);
+      if (pal.length >= 3) { const tot = pal.reduce((s0, x) => s0 + x.buscas, 0); let acc = 0, n80 = 0; for (const x of [...pal].sort((a, b) => b.buscas - a.buscas)) { acc += x.buscas; n80++; if (acc / tot >= 0.8) break; } leitura.push(["dica", "#", `"${pal[0].palavra}" é o termo que mais traz clientes `, `(${numero(pal[0].buscas)} buscas). ${n80} de ${pal.length} termos somam 80% das buscas: use-os nos posts e nas respostas.`]); }
+      if (leitura.length) blocos.push(cartao("O que os números dizem", "Leitura automática dos números oficiais do Google. Os valores marcados como estimativa são projeções do ritmo atual, não garantia.",
+        h("ul", { class: "gx-leitura" }, leitura.map(([tipo, ic, forte, resto]) => h("li", {}, h("span", { class: `ic ${tipo}`, text: ic }), h("span", {}, h("b", { text: forte }), resto))))));
       blocos.push(h("section", { class: "grade grade-4" }, metrica("Visualizações (18 meses)", numero(t.visualizacoes || 0), `Pesquisa ${numero(t.buscas || 0)} · Maps ${numero(t.maps || 0)}`),
         metrica("Interações", numero(t.interacoes || 0), `Ligações ${numero(t.ligacoes || 0)} · Rotas ${numero(t.rotas || 0)}`), metrica("Cliques no site", numero(t.cliques_site || 0), `Mensagens ${numero(t.mensagens || 0)}`),
-        metrica("Conversão", t.visualizacoes ? `${(t.interacoes / t.visualizacoes * 100).toFixed(1).replace(".", ",")}%` : "—", "interações ÷ visualizações")));
-      blocos.push(cartao("Visualizações por mês", `De ${dataCurtaFin(des.de)} a ${dataCurtaFin(des.ate)}, números oficiais do Google (consolidados com 2 dias de atraso).${parcial ? " O último mês ainda está em andamento." : ""}`, graficoColunas(serie("visualizacoes"), { nome: "Visualizações" })));
+        metrica("Conversão", t.visualizacoes ? pctTxt(convMedia) : "—", "interações ÷ visualizações")));
+      // Visualizações por mês com a projeção dos próximos 3 meses (tracejada, marcada como estimativa).
+      const proxMes = (m, k) => { const [a, mm] = m.split("-").map(Number), d0 = new Date(Date.UTC(a, mm - 1 + k, 1)); return d0.toISOString().slice(0, 7); };
+      const baseProj = completos.length ? completos[completos.length - 1].mes : ult.mes;
+      const projecao = tend.projecao.length && !parcial ? tend.projecao.map((v, k) => ({ rotulo: `${nomeMesUi(proxMes(baseProj, k + 1))} (estimativa)`, curto: mesCurtoG(proxMes(baseProj, k + 1)), valor: v })) : [];
+      blocos.push(cartao("Visualizações por mês", `De ${dataCurtaFin(des.de)} a ${dataCurtaFin(des.ate)}, números oficiais do Google (consolidados com 2 dias de atraso).${parcial ? " O último mês ainda está em andamento." : projecao.length ? " A parte tracejada é a projeção do ritmo dos últimos 6 meses." : ""}`,
+        G.series({ series: [{ nome: "Visualizações", pontos: serie("visualizacoes"), projecao }], area: true })));
+      // Onde viram o perfil: composição ao longo do tempo (empilhado) e no total (rosca).
+      const det = des.detalhe || {};
       blocos.push(h("div", { class: "grade grade-2" },
-        cartao("Pesquisa × Maps", "Onde as pessoas viram o perfil (por mês).", h("p", { class: "grafico-legenda", text: "Linha cheia: Pesquisa do Google · tracejada: Google Maps" }), graficoLinha(serie("buscas").map(x => ({ ...x, chave: x.curto })), serie("maps").map(x => ({ ...x, chave: x.curto })), "Pesquisa", "Maps")),
-        cartao("Celular × computador", "Visualizações pelo celular e pelo computador.", h("p", { class: "grafico-legenda", text: "Linha cheia: celular · tracejada: computador" }), graficoLinha(serie("celular", x => x.maps_celular + x.pesquisa_celular).map(x => ({ ...x, chave: x.curto })), serie("computador", x => x.maps_computador + x.pesquisa_computador).map(x => ({ ...x, chave: x.curto })), "Celular", "Computador"))));
-      blocos.push(h("div", { class: "grade grade-2" }, cartao("Ligações por mês", "", graficoColunas(serie("ligacoes"), { nome: "Ligações" })), cartao("Pedidos de rota por mês", "", graficoColunas(serie("rotas"), { nome: "Rotas" }))));
-      blocos.push(h("div", { class: "grade grade-2" }, cartao("Cliques no site por mês", "", graficoColunas(serie("cliques_site"), { nome: "Cliques" })),
-        cartao("Taxa de conversão por mês", "Interações ÷ visualizações, em %.", graficoColunas(serie("conv", x => x.visualizacoes ? Math.round(x.interacoes / x.visualizacoes * 1000) / 10 : 0), { nome: "Conversão", formato: v => `${String(v).replace(".", ",")}%` }))));
-      // Funil: de quem viu o perfil até quem agiu (ligou, pediu rota, foi ao site, mandou mensagem).
-      const funil = [{ rotulo: "Viram o perfil", valor: t.visualizacoes || 0 }, { rotulo: "Agiram (interações)", valor: t.interacoes || 0 }, { rotulo: "Ligaram", valor: t.ligacoes || 0 }, { rotulo: "Pediram rota", valor: t.rotas || 0 }, { rotulo: "Foram ao site", valor: t.cliques_site || 0 }, { rotulo: "Mandaram mensagem", valor: t.mensagens || 0 }];
+        cartao("Pesquisa × Maps, mês a mês", "Áreas empilhadas: a altura total é o número de visualizações.", G.series({ series: [{ nome: "Google Maps", pontos: serie("maps") }, { nome: "Pesquisa do Google", pontos: serie("buscas") }], empilhar: true, meia: true })),
+        cartao("Onde as pessoas viram o perfil", "Soma dos 18 meses.", G.rosca({ fatias: [{ nome: "Maps no celular", valor: det.maps_celular || 0 }, { nome: "Pesquisa no celular", valor: det.pesquisa_celular || 0 }, { nome: "Maps no computador", valor: det.maps_computador || 0 }, { nome: "Pesquisa no computador", valor: det.pesquisa_computador || 0 }], centro: "visualizações" }))));
+      // Mapa de calor do último ano, dia a dia.
+      const ano = des.ultimos365 || des.ultimos90 || [];
+      if (ano.length) blocos.push(cartao(`Visualizações dia a dia (${ano.length >= 300 ? "último ano" : `últimos ${ano.length} dias`})`, "Cada quadrado é um dia; quanto mais claro, mais gente viu o perfil. Mostra semanas fortes, feriados e quedas de uma vez.",
+        G.calendario({ dias: ano.map(x => ({ data: x.data, valor: x.visualizacoes, rotulo: dataCompleta(x.data) })), nome: "Visualizações" })));
+      // Ações: o que fizeram depois de ver (mês a mês, mesma unidade, um eixo) + composição + funil.
+      blocos.push(cartao("Ligações, rotas e cliques no site por mês", "As três ações que mais viram cliente. Mesma escala para comparar.",
+        G.series({ series: [{ nome: "Ligações", pontos: serie("ligacoes") }, { nome: "Pedidos de rota", pontos: serie("rotas") }, { nome: "Cliques no site", pontos: serie("cliques_site") }] })));
+      const funilEtapas = [{ rotulo: "Viram o perfil", valor: t.visualizacoes || 0 }, { rotulo: "Agiram (ligaram, rota, site, mensagem)", valor: t.interacoes || 0 }, { rotulo: "Ligaram", valor: t.ligacoes || 0 }];
       blocos.push(h("div", { class: "grade grade-2" },
-        cartao("Funil do perfil (18 meses)", "De quem viu até quem agiu. A largura é proporcional a quem viu o perfil.", h("div", { class: "funil" }, funil.map((x, i) => h("div", { class: "funil-linha" }, h("span", { class: "funil-rotulo", text: x.rotulo }), h("div", { class: "funil-trilho" }, h("i", { style: `width:${Math.max(1.5, t.visualizacoes ? x.valor / t.visualizacoes * 100 : 0)}%;opacity:${1 - i * 0.1}` })), h("strong", { text: numero(x.valor) + (i && t.visualizacoes ? ` · ${(x.valor / t.visualizacoes * 100).toFixed(1).replace(".", ",")}%` : "") }))))),
-        cartao("O que as pessoas fazem no perfil", "Tipos de interação, somados nos 18 meses.", barras([["Ligações", t.ligacoes], ["Pedidos de rota", t.rotas], ["Cliques no site", t.cliques_site], ["Mensagens", t.mensagens], ["Reservas", t.reservas], ["Pedidos de comida", t.pedidos_comida], ["Cliques no cardápio", t.cliques_cardapio]].filter(([, v]) => v).map(([rotulo, valor]) => ({ rotulo, valor }))))));
+        cartao("Funil do perfil (18 meses)", "De quem viu até quem ligou, com a passagem de uma etapa para a outra.", G.funil({ etapas: funilEtapas })),
+        cartao("O que fazem no perfil", "Tipos de interação, somados nos 18 meses.", G.rosca({ fatias: [["Ligações", t.ligacoes], ["Pedidos de rota", t.rotas], ["Cliques no site", t.cliques_site], ["Mensagens", t.mensagens], ["Reservas", t.reservas], ["Pedidos de comida", t.pedidos_comida], ["Cliques no cardápio", t.cliques_cardapio]].map(([nome, valor]) => ({ nome, valor: valor || 0 })), centro: "interações" }))));
+      // Conversão: velocímetro do último mês contra a média do próprio perfil, e a série mês a mês.
+      if (a1) blocos.push(h("div", { class: "grade grade-2" },
+        cartao(`Conversão em ${nomeMesUi(a1.mes)}`, "Interações ÷ visualizações. O traço é a média dos 18 meses do próprio perfil.", G.velocimetro({ valor: conv(a1), min: 0, max: Math.max(10, Math.ceil(Math.max(conv(a1), convMedia) * 1.6 / 5) * 5), referencia: convMedia, formato: pctTxt, rotulo: "conversão",
+          faixas: [{ ate: convMedia * 0.85, rotulo: "Abaixo da média do perfil", tipo: "ruim" }, { ate: convMedia * 1.1, rotulo: "Na média do perfil", tipo: "ok" }, { ate: 1000, rotulo: "Acima da média do perfil", tipo: "bom" }] })),
+        cartao("Conversão por mês", "Porcentagem de quem viu e agiu, mês a mês.", G.series({ series: [{ nome: "Conversão", pontos: meses.map(x => ponto(x, Math.round(conv(x) * 10) / 10)) }], formato: pctTxt, meia: true }))));
+      // De onde veio a mudança nos últimos 12 meses: cascata das variações mensais.
+      const doze = completos.slice(-13);
+      if (doze.length >= 4) blocos.push(cartao("De onde veio a mudança (últimos 12 meses)", `Começa nas visualizações de ${nomeMesUi(doze[0].mes)} e soma, mês a mês, quanto subiu (▲) ou caiu (▼) até ${nomeMesUi(doze[doze.length - 1].mes)}.`,
+        G.cascata({ inicio: { rotulo: nomeMesUi(doze[0].mes), curto: mesCurtoG(doze[0].mes), valor: doze[0].visualizacoes }, itens: doze.slice(1).map((x, i) => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.visualizacoes - doze[i].visualizacoes })), fim: "Total" })));
       if (des.semana) blocos.push(h("div", { class: "grade grade-2" },
-        cartao("Visualizações por dia da semana", "Média de cada dia nos 18 meses: os dias mais fortes são os melhores para posts e ofertas.", graficoColunas(des.semana.map(x => ({ rotulo: ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"][x.dia], curto: ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][x.dia], valor: x.visualizacoes, extra: `${String(x.interacoes).replace(".", ",")} interações em média` })), { nome: "Média" })),
-        cartao("Últimos 90 dias, dia a dia", "Linha cheia: visualizações · tracejada: interações (×10, para caber na mesma escala).", graficoLinha(des.ultimos90.map(x => ({ chave: x.data, rotulo: dataCompleta(x.data), curto: dataCurta(x.data), valor: x.visualizacoes })), des.ultimos90.map(x => ({ chave: x.data, rotulo: dataCompleta(x.data), curto: dataCurta(x.data), valor: x.interacoes * 10 })), "Visualizações", "Interações ×10"))));
-      // Ano a ano: o mesmo mês do ano passado (quando o Google ainda tem os dois).
+        cartao("Visualizações por dia da semana", "Média de cada dia nos 18 meses: os dias mais fortes são os melhores para posts e ofertas.", graficoColunas(des.semana.map(x => ({ rotulo: ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"][x.dia], curto: ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][x.dia], valor: x.visualizacoes, extra: `${String(x.interacoes).replace(".", ",")} interações por dia` })), { nome: "Média por dia" })),
+        cartao("Últimos 90 dias", "Visualizações dia a dia, com a média móvel de 7 dias (tracejada) para ver a tendência sem o vai e vem.", (() => {
+          const u = des.ultimos90 || [];
+          const mm7 = u.map((x, i) => { const j = u.slice(Math.max(0, i - 6), i + 1); return Math.round(j.reduce((s0, y) => s0 + y.visualizacoes, 0) / j.length); });
+          return G.series({ series: [{ nome: "Visualizações", pontos: u.map(x => ({ rotulo: dataCompleta(x.data), curto: dataCurta(x.data), valor: x.visualizacoes, extra: `${numero(x.interacoes)} interações` })) }, { nome: "Média de 7 dias", tracejado: true, pontos: u.map((x, i) => ({ rotulo: dataCompleta(x.data), curto: dataCurta(x.data), valor: mm7[i] })) }], meia: true, marcarUltimo: false });
+        })())));
+      // Comparação ano a ano (colunas para cima e para baixo de zero, com sinal no texto).
       const porMes = new Map(meses.map(x => [x.mes, x]));
-      const yoy = meses.filter(x => x.dias >= 28).map(x => { const ant = porMes.get(`${Number(x.mes.slice(0, 4)) - 1}${x.mes.slice(4)}`); return ant && ant.dias >= 28 && ant.visualizacoes ? { mes: x.mes, var: Math.round((x.visualizacoes / ant.visualizacoes - 1) * 1000) / 10, agora: x.visualizacoes, antes: ant.visualizacoes } : null; }).filter(Boolean);
-      if (yoy.length) blocos.push(cartao("Comparado com o mesmo mês do ano passado", "Variação das visualizações (%). Acima de zero: cresceu.", graficoColunas(yoy.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: Math.max(0, x.var), extra: `${x.var > 0 ? "+" : ""}${String(x.var).replace(".", ",")}% (${numero(x.agora)} contra ${numero(x.antes)})`, destaque: x.var > 0 })), { nome: "Crescimento", formato: v => `${String(Math.round(v)).replace(".", ",")}%` }), yoy.some(x => x.var < 0) ? h("p", { class: "fx-nota", text: "Meses que caíram: " + yoy.filter(x => x.var < 0).map(x => `${mesCurtoG(x.mes)} (${String(x.var).replace(".", ",")}%)`).join(", ") } ) : null));
-      if ((des.palavras || []).length) blocos.push(cartao("O que as pessoas digitaram para achar o perfil", `Mês passado, número oficial do Google. Termos com menos de 15 buscas aparecem como "menos de 15".`, barras(des.palavras.slice(0, 12).map(x => ({ rotulo: x.palavra + (x.buscas == null ? " (menos de 15)" : ""), valor: x.buscas ?? x.menos_de ?? 0 })))));
+      const yoy = completos.map(x => { const ant = porMes.get(`${Number(x.mes.slice(0, 4)) - 1}${x.mes.slice(4)}`); return ant && ant.dias >= 28 && ant.visualizacoes ? { mes: x.mes, agora: x.visualizacoes, antes: ant.visualizacoes } : null; }).filter(Boolean);
+      if (yoy.length) blocos.push(cartao("Este ano × ano passado", "Visualizações de cada mês comparadas com o mesmo mês do ano anterior.",
+        G.series({ series: [{ nome: "Este ano", pontos: yoy.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.agora, extra: varTxt((x.agora / x.antes - 1) * 100) })) }, { nome: "Ano passado", tracejado: true, pontos: yoy.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.antes })) }] })));
+      // Pareto das palavras buscadas.
+      if ((des.palavras || []).length) blocos.push(cartao("O que as pessoas digitaram para achar o perfil", `Mês passado, número oficial do Google, do mais buscado para o menos buscado. Termos com menos de 15 buscas não entram na conta.`,
+        G.pareto({ itens: des.palavras.filter(x => x.buscas).slice(0, 25).map(x => ({ rotulo: x.palavra, valor: x.buscas })) })));
     } else blocos.push(cartao("Desempenho", "", h("p", { class: "nota nota-alerta", text: d.erro_desempenho ? `O Google não devolveu os números agora: ${d.erro_desempenho}` : "Sem números de desempenho ainda." })));
     const av = d.avaliacoes;
     blocos.push(h("section", { class: "grade grade-4" }, metrica("Nota no Google", av.media_google != null ? String(av.media_google).replace(".", ",") + " ★" : "—", `${numero(av.total_google ?? av.total)} avaliações`),
       metrica("Respondidas", av.taxa_resposta != null ? av.taxa_resposta + "%" : "—", "das avaliações do perfil"),
       metrica("Tempo de resposta", av.tempo_resposta_h ? (av.tempo_resposta_h.mediana < 48 ? `${String(av.tempo_resposta_h.mediana).replace(".", ",")} h` : `${Math.round(av.tempo_resposta_h.mediana / 24)} dias`) : "—", av.tempo_resposta_h ? `mediana · ${av.tempo_resposta_h.ate_24h_pct}% em até 24 h (${av.tempo_resposta_h.amostra} respostas, 12 meses)` : "aparece depois da próxima leitura completa"),
       metrica("Notas 1–2 ★", numero(av.distribuicao.filter(x => x.nota <= 2).reduce((s0, x) => s0 + x.n, 0)), "no total")));
+    if (av.media_google != null || av.taxa_resposta != null) blocos.push(h("div", { class: "grade grade-2" },
+      av.media_google != null ? cartao("Nota no Google", `${numero(av.total_google ?? av.total)} avaliações. Abaixo de 4,0 o perfil perde cliques para os concorrentes; acima de 4,5 vira argumento de venda.`,
+        G.velocimetro({ valor: Number(av.media_google), min: 1, max: 5, formato: v => `${String(Math.round(v * 10) / 10).replace(".", ",")} ★`, rotulo: "nota média", faixas: [{ ate: 3.99, rotulo: "Atenção: abaixo de 4,0", tipo: "ruim" }, { ate: 4.49, rotulo: "Boa — dá para chegar a 4,5", tipo: "ok" }, { ate: 5, rotulo: "Excelente", tipo: "bom" }] })) : null,
+      av.taxa_resposta != null ? cartao("Avaliações respondidas", "O Google valoriza responder todas; o cliente que lê também.",
+        G.velocimetro({ valor: Number(av.taxa_resposta), min: 0, max: 100, formato: pctTxt, rotulo: "respondidas", referencia: 90, faixas: [{ ate: 49.9, rotulo: "Responda as pendentes", tipo: "ruim" }, { ate: 89.9, rotulo: "Quase lá: meta de 90%", tipo: "ok" }, { ate: 100, rotulo: "Ótimo: meta atingida", tipo: "bom" }] })) : null));
     blocos.push(h("div", { class: "grade grade-2" },
       cartao("Distribuição das notas", "Todas as avaliações lidas do Google.", barras(av.distribuicao.map(x => ({ rotulo: `${x.nota} ★`, valor: x.n })))),
       cartao("Avaliações por mês", "Novas avaliações recebidas (últimos 24 meses).", av.por_mes.length ? graficoColunas(av.por_mes.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.n, extra: `nota média ${String(x.media).replace(".", ",")} · ${x.respondidas} respondidas${x.negativas ? ` · ${x.negativas} com nota 1–2` : ""}` })), { nome: "Avaliações" }) : vazio("Sem avaliações no período", ""))));
     if (av.por_mes.length > 1) blocos.push(cartao("Respostas às avaliações por mês", "Porcentagem das avaliações de cada mês que receberam resposta. O Google valoriza responder todas.", graficoColunas(av.por_mes.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.n ? Math.round(x.respondidas / x.n * 100) : 0, extra: `${x.respondidas} de ${x.n} respondidas`, destaque: x.n && x.respondidas === x.n })), { nome: "Respondidas", formato: v => `${v}%` })));
     if (d.concorrentes_mapa) blocos.push(cartao(`Quem domina o mapa: "${d.concorrentes_mapa.palavra}"`, `Fatia dos pontos do mapa em que cada empresa aparece no top 3 (medição de ${quando(d.concorrentes_mapa.criado_ms)}).`, barras(d.concorrentes_mapa.lista.map(c0 => ({ rotulo: `${c0.nome}${c0.voce ? " (você)" : ""}`, valor: c0.top3_pct })), v => `${v}%`)));
-    if (av.por_mes.length > 1) blocos.push(cartao("Nota média por mês", "Média das avaliações recebidas em cada mês.", graficoLinha(av.por_mes.map(x => ({ chave: x.mes, rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.media })), null, "Nota média", "")));
+    if (av.por_mes.length > 1) blocos.push(cartao("Nota média por mês", "Média das avaliações recebidas em cada mês (escala começa perto da menor nota, para mostrar a variação).", G.series({ series: [{ nome: "Nota média", pontos: av.por_mes.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: Math.round(x.media * 10) / 10, extra: `${x.n} avaliações` })) }], zero: false, formato: v => String(Math.round(v * 10) / 10).replace(".", ",") })));
     blocos.push(cartao("Posts publicados no Google por mês", "Publicados pela DENIA. Perfis com post toda semana aparecem mais.", (d.posts || []).length ? graficoColunas(d.posts.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.n })), { nome: "Posts" }) : vazio("Nenhum post publicado pela DENIA ainda", "")));
     for (const mp of (d.mapa || []).filter(x => x.serie.length > 1)) blocos.push(cartao(`Mapa de posição: "${mp.palavra}"`, "Posição média nos pontos do mapa a cada medição (quanto menor, melhor).", graficoLinha(mp.serie.map(x => ({ chave: String(x.ms), rotulo: `${quando(x.ms)} · no top 3 em ${x.top3}% dos pontos`, curto: new Date(x.ms).toLocaleDateString(LOCALE, { day: "2-digit", month: "2-digit" }), valor: x.media || 0 })), null, "Posição média", "")));
     trocar(area, h("div", { class: "acoes", style: "margin-bottom:8px" }, botao("Atualizar com o Google agora", async (_e, b) => { b.disabled = true; try { await mk(`google/graficos?marca=${marca.id}&novo=1`, { fresco: true }); navegar(); } catch (e) { aviso(e.message, "erro"); b.disabled = false; } }, "btn-secundario btn-pequeno")), ...blocos);
@@ -6989,6 +7024,10 @@ Botão só com texto = resposta.` })),
         h("section", { class: "grade grade-4" }, metrica("Empresas encontradas", numero(sg.total || 0), r.busca), metrica("Nota média do segmento", sg.nota_media != null ? String(sg.nota_media).replace(".", ",") + " ★" : "—", ""), metrica("Avaliações (média)", numero(sg.avaliacoes_media || 0), `mediana ${numero(sg.avaliacoes_mediana || 0)}`), metrica("Oportunidades", numero((sg.sem_site || 0)), `sem site · ${sg.sem_telefone || 0} sem telefone · ${sg.poucas_fotos || 0} com menos de 5 fotos`)),
         h("div", { class: "grade grade-2" }, h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Mapa de calor da concorrência" }), calor || vazio("Poucas empresas com localização", "")),
           h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "As 10 mais avaliadas" }), barras((sg.mais_avaliadas || []).map(x => ({ rotulo: `${x.nome}${x.nota != null ? ` (${String(x.nota).replace(".", ",")}★)` : ""}`, valor: x.avaliacoes }))))),
+        emp.filter(e => e.nota != null && e.avaliacoes > 0).length >= 3 ? h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Posicionamento: nota × avaliações" }),
+          h("p", { class: "sub", text: "Quem está no alto e à direita tem nota alta e muitas avaliações — é quem o Google mais mostra. Bolha maior = mais fotos no perfil. Toque numa bolha para ver a empresa." }),
+          window.DeniaGraficos.bolhas({ pontos: emp.filter(e => e.nota != null && e.avaliacoes > 0).sort((a, b) => b.avaliacoes - a.avaliacoes).slice(0, 40).map(e => ({ nome: e.nome, x: e.avaliacoes, y: Number(e.nota), r: e.fotos || 0, destaque: Boolean(e.voce) })),
+            eixoX: "Avaliações", eixoY: "Nota", tamanho: "Fotos", logX: true, formatoY: v => String(Math.round(v * 10) / 10).replace(".", ","), formatoX: v => numero(Math.round(v)) })) : null,
         h("div", { class: "grade grade-2" }, h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Notas no segmento" }), barras((sg.notas || []).map(x => ({ rotulo: x.faixa, valor: x.n })))),
           h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Categorias mais usadas" }), h("p", { class: "sub", text: "A categoria principal que cada empresa escolheu no Google. Use para conferir se a sua está certa." }), barras((sg.categorias || []).map(x => ({ rotulo: x.nome, valor: x.n }))))),
         h("section", { class: "cartao vidro" }, h("div", { class: "acoes", style: "justify-content:space-between" }, h("h3", { style: "margin:0", text: `Lista (${emp.length})` }), botao("Baixar planilha (CSV)", csv, "btn-secundario btn-pequeno")),
