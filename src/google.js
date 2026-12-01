@@ -1206,6 +1206,7 @@ async function graficosDoPerfil(env, k, conta, forcar = false) {
   const agora = k.agora(env);
   const cache = !forcar ? await env.DB.prepare("SELECT dados, ms FROM plt_mk_google_cache WHERE org_id=? AND marca_id=? AND chave='desempenho18'").bind(conta.org_id, conta.marca_id).first() : null;
   let desempenho = cache && agora - cache.ms < 6 * 3600000 ? JSON.parse(cache.dados) : null, erroDesempenho = null;
+  if (desempenho && desempenho.versao !== 2) desempenho = null; // formato antigo: lê de novo (agora com o ano dia a dia)
   if (!desempenho) {
     try {
       const token = await tokenDa(env, k, conta);
@@ -1223,9 +1224,11 @@ async function graficosDoPerfil(env, k, conta, forcar = false) {
       for (const d of serie.diario) { const w = new Date(d.data + "T12:00:00Z").getUTCDay(); sem[w].n++; sem[w].visualizacoes += d.visualizacoes; sem[w].interacoes += d.interacoes; }
       const semana = sem.map(x => ({ dia: x.dia, visualizacoes: x.n ? Math.round(x.visualizacoes / x.n) : 0, interacoes: x.n ? Math.round(x.interacoes / x.n * 10) / 10 : 0 }));
       const ultimos90 = serie.diario.slice(-90).map(d => ({ data: d.data, visualizacoes: d.visualizacoes, interacoes: d.interacoes }));
+      // Último ano, dia a dia (mapa de calor em calendário e ações por dia).
+      const ultimos365 = serie.diario.slice(-365).map(d => ({ data: d.data, visualizacoes: d.visualizacoes, interacoes: d.interacoes, ligacoes: d.ligacoes || 0, rotas: d.rotas || 0, cliques_site: d.cliques_site || 0 }));
       let palavras = [];
       try { const ag = new Date(agora), m1 = new Date(Date.UTC(ag.getUTCFullYear(), ag.getUTCMonth() - 1, 1)); palavras = (await palavrasDoPeriodo(conta, token, m1, m1, agora, 15)).lista; } catch { palavras = []; }
-      desempenho = { de: isoDia(per.ini), ate: isoDia(per.fim), meses: [...meses.values()], totais: serie.totais, detalhe: serie.detalhe, semana, ultimos90, palavras };
+      desempenho = { de: isoDia(per.ini), ate: isoDia(per.fim), meses: [...meses.values()], totais: serie.totais, detalhe: serie.detalhe, semana, ultimos90, ultimos365, palavras, versao: 2 };
       await env.DB.prepare("INSERT OR REPLACE INTO plt_mk_google_cache(org_id,marca_id,chave,dados,ms) VALUES(?,?,'desempenho18',?,?)").bind(conta.org_id, conta.marca_id, JSON.stringify(desempenho), agora).run();
     } catch (e) { erroDesempenho = e.message; }
   }
