@@ -271,6 +271,7 @@
     treinamento: { titulo: "Treinar IA", render: paginaTreinamento },
     aprendizados: { titulo: "Aprendizados", render: paginaAprendizados },
     clientes: { titulo: "Base de clientes", render: paginaClientes },
+    memoria: { titulo: "O que a DENIA sabe", render: paginaMemoria },
     integracoes: { titulo: "Integrações", render: paginaIntegracoes },
     consumo: { titulo: "Consumo e custos", render: paginaConsumo, minimo: "ADMIN" },
     rotina: { titulo: "Rotina do especialista", render: paginaRotina },
@@ -868,6 +869,50 @@
         h("a", { class: "btn btn-secundario btn-pequeno", href: "#/aprendizados", style: "width:fit-content" }, "Ver aprendizados")) : null);
     inferior.replaceChildren(saude, controle);
   }
+  // ----- O que a DENIA sabe: a memória de cada pessoa (dossiê que a IA consulta antes de responder),
+  // para consultar, corrigir (a IA passa a respeitar a correção), apagar ou pedir para não guardar.
+  async function paginaMemoria(el, _p, vivo) {
+    el.append(cabeca("O que a DENIA sabe", "Antes de responder, a DENIA consulta o que já sabe de cada pessoa: quem é, endereços, serviços anteriores, valores, pendências e cuidados. Aqui você vê, corrige ou apaga. O que a empresa ensinou (preços, regras, jeito de falar) fica em Treinar a IA."),
+      h("div", { class: "acoes", style: "margin-bottom:10px" }, h("a", { class: "btn btn-secundario btn-pequeno", href: "#/treinamento" }, "Treinamento da empresa"), h("a", { class: "btn btn-secundario btn-pequeno", href: "#/aprendizados" }, "Aprendizados para aprovar")));
+    const busca = h("input", { class: "entrada", type: "search", placeholder: "Buscar por nome, telefone ou o que foi lembrado", value: estado.memoriaBusca || "", "aria-label": "Buscar na memória", style: "max-width:420px" });
+    busca.addEventListener("keydown", e0 => { if (e0.key === "Enter") { estado.memoriaBusca = busca.value.trim(); navegar(); } });
+    el.append(h("div", { class: "acoes", style: "margin-bottom:12px" }, busca, botao("Buscar", () => { estado.memoriaBusca = busca.value.trim(); navegar(); }, "btn-secundario btn-pequeno")));
+    const corpo = h("div", { class: "grade" }, carregando()); el.append(corpo);
+    let r; try { r = await eng(`memory${estado.memoriaBusca ? "?q=" + encodeURIComponent(estado.memoriaBusca) : ""}`, { fresco: true }); } catch (e) { if (vivo()) falha(corpo, e); return; }
+    if (!vivo()) return;
+    const fone = t0 => { const x = String(t0 || "").replace(/\D/g, ""); return x.length >= 12 ? `(${x.slice(2, 4)}) ${x.slice(4, -4)}-${x.slice(-4)}` : x; };
+    const linha = m0 => h("button", { type: "button", class: "mem-item", onclick: () => abrirMemoria(m0.pessoa_id) },
+      h("div", { class: "mem-topo" }, h("strong", { text: m0.nome || fone(m0.telefone) || `Pessoa #${m0.pessoa_id}` }),
+        m0.bloqueado ? selo("não guardar", "neutro") : m0.editado_ms ? selo("corrigida pela equipe", "ok") : null,
+        h("span", { class: "prb-meta", text: `${m0.nome ? fone(m0.telefone) + " · " : ""}${quando(m0.editado_ms || m0.atualizado_ms)}` })),
+      h("p", { class: "mem-previa", text: m0.bloqueado ? "A DENIA não guarda memória desta pessoa (pedido da equipe)." : (m0.previa || "").replace(/\s+/g, " ") + (m0.tamanho > 240 ? "…" : "") }));
+    trocar(corpo,
+      h("section", { class: "grade grade-4" }, metrica("Pessoas com memória", numero(r.total - r.bloqueadas), "dossiês que a DENIA consulta"), metrica("Sem memória (a pedido)", numero(r.bloqueadas), "a DENIA não guarda nada delas")),
+      h("section", { class: "cartao vidro" }, r.memorias.length ? h("div", { class: "mem-lista" }, r.memorias.map(linha))
+        : vazio(estado.memoriaBusca ? "Nada encontrado" : "Ainda sem memórias", "A DENIA escreve a memória de quem conversa bastante com a empresa (mais do que cabe no histórico). Ela aparece aqui sozinha.")));
+  }
+  async function abrirMemoria(pid) {
+    let d; try { d = await eng(`memory/${pid}`, { fresco: true }); } catch (e) { aviso(e.message, "erro"); return; }
+    const p0 = d.pessoa, m0 = d.memoria || {};
+    const admin = pode("ADMIN");
+    const texto = h("textarea", { class: "entrada mem-texto", rows: "14", maxlength: "4000", "aria-label": "O que a DENIA lembra" }); texto.value = m0.resumo || "";
+    if (!admin) texto.readOnly = true;
+    const enviar = async (acao, extra = {}) => { try { await eng(`memory/${pid}`, { metodo: "POST", corpo: { acao, ...extra } }); aviso({ corrigir: "Memória corrigida: a DENIA passa a usar este texto.", apagar: "Memória apagada.", nao_guardar: "A DENIA não vai mais guardar memória desta pessoa.", voltar_a_guardar: "A DENIA volta a guardar memória desta pessoa." }[acao], "ok"); fecharGaveta && fecharGaveta(); navegar(); } catch (e) { aviso(e.message, "erro"); } };
+    const msgs = d.mensagens || {};
+    gaveta(p0.nome || p0.telefone, [
+      h("p", { class: "sub", text: `${p0.telefone ? p0.telefone.replace(/^55(\d{2})(\d+)(\d{4})$/, "($1) $2-$3") + " · " : ""}${msgs.total ? `${numero(msgs.total)} mensagens desde ${String(msgs.primeira || "").slice(0, 10).split("-").reverse().join("/")}` : "sem mensagens"}` }),
+      m0.bloqueado ? h("p", { class: "nota", text: "A equipe pediu para a DENIA não guardar memória desta pessoa. Ela responde só com o histórico recente." }) : null,
+      m0.editado_ms ? h("p", { class: "nota", text: `Corrigida por ${m0.editado_por || "equipe"} em ${quando(m0.editado_ms)}. Nas próximas atualizações a DENIA mantém a correção.` }) : null,
+      campo("O que a DENIA lembra desta pessoa", texto, admin ? "Corrija o que estiver errado ou acrescente o que ela precisa saber. Ela usa este texto antes de responder." : "Só o dono e os administradores corrigem."),
+      (d.atendimentos || []).length ? h("div", {}, h("h4", { style: "margin:12px 0 6px", text: "Atendimentos" }), h("ul", { class: "mem-casos" }, d.atendimentos.map(k => h("li", {}, h("strong", { text: `#${k.caso_id}` }), h("span", { text: `${k.servico || "—"}${k.bairro ? " · " + k.bairro : ""}` }), h("em", { text: (ETAPAS.find(e0 => e0[0] === k.etapa) || [0, k.etapa])[1] }))))) : null,
+      admin ? h("div", { class: "acoes", style: "margin-top:14px" },
+        botao("Salvar correção", () => enviar("corrigir", { resumo: texto.value }), "btn-primario btn-pequeno"),
+        m0.resumo ? botao("Apagar memória", async () => { if (await modal({ titulo: "Apagar a memória?", conteudo: "A DENIA esquece este resumo. Se a pessoa voltar a conversar bastante, ela escreve um novo.", confirmar: "Apagar", perigo: true })) enviar("apagar"); }, "btn-secundario btn-pequeno") : null,
+        m0.bloqueado ? botao("Voltar a guardar memória", () => enviar("voltar_a_guardar"), "btn-secundario btn-pequeno")
+          : botao("Não guardar memória desta pessoa", async () => { if (await modal({ titulo: "Não guardar memória desta pessoa?", conteudo: "A DENIA apaga o resumo e não escreve outro. Use quando a pessoa pedir (LGPD) ou não fizer sentido lembrar.", confirmar: "Não guardar", perigo: true })) enviar("nao_guardar"); }, "btn-secundario btn-pequeno")) : null
+    ]);
+  }
+
   // ----- DENIA Impact: o que a DENIA fez sozinha (comprovado) e quanto isso vale (estimativa, com as premissas à vista).
   async function paginaImpacto(el, _p, vivo) {
     const dias = estado.impactoDias || 30;

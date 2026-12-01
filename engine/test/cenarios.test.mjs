@@ -2237,3 +2237,32 @@ test("Valores combinados fora do fluxo (equipe/ligação) entram na OS: só o qu
   assert.equal(os.consulta.valor_cliente, 136000, "a OS da Central recebe o valor");
   assert.equal(os.etapa, "CONCLUIDO");
 });
+
+test("Memória visível: a equipe lê, corrige (a IA usa a correção), apaga e pede para não guardar", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  a.llmCliente = () => decisao({ resposta: "Oi, Rosa!" });
+  await a.cliente(CLI, "oi", { nome: "Rosa" });
+  const pid = pessoaDe(a, CLI);
+  a.DB.db.prepare("INSERT INTO d30_dossie(pessoa_id,resumo,ate_id,total,atualizado_ms) VALUES(?,?,?,?,?)").run(pid, "Cliente desde 2025. Mora no Méier.", 1, 1, a.agora);
+  const l = await (await api(a, "/platform/memory")).json();
+  assert.equal(l.total, 1); assert.match(l.memorias[0].previa, /Méier/);
+  assert.match((await (await api(a, `/platform/memory?q=${encodeURIComponent("méier")}`)).json()).memorias[0]?.previa || "", /Méier/i, "busca pelo que foi lembrado");
+  // Corrige: a próxima resposta da IA recebe a correção.
+  const rc = await (await api(a, `/platform/memory/${pid}`, { method: "POST", body: JSON.stringify({ acao: "corrigir", resumo: "Mora na Tijuca (mudou em 2026). Prefere atendimento à tarde.", autor: "Ana" }) })).json();
+  assert.equal(rc.sucesso, true, JSON.stringify(rc));
+  const d = await (await api(a, `/platform/memory/${pid}`)).json();
+  assert.equal(d.memoria.editado_por, "Ana"); assert.match(d.memoria.resumo, /Tijuca/);
+  let entrada = ""; a.llmCliente = e => { entrada = e; return decisao({ resposta: "Claro!" }); };
+  a.DB.db.prepare("UPDATE d30_dossie SET ate_id=999999 WHERE pessoa_id=?").run(pid);
+  for (let i = 0; i < 3; i++) await a.cliente(CLI, "tudo bem? " + i);
+  assert.match(entrada, /Mora na Tijuca/, "a IA consulta a memória corrigida antes de responder");
+  // Não guardar: a memória some e não volta.
+  await api(a, `/platform/memory/${pid}`, { method: "POST", body: JSON.stringify({ acao: "nao_guardar", autor: "Ana" }) });
+  const d2 = await (await api(a, `/platform/memory/${pid}`)).json();
+  assert.equal(d2.memoria.bloqueado, 1); assert.equal(d2.memoria.resumo, "");
+  await a.cliente(CLI, "e agora?");
+  assert.doesNotMatch(entrada, /Tijuca|Primeiro contato/, "bloqueada: a IA não recebe memória nenhuma");
+  await api(a, `/platform/memory/${pid}`, { method: "POST", body: JSON.stringify({ acao: "apagar", autor: "Ana" }) });
+  assert.equal((await (await api(a, "/platform/memory")).json()).total, 0);
+  assert.equal((await api(a, "/platform/memory/999999")).status, 404);
+});

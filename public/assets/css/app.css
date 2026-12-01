@@ -1616,3 +1616,16 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .dois-chave { display: block; text-align: center; font-size: 15px; letter-spacing: .08em; padding: 8px; border-radius: 8px; background: rgba(148,163,214,.08); user-select: all; }
 .dois-codigos { font-size: 16px; line-height: 1.8; letter-spacing: .06em; text-align: center; padding: 12px; border-radius: 10px; background: rgba(148,163,214,.08); user-select: all; }
 .entrar-codigo { margin-top: 4px; }
+
+/* ---------- O que a DENIA sabe ---------- */
+.mem-lista { display: grid; gap: 8px; }
+.mem-item { display: grid; gap: 4px; text-align: left; width: 100%; padding: 12px 14px; border-radius: 12px; background: rgba(148, 163, 214, .045); border: 1px solid var(--borda); color: var(--texto-2); cursor: pointer; font: inherit; }
+.mem-item:hover { border-color: var(--borda-forte); background: rgba(148, 163, 214, .08); }
+.mem-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mem-topo strong { color: var(--texto); font-size: 14.5px; }
+.mem-topo .prb-meta { margin-left: auto; }
+.mem-previa { margin: 0; font-size: 13px; line-height: 1.5; color: var(--texto-3); }
+.mem-texto { font-size: 14px; line-height: 1.55; min-height: 260px; }
+.mem-casos { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.mem-casos li { display: grid; grid-template-columns: 60px 1fr auto; gap: 8px; font-size: 13px; color: var(--texto-2); padding: 4px 0; border-bottom: 1px dashed var(--borda); }
+.mem-casos em { font-style: normal; color: var(--texto-3); font-size: 12px; }

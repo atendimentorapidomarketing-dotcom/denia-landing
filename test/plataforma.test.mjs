@@ -4692,6 +4692,25 @@ test("Segurança: login em 2 etapas (TOTP), código de recuperação de uso úni
   assert.equal(p.env.DB.db.prepare("SELECT COUNT(*) n FROM plt_organizacoes WHERE id=1").get().n, 0);
 });
 
+test("O que a DENIA sabe: o painel lê e corrige a memória pela IA conectada; atendente lê, só administrador corrige", async () => {
+  const p = await criarPlataforma();
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  assert.equal((await p.req("/api/orgs/1/integracao", { metodo: "POST", quem: "admin", corpo: { engine_url: "https://engine.test/", token: TOKEN_ENGINE } })).status, 200);
+  const l = await p.req("/api/orgs/1/engine/memory", { quem: "admin" });
+  assert.equal(l.status, 200, JSON.stringify(l.dados)); assert.equal(l.dados.total, 0);
+  assert.equal((await p.req("/api/orgs/1/engine/memory?q=Tijuca", { quem: "admin" })).status, 200, "busca passa pelo filtro de parâmetros");
+  const E = p.engine.DB;
+  await E.prepare("INSERT INTO pessoas(id,empresa_id,nome,telefone,tipo) VALUES(701,1,'Rosa','5521977771111','CLIENTE')").run();
+  const c = await p.req("/api/orgs/1/engine/memory/701", { metodo: "POST", quem: "admin", corpo: { acao: "corrigir", resumo: "Mora na Tijuca." } });
+  assert.equal(c.status, 200, JSON.stringify(c.dados));
+  assert.equal((await p.req("/api/orgs/1/engine/memory/701", { quem: "admin" })).dados.memoria.editado_por !== null, true);
+  const add = await p.req("/api/orgs/1/membros", { metodo: "POST", quem: "admin", corpo: { nome: "Bia", email: "bia2@central.test", papel: "AGENTE" } });
+  await p.entrar("bia", "bia2@central.test", add.dados.senha_temporaria);
+  await p.req("/api/conta", { metodo: "POST", quem: "bia", corpo: { acao: "senha", atual: add.dados.senha_temporaria, nova: "SenhaDaBia2099!" } });
+  assert.equal((await p.req("/api/orgs/1/engine/memory/701", { quem: "bia" })).status, 200, "atendente lê");
+  assert.equal((await p.req("/api/orgs/1/engine/memory/701", { metodo: "POST", quem: "bia", corpo: { acao: "apagar" } })).status, 403, "atendente não apaga");
+});
+
 test("Chatbot — painel zerado explica o porquê: número sem envio para a DENIA, liga o recebimento e mostra a última mensagem", async () => {
   const { p, inf } = await duasEmpresasComChatbot();
   p.env.META_APP_ID = "5550001";
