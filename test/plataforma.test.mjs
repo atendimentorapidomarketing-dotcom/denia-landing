@@ -4577,6 +4577,45 @@ test("OS da Central: divisão da oficina (só o total conhecido), gastos da OS e
   assert.ok(!(await p.req(`/api/orgs/1/fin/lancamentos?mes=${mes}`, { quem: "admin" })).dados.lancamentos.some(l => /Anúncio no Instagram/.test(l.descricao)));
 });
 
+test("Resumo ao abrir e painel executivo: urgências, oportunidades, hoje, financeiro do mês, 'desde o último acesso' e permissões", async () => {
+  const p = await criarPlataforma();
+  const T0 = Date.parse("2099-10-20T15:00:00Z"); // 12:00 em Brasília
+  p.env.__agora = () => T0;
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const fin = corpo => p.req("/api/orgs/1/fin/lancamentos", { metodo: "POST", quem: "admin", corpo });
+  assert.equal((await fin({ tipo: "ENTRADA", descricao: "Serviço de reforma", valor: "3.000,00", data: "2099-10-05", pago: true })).status, 201);
+  await fin({ tipo: "SAIDA", descricao: "Material", valor: "800,00", data: "2099-10-06", pago: true, categoria: "Material" });
+  await fin({ tipo: "SAIDA", descricao: "Aluguel atrasado", valor: "1.200,00", data: "2099-10-10" });
+  await fin({ tipo: "ENTRADA", descricao: "Cliente Paulo (vencido)", valor: "500,00", data: "2099-10-12" });
+  await fin({ tipo: "SAIDA", descricao: "Internet", valor: "150,00", data: "2099-10-20" });
+  await p.req("/api/orgs/1/adm/agenda", { metodo: "POST", quem: "admin", corpo: { titulo: "Visita ao cliente Marcos", data: "2099-10-20", hora: "15:00" } });
+  const r = await p.req("/api/orgs/1/briefing", { quem: "admin" });
+  assert.equal(r.status, 200, JSON.stringify(r.dados));
+  const b = r.dados;
+  assert.equal(b.situacao, "URGENTE");
+  assert.ok(b.urgente.some(x => /contas a pagar vencidas/.test(x.texto) && /1\.200,00/.test(x.texto)), JSON.stringify(b.urgente));
+  assert.ok(b.oportunidades.some(x => /Cobrar R\$\s?500,00/.test(x.texto)));
+  assert.equal(b.financeiro.entradas_cent, 300000); assert.equal(b.financeiro.saidas_cent, 80000); assert.equal(b.financeiro.resultado_cent, 220000);
+  assert.equal(b.financeiro.previsao_fim_mes_cent, 220000 + 50000 - 135000, "resultado + a receber − a pagar");
+  assert.equal(b.agenda.total, 1); assert.equal(b.agenda.compromissos[0].titulo, "Visita ao cliente Marcos"); assert.equal(b.agenda.pagar_hoje_cent, 15000);
+  assert.ok(b.financeiro.serie.length === 6 && b.financeiro.despesas[0].categoria === "Material");
+  // "Desde o último acesso": na mesma sessão a referência não muda; depois de 3 h sem abrir, passa a ser o acesso anterior.
+  const d1 = b.desde_ms;
+  p.env.__agora = () => T0 + 30 * 60000;
+  assert.equal((await p.req("/api/orgs/1/briefing", { quem: "admin" })).dados.desde_ms, d1, "mesma sessão: mesma referência");
+  p.env.__agora = () => T0 + 4 * 3600000;
+  assert.equal((await p.req("/api/orgs/1/briefing", { quem: "admin" })).dados.desde_ms, T0 + 30 * 60000, "nova sessão: desde o último acesso");
+  // Atendente: vê agenda e avisos, nunca valores.
+  const add = await p.req("/api/orgs/1/membros", { metodo: "POST", quem: "admin", corpo: { nome: "Bia", email: "bia@central.test", papel: "AGENTE" } });
+  await p.entrar("bia", "bia@central.test", add.dados.senha_temporaria);
+  await p.req("/api/conta", { metodo: "POST", quem: "bia", corpo: { acao: "senha", atual: add.dados.senha_temporaria, nova: "SenhaDaBia2099!" } });
+  const ag = (await p.req("/api/orgs/1/briefing", { quem: "bia" })).dados;
+  assert.equal(ag.financeiro, null, "sem financeiro para quem não pode ver");
+  assert.equal(ag.agenda.pagar_hoje_cent, null);
+  assert.ok(!JSON.stringify(ag).includes("1.200,00"), "nenhum valor vaza nos textos");
+  delete p.env.__agora;
+});
+
 test("Chatbot — painel zerado explica o porquê: número sem envio para a DENIA, liga o recebimento e mostra a última mensagem", async () => {
   const { p, inf } = await duasEmpresasComChatbot();
   p.env.META_APP_ID = "5550001";

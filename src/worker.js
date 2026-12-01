@@ -34,10 +34,11 @@ import { rotasPush, avisosNoCelular, pushAgenda } from "./push.js";
 import { DDL_ZAP, webhookZap, rotasZap, webhookTelegram, segredoTelegram, tokenTelegramPlataforma, processarCampanhas, posVendaChatbot, lembrarAgenda, brutoRelatorioZap, avisarTelegramDaEmpresa , enviarModeloZap, zapEquipe, modelosAgendaZap, MODELOS_AGENDA } from "./zap.js";
 import { publicoCelular, comandoEquipeZap } from "./agendaequipe.js";
 import { rotasOS, osDoCron } from "./ordens.js";
+import { montarBriefing } from "./briefing.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.52.0";
+const VERSAO = "3.53.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -1144,6 +1145,25 @@ async function apiOrg(request, env, sessao, orgId, resto, ctx) {
   if (resto === "problemas" || resto.startsWith("problemas/")) {
     // Empresa com a IA da Central ligada: os avisos não urgentes dela (que não vão ao Telegram) entram aqui.
     return (await rotasProblemas(request, env, orgId, papel, resto, pode(papel, "AGENTE"), sessao.usuario.email, avisosCentralDe(env, orgId))) || json({ erro: "Rota não encontrada." }, 404);
+  }
+  // Resumo ao abrir ("desde o seu último acesso") e painel executivo: uma leitura de todos os módulos.
+  if (resto === "briefing" && metodo === "GET") {
+    const t = agora(env), podeFin = pode(papel, "ADMIN") || papel === "CONTADOR";
+    const moeda = (await env.DB.prepare("SELECT moeda FROM fin_config WHERE org_id=?").bind(orgId).first().catch(() => null))?.moeda || "BRL";
+    let clientes = null;
+    if (pode(papel, "AGENTE")) {
+      try {
+        const ini = Math.min(inicioDoDiaBR(t), t - 86400000 * 2);
+        const { bruto } = await brutoRelatorio(env, orgId, inicioDoDiaBR(t) - 6 * 86400000, t + 1);
+        const hoje = montarRelatorio(bruto, inicioDoDiaBR(t), t + 1).totais, sete = montarRelatorio(bruto, inicioDoDiaBR(t) - 6 * 86400000, t + 1);
+        clientes = { hoje, sete_dias: sete.totais, por_dia: sete.por_dia.map(d => ({ dia: d.dia, clientes: d.clientes, novos: d.novos })), ini };
+      } catch { clientes = null; }
+    }
+    const b = await montarBriefing(env, { orgId, usuario: sessao.usuario, papel, agoraMs: t, moeda, podeFinanceiro: podeFin, avisosCentral: avisosCentralDe(env, orgId), clientes });
+    if (clientes) {
+      try { const { bruto } = await brutoRelatorio(env, orgId, b.desde_ms, t + 1); const d = montarRelatorio(bruto, b.desde_ms, t + 1).totais; b.clientes.desde = d; if (d.clientes) b.aconteceu.unshift({ texto: `${d.clientes} cliente(s) falaram com a empresa${d.novos ? `, ${d.novos} novo(s)` : ""}`, link: "#/relatorios" }); } catch { /* sem dados de clientes */ }
+    }
+    return json({ ...b, moeda, nome: (sessao.usuario.nome || "").split(" ")[0] });
   }
   if (resto === "relatorio" || resto.startsWith("relatorio/")) return (await rotasRelatorio(request, env, sessao, orgId, papel, resto)) || json({ erro: "Rota não encontrada." }, 404);
   if (resto === "zap" || resto.startsWith("zap/")) return rotasZap(request, env, { ...(await kitZap(env, new URL(request.url).origin)), sessao, acesso: sessao.usuario.super_admin ? { ...acesso, recursos: Object.keys(RECURSOS) } : acesso }, orgId, papel, resto);

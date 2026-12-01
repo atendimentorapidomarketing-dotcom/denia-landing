@@ -791,6 +791,7 @@
       h("div", { class: "acoes" },
         !estado.org.conectada && estado.org.chatbot ? h("a", { class: "btn btn-primario", href: "#/chatbot/conversas" }, "Ver conversas") : estado.org.conectada ? h("a", { class: "btn btn-primario", href: "#/conversas" }, "Ver conversas") : h("a", { class: "btn btn-primario", href: "#/chatbot" }, "Montar o chatbot"),
         !estado.org.conectada && estado.org.chatbot ? h("a", { class: "btn btn-secundario", href: "#/chatbot/menu" }, "Editar o menu") : modoGuia() ? h("a", { class: "btn btn-secundario", href: "#/guia" }, "Guia de lojas") : h("a", { class: "btn btn-secundario", href: "#/treinamento" }, "Treinar a IA"))));
+    { const resumo = h("div", { class: "brf-caixa" }, h("div", { class: "esqueleto", style: "height:150px" })); el.appendChild(resumo); blocoResumoExecutivo(resumo, vivo).catch(e => { if (vivo()) resumo.replaceChildren(h("p", { class: "nota", text: "Não consegui montar o resumo agora: " + e.message })); }); }
     el.appendChild(acessoRapido());
 
     if (estado.org.conectada || estado.org.chatbot) { const faixa = h("div", {}); el.appendChild(faixa); faixaClientes(faixa).catch(() => faixa.remove()); }
@@ -865,6 +866,57 @@
         h("p", { style: "margin:0;color:var(--texto-2);font-size:14px", text: aprend.status === "NUNCA_EXECUTADO" ? "Ainda não iniciado." : `${aprend.progresso || 0}% lido · ${numero((aprend.sugestoes || {}).PENDENTE || 0)} sugestão(ões) aguardando aprovação.` }),
         h("a", { class: "btn btn-secundario btn-pequeno", href: "#/aprendizados", style: "width:fit-content" }, "Ver aprendizados")) : null);
     inferior.replaceChildren(saude, controle);
+  }
+  // ----- Resumo ao abrir ("desde o seu último acesso") e painel executivo — uma leitura de todos os módulos.
+  async function blocoResumoExecutivo(caixa, vivo) {
+    const b = await org("briefing");
+    if (!vivo()) return;
+    const G = window.DeniaGraficos, din = c => dinheiroFin(c, b.moeda || "BRL");
+    const quandoDesde = ms => { const d = new Date(ms), hj = new Date(); const ontem = new Date(Date.now() - 86400000); const hm = d.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+      return d.toDateString() === hj.toDateString() ? `hoje às ${hm}` : d.toDateString() === ontem.toDateString() ? `ontem às ${hm}` : `${d.toLocaleDateString(LOCALE, { day: "2-digit", month: "2-digit" })} às ${hm}`; };
+    const item = (x, tipo) => h("a", { class: `brf-item ${tipo}`, href: x.link || "#/painel" }, h("span", { class: "brf-ic", text: tipo === "urgente" ? "!" : tipo === "atencao" ? "•" : tipo === "oport" ? "↗" : "✓" }), h("span", {}, h("strong", { text: x.texto }), x.detalhe ? h("small", { text: x.detalhe }) : null));
+    const coluna = (titulo, lista, tipo, vazioTxt) => h("div", { class: "brf-col" }, h("h4", { text: titulo }), lista.length ? lista.map(x => item(x, tipo)) : h("p", { class: "brf-vazio", text: vazioTxt }));
+    const hoje = b.agenda;
+    const resumo = h("section", { class: `cartao vidro brf brf-${(b.situacao || "OK").toLowerCase()}` },
+      h("div", { class: "brf-topo" }, h("div", {}, h("span", { class: "brf-desde", text: `Desde ${quandoDesde(b.desde_ms)}` }), h("h3", { text: b.frase })),
+        h("span", { class: `brf-selo ${(b.situacao || "OK").toLowerCase()}`, text: b.situacao === "URGENTE" ? "Precisa de você" : b.situacao === "ATENCAO" ? "Para conferir" : "Tudo em dia" })),
+      b.aconteceu.length ? h("div", { class: "brf-aconteceu" }, h("span", { class: "brf-rot", text: "Aconteceu:" }), b.aconteceu.slice(0, 6).map(x => h("a", { class: "brf-chip", href: x.link || "#/painel", text: x.texto }))) : h("p", { class: "brf-vazio", text: "Sem novidades desde o último acesso." }),
+      h("div", { class: "brf-grade" },
+        coluna("Agora", b.urgente, "urgente", "Nada urgente."),
+        coluna("Para conferir", b.atencao, "atencao", "Nada pendente."),
+        coluna("Oportunidades", b.oportunidades, "oport", "Nenhuma no momento.")),
+      hoje ? h("div", { class: "brf-hoje" }, h("h4", { text: "Hoje" }),
+        h("div", { class: "brf-hoje-linha" },
+          h("a", { class: "brf-num", href: "#/admin/hoje" }, h("strong", { text: String(hoje.total) }), h("span", { text: hoje.total === 1 ? "compromisso" : "compromissos" })),
+          h("a", { class: "brf-num", href: "#/admin/tarefas" }, h("strong", { text: String(hoje.tarefas) }), h("span", { text: hoje.tarefas === 1 ? "tarefa" : "tarefas" })),
+          hoje.atrasados ? h("a", { class: "brf-num ruim", href: "#/admin/hoje" }, h("strong", { text: String(hoje.atrasados) }), h("span", { text: "atrasados" })) : null,
+          hoje.pagar_hoje_cent ? h("a", { class: "brf-num", href: "#/financeiro" }, h("strong", { text: din(hoje.pagar_hoje_cent) }), h("span", { text: "a pagar hoje" })) : null,
+          hoje.receber_hoje_cent ? h("a", { class: "brf-num", href: "#/financeiro" }, h("strong", { text: din(hoje.receber_hoje_cent) }), h("span", { text: "a receber hoje" })) : null),
+        hoje.compromissos.length ? h("ul", { class: "brf-agenda" }, hoje.compromissos.map(c => h("li", {}, h("b", { text: c.hora || "—" }), h("span", { text: c.titulo }), c.responsavel ? h("em", { text: c.responsavel }) : null))) : null) : null);
+    const partes = [resumo];
+    // Painel executivo: só com números reais de cada módulo.
+    const f = b.financeiro, os = b.os, cl = b.clientes;
+    const varTxt = v => v == null || Math.abs(v) > 300 ? "" : `${v >= 0 ? "▲" : "▼"} ${String(Math.abs(v)).replace(".", ",")}% vs. mês anterior`; // base pequena demais: variação não diz nada
+    const tiles = [];
+    if (f) tiles.push(metrica(`Resultado de ${f.nome}`, din(f.resultado_cent), [f.margem != null ? `margem ${String(f.margem).replace(".", ",")}%` : "", varTxt(f.comparativo?.saldo)].filter(Boolean).join(" · ") || "entradas − saídas pagas"),
+      metrica("Entrou no mês", din(f.entradas_cent), varTxt(f.comparativo?.entradas) || `saiu ${din(f.saidas_cent)}`),
+      metrica("A receber × a pagar", `${din(f.a_receber_cent)}`, `a pagar ${din(f.a_pagar_cent)}${f.vencidas_receber_cent ? ` · vencido ${din(f.vencidas_receber_cent)}` : ""}`),
+      metrica("Previsão de fechamento", din(f.previsao_fim_mes_cent), "resultado + a receber − a pagar"));
+    if (os) tiles.push(metrica("Serviços concluídos", String(os.concluidas), `${os.em_aberto} em aberto${os.previstas ? ` · ${os.previstas} agendado(s)` : ""}`), ...(os.lucro_cent != null ? [metrica("Lucro da oficina", din(os.lucro_cent), `faturado ${din(os.faturado_cent)}`)] : []));
+    // (Clientes de hoje e dos 7 dias já aparecem na faixa de clientes logo abaixo.)
+    if (b.marketing && (b.marketing.avaliacoes_sem_resposta || b.marketing.posts_7d)) tiles.push(metrica("Marketing", `${b.marketing.posts_7d} post(s)`, `nos últimos 7 dias · ${b.marketing.avaliacoes_sem_resposta} avaliação(ões) sem resposta`));
+    if (tiles.length) {
+      const cartao = (titulo, sub, conteudo) => h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: titulo }), sub ? h("p", { class: "sub", text: sub }) : null, conteudo);
+      const graficos = [];
+      if (f && f.serie && f.serie.some(x => x.entradas || x.saidas)) graficos.push(cartao("Entradas × saídas (6 meses)", "O que entrou e o que saiu de fato em cada mês (pago/recebido).",
+        G.series({ series: [{ nome: "Entradas", pontos: f.serie.map(x => ({ rotulo: x.rotulo, curto: x.rotulo, valor: x.entradas / 100 })) }, { nome: "Saídas", pontos: f.serie.map(x => ({ rotulo: x.rotulo, curto: x.rotulo, valor: x.saidas / 100 })) }], formato: v => dinheiroFin(Math.round(v * 100), b.moeda || "BRL"), formatoEixo: G.compacto(b.moeda || "BRL"), meia: true })));
+      if (f && f.despesas.length) graficos.push(cartao(`Para onde foi o dinheiro em ${f.nome}`, "Despesas pagas no mês, por categoria.", G.rosca({ fatias: f.despesas.map(x => ({ nome: x.categoria, valor: x.valor_cent / 100 })), formato: v => dinheiroFin(Math.round(v * 100), b.moeda || "BRL"), formatoCentro: G.compacto(b.moeda || "BRL"), centro: "pago no mês" })));
+      if (cl && cl.por_dia && cl.por_dia.some(d => d.clientes)) graficos.push(cartao("Clientes por dia (7 dias)", "Quem falou com a empresa no WhatsApp (chatbot e IA).", G.colunas({ itens: cl.por_dia.map(d => ({ rotulo: dataCompleta(d.dia), curto: dataCurta(d.dia), valor: d.clientes, extra: `${d.novos} novos` })), nome: "Clientes" })));
+      if (os && os.por_servico.length) graficos.push(cartao("Faturado por serviço no mês", "Serviços concluídos.", G.pareto({ itens: os.por_servico.map(x => ({ rotulo: `${x.nome} (${x.os})`, valor: x.faturado_cent / 100 })), formato: v => dinheiroFin(Math.round(v * 100), b.moeda || "BRL") })));
+      partes.push(h("div", { class: "brf-exec" }, h("div", { class: "pagina-cabeca", style: "margin:6px 0 0" }, h("h3", { style: "margin:0", text: "Painel executivo" }), h("span", { class: "sub", text: "Números reais de cada área, atualizados agora." })),
+        h("section", { class: "grade grade-auto" }, tiles), graficos.length ? h("div", { class: "grade grade-2" }, graficos) : null));
+    }
+    caixa.replaceChildren(...partes);
   }
   function metrica(rotulo, valor, sub) { return h("div", { class: "metrica vidro" }, h("span", { text: rotulo }), h("strong", { text: valor }), h("small", { text: sub })); }
   function passoInicial(num, titulo, texto, link) {
