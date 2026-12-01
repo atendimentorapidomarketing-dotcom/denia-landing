@@ -4616,6 +4616,30 @@ test("Resumo ao abrir e painel executivo: urgências, oportunidades, hoje, finan
   delete p.env.__agora;
 });
 
+test("DENIA Impact: contagens comprovadas, tempo devolvido pelas premissas, custo da hora editável e permissões", async () => {
+  const { p, inf } = await duasEmpresasComChatbot();
+  const T = Date.now();
+  // O robô e a IA responderam 30 mensagens; a equipe, 10. Um lançamento foi criado pela DENIA.
+  const ins = p.env.DB.db.prepare("INSERT INTO plt_zap_msgs(org_id,telefone,direcao,origem,texto,criado_ms) VALUES(?,?,?,?,?,?)");
+  for (let i = 0; i < 20; i++) ins.run(inf, "5521900000001", "S", "ROBO", "menu", T - i * 3600000);
+  for (let i = 0; i < 10; i++) ins.run(inf, "5521900000002", "S", "IA", "resposta", T - i * 3600000);
+  for (let i = 0; i < 10; i++) ins.run(inf, "5521900000003", "S", "EQUIPE", "oi", T - i * 3600000);
+  ins.run(inf, "5521900000004", "S", "ROBO", "antiga", T - 40 * 86400000);
+  const r = await p.req(`/api/orgs/${inf}/impacto?dias=30`, { quem: "admin" });
+  assert.equal(r.status, 200, JSON.stringify(r.dados));
+  const msg = r.dados.comprovado.itens.find(x => x.chave === "mensagens");
+  assert.equal(msg.n, 30, "só o período e só robô/IA");
+  assert.equal(r.dados.comprovado.fatia_denia, 75, "30 de 40 mensagens foram da DENIA");
+  assert.equal(r.dados.estimativa.minutos, 45, "30 × 1,5 min");
+  assert.equal(r.dados.estimativa.valor_cent, Math.round(0.75 * 2500), "45 min × R$ 25/h (padrão)");
+  // O dono informa o custo real da hora e muda a premissa de mensagens.
+  assert.equal((await p.req(`/api/orgs/${inf}/impacto/config`, { metodo: "PUT", quem: "admin", corpo: { hora: "40,00", minutos: { mensagens: "2" } } })).status, 200);
+  const r2 = (await p.req(`/api/orgs/${inf}/impacto?dias=30`, { quem: "admin" })).dados;
+  assert.equal(r2.estimativa.minutos, 60); assert.equal(r2.estimativa.valor_cent, 4000); assert.equal(r2.estimativa.hora_informada, true);
+  assert.equal((await p.req(`/api/orgs/${inf}/impacto/config`, { metodo: "PUT", quem: "admin", corpo: { hora: "0" } })).status, 400, "custo da hora inválido");
+  assert.equal(r2.dias, 30); assert.equal(r2.serie.length, 30);
+});
+
 test("Chatbot — painel zerado explica o porquê: número sem envio para a DENIA, liga o recebimento e mostra a última mensagem", async () => {
   const { p, inf } = await duasEmpresasComChatbot();
   p.env.META_APP_ID = "5550001";

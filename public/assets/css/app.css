@@ -1589,3 +1589,23 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .brf-exec { display: grid; gap: 14px; }
 @media (max-width: 900px) { .brf-grade { grid-template-columns: 1fr; } }
 .grade-auto { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+
+/* ---------- DENIA Impact ---------- */
+.imp-hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 22px; align-items: center; }
+.imp-hero-num { display: grid; gap: 4px; position: relative; }
+.imp-rot { font-size: 13px; color: var(--texto-3); }
+.imp-hero-num strong { font-size: clamp(38px, 6vw, 58px); line-height: 1.05; letter-spacing: -0.02em; background: var(--gradiente); -webkit-background-clip: text; background-clip: text; color: transparent; font-variant-numeric: tabular-nums; }
+.imp-sub { font-size: 15px; color: var(--texto-2); }
+.imp-selo { justify-self: start; margin-top: 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--texto-3); border: 1px dashed var(--borda-forte); border-radius: 99px; padding: 2px 9px; }
+.imp-hero-lado { display: grid; gap: 10px; }
+.imp-kpi { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: baseline; padding: 10px 14px; border-radius: 12px; background: rgba(148, 163, 214, .05); border: 1px solid var(--borda); }
+.imp-kpi strong { font-size: 22px; color: var(--texto); font-variant-numeric: tabular-nums; }
+.imp-kpi span { font-size: 13px; color: var(--texto-2); }
+.imp-tabela { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.imp-tabela th, .imp-tabela td { padding: 9px 10px; border-bottom: 1px solid var(--borda); text-align: left; vertical-align: top; }
+.imp-tabela thead th { font-size: 12px; color: var(--texto-3); font-weight: 600; }
+.imp-tabela td small { display: block; color: var(--texto-3); font-size: 12px; margin-top: 2px; }
+.imp-tabela .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.imp-tabela tfoot th { color: var(--texto); border-top: 2px solid var(--borda-forte); }
+.imp-prem { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 10px 0 14px; }
+@media (max-width: 800px) { .imp-hero { grid-template-columns: 1fr; } }
