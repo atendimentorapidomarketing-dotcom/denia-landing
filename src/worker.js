@@ -41,7 +41,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.55.0";
+const VERSAO = "3.56.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -65,6 +65,9 @@ const ROTAS_ENGINE = [
   ["GET", /^metrics$/, "VISUALIZADOR"],
   ["GET", /^conversations$/, "VISUALIZADOR"],
   ["GET", /^clients$/, "VISUALIZADOR"],
+  ["GET", /^memory$/, "AGENTE"],
+  ["GET", /^memory\/\d{1,12}$/, "AGENTE"],
+  ["POST", /^memory\/\d{1,12}$/, "ADMIN", "MEMORIA"],
   ["GET", /^conversations\/\d{1,12}$/, "VISUALIZADOR"],
   ["POST", /^conversations\/\d{1,12}\/(send|takeover|release)$/, "AGENTE", "CONVERSA"],
   ["POST", /^conversations\/\d{1,12}\/type$/, "AGENTE", "CONVERSA"],
@@ -106,7 +109,7 @@ const ROTAS_ENGINE = [
   ["POST", /^guide\/(config|categories|stores|import)$/, "AGENTE", "GUIA"],
   ["POST", /^guide\/(categories|stores)\/\d{1,12}\/delete$/, "AGENTE", "GUIA"]
 ];
-const PARAMS_ENGINE = { limit: /^\d{1,3}$/, status: /^(PENDENTE|APROVADA|REJEITADA)$/, completo: /^1$/, de: /^\d{4}-\d{2}-\d{2}$/, ate: /^\d{4}-\d{2}-\d{2}$/ };
+const PARAMS_ENGINE = { q: /^[^\u0000-\u001f]{1,60}$/, limit: /^\d{1,3}$/, status: /^(PENDENTE|APROVADA|REJEITADA)$/, completo: /^1$/, de: /^\d{4}-\d{2}-\d{2}$/, ate: /^\d{4}-\d{2}-\d{2}$/ };
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -693,7 +696,7 @@ async function proxyEngine(request, env, sessao, orgId, papel, caminho) {
     if (lido.erro) return lido.erro;
     corpo = lido.corpo;
     const autor = sessao.usuario.nome ? `${sessao.usuario.nome} <${sessao.usuario.email}>` : sessao.usuario.email;
-    if (/^(training|training\/restore|learning\/suggestions\/\d+|pause|conversations\/\d+\/(type|note)|cases\/\d+\/review|professionals(\/[\w-]+\/delete)?)$/.test(caminho)) corpo.autor = autor;
+    if (/^(memory\/\d+|training|training\/restore|learning\/suggestions\/\d+|pause|conversations\/\d+\/(type|note)|cases\/\d+\/review|professionals(\/[\w-]+\/delete)?)$/.test(caminho)) corpo.autor = autor;
   }
   const params = {};
   const q = new URL(request.url).searchParams;
@@ -706,6 +709,7 @@ async function proxyEngine(request, env, sessao, orgId, papel, caminho) {
       const detalhe = caminho === "import/clients" ? `${r.dados.importadas ?? 0} cliente(s) importado(s)` :
         caminho === "pause" ? (corpo.ativa ? "IA pausada" : "IA retomada") :
           caminho.startsWith("learning/suggestions/") ? `${corpo.acao === "aprovar" ? "Aprovou" : "Rejeitou"} a sugestão #${caminho.split("/").pop()}` :
+          caminho.startsWith("memory/") ? `${({ corrigir: "Corrigiu", apagar: "Apagou", nao_guardar: "Pediu para não guardar", voltar_a_guardar: "Voltou a guardar" })[corpo.acao] || "Alterou"} a memória da pessoa #${caminho.split("/")[1]}` :
             caminho === "training" ? `Versão ${r.dados.versao ?? ""}` :
               caminho === "telegram/connect" ? (corpo.forcar ? "Conectou o Telegram (forçado)" : "Conectou o Telegram") :
               caminho === "professionals" ? `${txt(corpo.nome, 60)} (${txt(corpo.area, 30)})` :

@@ -36,8 +36,8 @@
 //       relatório diário. Nunca inicia conversa nova por conta própria.
 // ============================================================================
 
-const VERSAO = "34.20.1";
-const SCHEMA_VERSAO = "33.5.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
+const VERSAO = "34.21.0";
+const SCHEMA_VERSAO = "33.6.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
 const GRAPH = "v25.0";
@@ -528,7 +528,11 @@ const SQL_INDICES_LEGADO = [
   `CREATE INDEX IF NOT EXISTS d30_idx_msg_origem ON mensagens(origem, id)`,
   `CREATE INDEX IF NOT EXISTS d30_idx_msg_caso ON mensagens(caso_id, id)`,
   // Mensagem guardada (fora da janela de 24 h) sabe de qual atendimento é: só sai se ainda fizer sentido.
-  `ALTER TABLE d30_guardadas ADD COLUMN caso_id INTEGER`
+  `ALTER TABLE d30_guardadas ADD COLUMN caso_id INTEGER`,
+  // Memória visível: a equipe corrige (a IA respeita) ou pede para não guardar memória de alguém.
+  `ALTER TABLE d30_dossie ADD COLUMN editado_por TEXT`,
+  `ALTER TABLE d30_dossie ADD COLUMN editado_ms INTEGER`,
+  `ALTER TABLE d30_dossie ADD COLUMN bloqueado INTEGER NOT NULL DEFAULT 0`
 ];
 
 let schemaPronto = false;
@@ -539,7 +543,7 @@ async function garantirSchema(c) {
   if (r?.valor !== SCHEMA_VERSAO) {
     // Tudo numa só chamada ao banco (o plano gratuito conta cada consulta).
     try { await c.db.batch(SQL_SCHEMA.map(x => c.db.prepare(x))); }
-    catch { for (const x of SQL_SCHEMA) await c.db.prepare(x).run(); }
+    catch { for (const x of SQL_SCHEMA) { try { await c.db.prepare(x).run(); } catch (e) { if (!/^ALTER TABLE/i.test(x) || !/duplicate column/i.test(String(e?.message))) throw e; } } } // coluna já existe: segue
     for (const s of SQL_INDICES_LEGADO) { try { await c.db.prepare(s).run(); } catch (e) { console.warn("Índice legado não criado:", e?.message); } }
     await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('schema',?)").bind(SCHEMA_VERSAO).run();
   }
@@ -763,7 +767,8 @@ async function memoriaDoCliente(c, pessoa, { gerar = true, fundo = false } = {})
     const st = await c.db.prepare("SELECT MIN(criado_em) primeira, COUNT(*) total, MAX(id) ultimo FROM mensagens WHERE empresa_id=? AND pessoa_id=?").bind(EMPRESA_ID, pessoa.id).first();
     const total = Number(st?.total || 0);
     if (!total) return "";
-    const dos = await c.db.prepare("SELECT resumo, ate_id, total FROM d30_dossie WHERE pessoa_id=?").bind(pessoa.id).first().catch(() => null);
+    const dos = await c.db.prepare("SELECT resumo, ate_id, total, editado_ms, bloqueado FROM d30_dossie WHERE pessoa_id=?").bind(pessoa.id).first().catch(() => null);
+    if (dos?.bloqueado) return ""; // a equipe pediu para não guardar memória desta pessoa
     const primeira = String(st.primeira || "").slice(0, 10);
     const meses = primeira ? Math.max(0, Math.round((c.agora() - Date.parse(primeira + "T12:00:00Z")) / (30 * 86400000))) : 0;
     const cabeca = `Primeiro contato: ${primeira ? primeira.split("-").reverse().join("/") : "?"}${meses ? ` (há cerca de ${meses} ${meses === 1 ? "mês" : "meses"})` : " (este mês)"}. ${total} mensagem(ns) trocadas no total${total > HISTORICO_LIMITE ? `; o HISTÓRICO abaixo mostra só as ${HISTORICO_LIMITE} últimas — o resto está resumido aqui` : ""}.`;
@@ -776,11 +781,11 @@ async function memoriaDoCliente(c, pessoa, { gerar = true, fundo = false } = {})
       let texto = antigas.map(m => `[${String(m.criado_em || "").slice(0, 10)}] ${String(m.direcao).toUpperCase() === "ENTRADA" ? "CONTATO" : String(m.origem).toUpperCase() === "HUMANO" ? "EQUIPE" : String(m.origem).toUpperCase() === "LIGACAO" ? "LIGAÇÃO (resumo)" : "DENIA"}: ${txt(m.conteudo, 280)}`).join("\n");
       if (texto.length > 45000) texto = texto.slice(0, 12000) + "\n[…]\n" + texto.slice(-33000); // começo da relação + o mais recente
       try {
-        const o = await openaiJSON(c, INSTRUCOES_MEMORIA, `NOME NO CADASTRO: ${pessoa.nome || "-"}\nTIPO: ${pessoa.tipo || "CLIENTE"}\nDOSSIÊ ANTERIOR:\n${resumo || "(nenhum)"}\n\nMENSAGENS (mais antigas primeiro):\n${texto}\n\nResponda em JSON.`, [], 1100);
+        const o = await openaiJSON(c, INSTRUCOES_MEMORIA, `NOME NO CADASTRO: ${pessoa.nome || "-"}\nTIPO: ${pessoa.tipo || "CLIENTE"}\nDOSSIÊ ANTERIOR${dos?.editado_ms ? " (CORRIGIDO PELA EQUIPE: o que está nele vale mais que as mensagens; mantenha as correções)" : ""}:\n${resumo || "(nenhum)"}\n\nMENSAGENS (mais antigas primeiro):\n${texto}\n\nResponda em JSON.`, [], 1100);
         const novo = txt(o?.dossie, 2200);
         if (novo) {
           resumo = novo;
-          await c.db.prepare("INSERT OR REPLACE INTO d30_dossie(pessoa_id,resumo,ate_id,total,atualizado_ms) VALUES(?,?,?,?,?)").bind(pessoa.id, novo, Number(st.ultimo || 0), total, c.agora()).run();
+          await c.db.prepare("INSERT INTO d30_dossie(pessoa_id,resumo,ate_id,total,atualizado_ms) VALUES(?,?,?,?,?) ON CONFLICT(pessoa_id) DO UPDATE SET resumo=excluded.resumo, ate_id=excluded.ate_id, total=excluded.total, atualizado_ms=excluded.atualizado_ms").bind(pessoa.id, novo, Number(st.ultimo || 0), total, c.agora()).run();
         }
       } catch (e) { console.warn("memória", e?.message); }
     }
@@ -5096,6 +5101,49 @@ async function platformApi(request, env, caminho, metodo) {
     return json({ sucesso: true, base: { whatsapp: pessoas.length, cadastro: fichas.length }, resultado });
   }
   // Base de clientes montada sozinha a partir das conversas: nome, número, o que buscou e quando, quantos serviços fez.
+  // Memória visível: o que a IA guardou de cada pessoa (dossiê), para a equipe consultar, corrigir e apagar.
+  if (caminho === "/platform/memory" && metodo === "GET") {
+    const q = new URL(request.url).searchParams, busca = txt(q.get("q"), 60);
+    const args = [], filtro = busca ? (args.push(`%${busca}%`, `%${digitos(busca) || "§"}%`, `%${busca}%`), "AND (p.nome LIKE ? OR p.telefone LIKE ? OR d.resumo LIKE ?)") : "";
+    const l = (await c.db.prepare(`SELECT d.pessoa_id, p.nome, p.telefone, p.tipo, d.total, d.atualizado_ms, d.editado_ms, d.editado_por, d.bloqueado, substr(d.resumo,1,240) previa, length(d.resumo) tamanho
+      FROM d30_dossie d LEFT JOIN pessoas p ON p.id=d.pessoa_id WHERE 1=1 ${filtro} ORDER BY COALESCE(d.editado_ms, d.atualizado_ms) DESC LIMIT 300`).bind(...args).all().catch(() => null))?.results || [];
+    const tot = await c.db.prepare("SELECT COUNT(*) n, SUM(bloqueado) b FROM d30_dossie").first().catch(() => null);
+    return json({ sucesso: true, memorias: l, total: Number(tot?.n || 0), bloqueadas: Number(tot?.b || 0) });
+  }
+  if ((m = caminho.match(/^\/platform\/memory\/(\d{1,12})$/))) {
+    const pid = Number(m[1]);
+    const pessoa = await c.db.prepare("SELECT id, nome, telefone, tipo FROM pessoas WHERE id=?").bind(pid).first();
+    if (!pessoa) return json({ sucesso: false, erro: "Pessoa não encontrada." }, 404);
+    if (metodo === "GET") {
+      const d = await c.db.prepare("SELECT * FROM d30_dossie WHERE pessoa_id=?").bind(pid).first();
+      const st = await c.db.prepare("SELECT MIN(criado_em) primeira, MAX(criado_em) ultima, COUNT(*) total FROM mensagens WHERE empresa_id=? AND pessoa_id=?").bind(EMPRESA_ID, pid).first().catch(() => null);
+      const casos = (await c.db.prepare("SELECT caso_id, etapa, fatos_json, criado_ms FROM d30_casos WHERE cliente_id=? ORDER BY criado_ms DESC LIMIT 10").bind(pid).all().catch(() => null))?.results || [];
+      return json({ sucesso: true, pessoa: { ...pessoa, telefone: digitos(pessoa.telefone) }, memoria: d || null, mensagens: st || null,
+        atendimentos: casos.map(k => { let f = {}; try { f = JSON.parse(k.fatos_json || "{}"); } catch { f = {}; } return { caso_id: k.caso_id, etapa: k.etapa, criado_ms: k.criado_ms, servico: txt(CATEGORIAS[f.categoria]?.rotulo?.split(" (")[0] || f.servico || "", 80), bairro: txt(f.bairro, 60) }; }) });
+    }
+    if (metodo === "POST") {
+      const b = corpo || {}, autor = txt(b.autor, 120) || "equipe", agora = c.agora();
+      if (b.acao === "corrigir") {
+        const texto = txt(b.resumo, 4000);
+        if (!texto) return json({ sucesso: false, erro: "Escreva o que a DENIA deve lembrar." }, 400);
+        await c.db.prepare("INSERT INTO d30_dossie(pessoa_id,resumo,ate_id,total,atualizado_ms,editado_por,editado_ms,bloqueado) VALUES(?,?,0,0,?,?,?,0) ON CONFLICT(pessoa_id) DO UPDATE SET resumo=excluded.resumo, editado_por=excluded.editado_por, editado_ms=excluded.editado_ms, bloqueado=0").bind(pid, texto, agora, autor, agora).run();
+        await evento(c, null, "MEMORIA_CORRIGIDA", `${pessoa.nome || pessoa.telefone}: corrigida por ${autor}`).catch(() => { });
+        return json({ sucesso: true });
+      }
+      if (b.acao === "apagar") {
+        await c.db.prepare("DELETE FROM d30_dossie WHERE pessoa_id=?").bind(pid).run();
+        await evento(c, null, "MEMORIA_APAGADA", `${pessoa.nome || pessoa.telefone}: apagada por ${autor} (a DENIA refaz quando houver conversa nova)`).catch(() => { });
+        return json({ sucesso: true });
+      }
+      if (b.acao === "nao_guardar" || b.acao === "voltar_a_guardar") {
+        const bloq = b.acao === "nao_guardar" ? 1 : 0;
+        await c.db.prepare("INSERT INTO d30_dossie(pessoa_id,resumo,ate_id,total,atualizado_ms,editado_por,editado_ms,bloqueado) VALUES(?,'',0,0,?,?,?,?) ON CONFLICT(pessoa_id) DO UPDATE SET resumo=CASE WHEN excluded.bloqueado=1 THEN '' ELSE d30_dossie.resumo END, bloqueado=excluded.bloqueado, editado_por=excluded.editado_por, editado_ms=excluded.editado_ms").bind(pid, agora, autor, agora, bloq).run();
+        await evento(c, null, bloq ? "MEMORIA_BLOQUEADA" : "MEMORIA_LIBERADA", `${pessoa.nome || pessoa.telefone}: ${bloq ? "não guardar memória" : "voltar a guardar"} (${autor})`).catch(() => { });
+        return json({ sucesso: true });
+      }
+      return json({ sucesso: false, erro: "Ação inválida." }, 400);
+    }
+  }
   if (caminho === "/platform/clients" && metodo === "GET") {
     await carregarTelsExtras(c).catch(() => {});
     const equipe = new Set(String(c.env.EQUIPE_TELEFONES || "").split(/[,;\s]+/).map(digitos).filter(Boolean));
