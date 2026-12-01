@@ -35,16 +35,18 @@ import { DDL_ZAP, webhookZap, rotasZap, webhookTelegram, segredoTelegram, tokenT
 import { publicoCelular, comandoEquipeZap } from "./agendaequipe.js";
 import { rotasOS, osDoCron } from "./ordens.js";
 import { montarBriefing } from "./briefing.js";
+import { exportarDados, agendarExclusao, cancelarExclusao, exclusoesDoCron } from "./dados.js";
+import { novoSegredo, conferirCodigo, uriOtpauth, novosCodigosRecuperacao, usarRecuperacao } from "./doisfatores.js";
 import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.54.0";
+const VERSAO = "3.55.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
 const WHATSAPP_CENTRAL = "5521975469162";
-const SCHEMA = "2.15.0";
+const SCHEMA = "2.16.0";
 const COOKIE = "__Host-denia_sessao";
 const SESSAO_MS = 8 * 60 * 60 * 1000;
 const MAX_TENTATIVAS = 5;
@@ -225,11 +227,13 @@ async function garantirSchema(env) {
     await env.DB.prepare("ALTER TABLE plt_organizacoes ADD COLUMN legado_id TEXT").run().catch(() => { }); // já existe
     await env.DB.prepare("ALTER TABLE plt_organizacoes ADD COLUMN plano TEXT").run().catch(() => { });
     await env.DB.prepare("ALTER TABLE plt_organizacoes ADD COLUMN plano_status TEXT").run().catch(() => { });
+    await env.DB.prepare("ALTER TABLE plt_organizacoes ADD COLUMN excluir_em INTEGER").run().catch(() => { }); // exclusão pedida pelo dono (7 dias para desistir)
     await env.DB.prepare("ALTER TABLE plt_zap_itens ADD COLUMN exibicao TEXT").run().catch(() => { });
     await env.DB.prepare("ALTER TABLE plt_zap_itens ADD COLUMN extra TEXT").run().catch(() => { });
     await env.DB.prepare("ALTER TABLE plt_zap_catalogo ADD COLUMN link TEXT").run().catch(() => { });
     // E-mail ainda não comprovado (contas do cadastro aberto). NULL = contas antigas ou criadas pela equipe.
     await env.DB.prepare("ALTER TABLE plt_usuarios ADD COLUMN email_confirmado INTEGER").run().catch(() => { });
+    for (const col of ["totp_cifrado TEXT", "totp_ativo INTEGER NOT NULL DEFAULT 0", "totp_passo INTEGER", "totp_recup TEXT"]) await env.DB.prepare("ALTER TABLE plt_usuarios ADD COLUMN " + col).run().catch(() => { }); // login em 2 etapas
     await env.DB.prepare("ALTER TABLE plt_zap_cat_itens ADD COLUMN ordem INTEGER").run().catch(() => { });
     await env.DB.prepare("ALTER TABLE plt_zap_contas ADD COLUMN telegram_chat TEXT").run().catch(() => { });
     await env.DB.prepare("ALTER TABLE plt_zap_contatos ADD COLUMN memoria TEXT").run().catch(() => { });
@@ -407,6 +411,26 @@ async function entrar(request, env) {
     await auditar(env, request, null, null, "LOGIN_FALHOU", email);
     await espera(env.__semEspera ? 0 : 300);
     return json({ erro: "E-mail ou senha incorretos." }, 401);
+  }
+  // Login em 2 etapas: com a senha certa, pede o código do aplicativo (ou um código de recuperação).
+  if (usuario.totp_ativo) {
+    const cod = String(corpo.codigo || "").trim().slice(0, 20);
+    if (!cod) return json({ precisa_codigo: true });
+    const segredo2 = await decifrar(env, usuario.totp_cifrado).catch(() => "");
+    const passo = segredo2 ? await conferirCodigo(segredo2, cod, agora(env), usuario.totp_passo ?? -1) : null;
+    if (passo !== null) await env.DB.prepare("UPDATE plt_usuarios SET totp_passo=? WHERE id=?").bind(passo, usuario.id).run();
+    else {
+      let lista = []; try { lista = JSON.parse(usuario.totp_recup || "[]"); } catch { lista = []; }
+      const sobra = await usarRecuperacao(lista, cod);
+      if (!sobra) {
+        await registrarFalha(env, chaves);
+        await auditar(env, request, { usuario }, null, "LOGIN_2FA_FALHOU", email);
+        await espera(env.__semEspera ? 0 : 300);
+        return json({ erro: "Código inválido ou já usado. Confira o código de 6 dígitos no aplicativo autenticador.", precisa_codigo: true }, 401);
+      }
+      await env.DB.prepare("UPDATE plt_usuarios SET totp_recup=? WHERE id=?").bind(JSON.stringify(sobra), usuario.id).run();
+      await auditar(env, request, { usuario }, null, "LOGIN_RECUPERACAO", `Entrou com um código de recuperação (restam ${sobra.length})`);
+    }
   }
   await env.DB.batch([
     env.DB.prepare("DELETE FROM plt_tentativas WHERE chave IN (?,?)").bind(...chaves),
@@ -1147,6 +1171,36 @@ async function apiOrg(request, env, sessao, orgId, resto, ctx) {
     // Empresa com a IA da Central ligada: os avisos não urgentes dela (que não vão ao Telegram) entram aqui.
     return (await rotasProblemas(request, env, orgId, papel, resto, pode(papel, "AGENTE"), sessao.usuario.email, avisosCentralDe(env, orgId))) || json({ erro: "Rota não encontrada." }, 404);
   }
+  // Dados da empresa (LGPD): exportar tudo e excluir a empresa (com 7 dias para desistir).
+  if (resto === "dados/estado" && metodo === "GET") {
+    const o = await env.DB.prepare("SELECT excluir_em FROM plt_organizacoes WHERE id=?").bind(orgId).first();
+    return json({ excluir_em: o?.excluir_em || null, pode_exportar: pode(papel, "ADMIN"), pode_excluir: papel === "OWNER" || Boolean(sessao.usuario.super_admin) });
+  }
+  if (resto === "dados/exportar" && metodo === "GET") {
+    if (!pode(papel, "ADMIN")) return json({ erro: "Só o dono e os administradores exportam os dados da empresa." }, 403);
+    const t = agora(env), d = await exportarDados(env, orgId, t);
+    await auditar(env, request, sessao, orgId, "DADOS_EXPORTADOS", `Exportou os dados da empresa (${Object.keys(d.tabelas).length} tabelas)`);
+    const nome = `denia-dados-${(d.empresa?.slug || orgId)}-${new Date(t - 3 * 3600000).toISOString().slice(0, 10)}.json`;
+    return new Response(JSON.stringify(d, null, 1), { headers: { "content-type": "application/json; charset=utf-8", "content-disposition": `attachment; filename="${nome}"`, "cache-control": "no-store" } });
+  }
+  if (resto === "dados/excluir" && metodo === "POST") {
+    if (papel !== "OWNER" && !sessao.usuario.super_admin) return json({ erro: "Só o proprietário pode excluir a empresa." }, 403);
+    const { corpo, erro } = await lerCorpo(request); if (erro) return erro;
+    const o = await env.DB.prepare("SELECT nome FROM plt_organizacoes WHERE id=?").bind(orgId).first();
+    if (String(corpo.nome || "").trim().toLowerCase() !== String(o?.nome || "").trim().toLowerCase()) return json({ erro: "Digite o nome da empresa exatamente como aparece para confirmar." }, 400);
+    const usr = await env.DB.prepare("SELECT senha_hash, senha_salt, senha_iter FROM plt_usuarios WHERE id=?").bind(sessao.usuario.id).first();
+    if (usr?.senha_hash) { const hh = await hashSenha(String(corpo.senha || "").slice(0, 200), usr.senha_salt, usr.senha_iter || PBKDF2_ITER); if (!iguaisSeguro(hh.hash, usr.senha_hash)) return json({ erro: "Senha incorreta." }, 400); }
+    const em = await agendarExclusao(env, orgId, agora(env));
+    await auditar(env, request, sessao, orgId, "EXCLUSAO_AGENDADA", `Pediu a exclusão da empresa; os dados serão apagados em ${new Date(em - 3 * 3600000).toISOString().slice(0, 16).replace("T", " ")}`);
+    for (const para of await responsaveisDa(env, orgId)) await enviarEmail(env, para, `DENIA — exclusão da empresa ${o.nome} agendada`, `A exclusão da empresa "${o.nome}" e de todos os seus dados foi pedida por ${sessao.usuario.email}.\n\nOs dados serão apagados definitivamente em 7 dias. Para desistir, entre no painel e toque em "Cancelar a exclusão" (Conta e segurança → Dados da empresa).`).catch(() => { });
+    return json({ ok: true, excluir_em: em });
+  }
+  if (resto === "dados/cancelar-exclusao" && metodo === "POST") {
+    if (!pode(papel, "ADMIN")) return json({ erro: "Sem permissão." }, 403);
+    await cancelarExclusao(env, orgId);
+    await auditar(env, request, sessao, orgId, "EXCLUSAO_CANCELADA", "Cancelou a exclusão da empresa");
+    return json({ ok: true });
+  }
   // DENIA Impact: o que a DENIA fez sozinha (comprovado) e quanto tempo/dinheiro isso representa (estimativa).
   if (resto === "impacto" && metodo === "GET") {
     if (!pode(papel, "AGENTE") && papel !== "CONTADOR") return json({ erro: "Sem permissão." }, 403);
@@ -1435,7 +1489,9 @@ async function api(request, env, caminho, ctx) {
 
   if (caminho === "/api/push" || caminho.startsWith("/api/push/")) { const r = await rotasPush(request, env, sessao, caminho, { json, lerCorpo }); if (r) return r; }
   if (caminho === "/api/eu" && metodo === "GET") {
-    return json({ usuario: { id: u.id, email: u.email, nome: u.nome || "", super_admin: u.super_admin, trocar_senha: u.trocar_senha, tem_senha: u.tem_senha }, organizacoes: await organizacoesDo(env, u), sessao_expira_ms: sessao.exp, versao: VERSAO, papeis: NOME_PAPEL });
+    const dois = await env.DB.prepare("SELECT totp_ativo, totp_recup FROM plt_usuarios WHERE id=?").bind(u.id).first().catch(() => null);
+    let recup = 0; try { recup = JSON.parse(dois?.totp_recup || "[]").length; } catch { recup = 0; }
+    return json({ usuario: { id: u.id, email: u.email, nome: u.nome || "", super_admin: u.super_admin, trocar_senha: u.trocar_senha, tem_senha: u.tem_senha, dois_fatores: Boolean(dois?.totp_ativo), codigos_recuperacao: recup }, organizacoes: await organizacoesDo(env, u), sessao_expira_ms: sessao.exp, versao: VERSAO, papeis: NOME_PAPEL });
   }
   if (caminho === "/api/conta" && metodo === "POST") {
     const { corpo, erro } = await lerCorpo(request);
@@ -1456,6 +1512,44 @@ async function api(request, env, caminho, ctx) {
       const novo = await env.DB.prepare("UPDATE plt_usuarios SET senha_hash=?, senha_salt=?, senha_iter=?, trocar_senha=0, sessao_versao=sessao_versao+1 WHERE id=? RETURNING id, sessao_versao").bind(n.hash, n.salt, n.iter, u.id).first();
       await auditar(env, request, sessao, null, "SENHA", "Trocou a própria senha");
       return json({ ok: true }, 200, { "set-cookie": cookieSessao(await criarCookie(env, novo), SESSAO_MS / 1000) });
+    }
+    // Login em 2 etapas: iniciar (gera o segredo, ainda desligado), ativar (confere um código e liga, com os
+    // códigos de recuperação), novos códigos e desligar (sempre com um código válido).
+    if (String(corpo.acao || "").startsWith("2fa_")) {
+      const row = await env.DB.prepare("SELECT totp_cifrado, totp_ativo, totp_passo, totp_recup FROM plt_usuarios WHERE id=?").bind(u.id).first();
+      const confere = async cod => { const seg = row?.totp_cifrado ? await decifrar(env, row.totp_cifrado).catch(() => "") : ""; return seg ? conferirCodigo(seg, cod, agora(env), row.totp_passo ?? -1) : null; };
+      if (corpo.acao === "2fa_iniciar") {
+        if (row?.totp_ativo) return json({ erro: "O login em 2 etapas já está ligado." }, 400);
+        const seg = novoSegredo();
+        await env.DB.prepare("UPDATE plt_usuarios SET totp_cifrado=?, totp_ativo=0, totp_passo=NULL WHERE id=?").bind(await cifrar(env, seg), u.id).run();
+        return json({ segredo: seg.match(/.{1,4}/g).join(" "), uri: uriOtpauth(seg, u.email) });
+      }
+      if (corpo.acao === "2fa_ativar") {
+        if (row?.totp_ativo) return json({ erro: "O login em 2 etapas já está ligado." }, 400);
+        const passo = await confere(corpo.codigo);
+        if (passo === null) return json({ erro: "Código inválido. Digite os 6 números que aparecem agora no aplicativo." }, 400);
+        const { codigos, hashes } = await novosCodigosRecuperacao();
+        await env.DB.prepare("UPDATE plt_usuarios SET totp_ativo=1, totp_passo=?, totp_recup=?, sessao_versao=sessao_versao+1 WHERE id=?").bind(passo, JSON.stringify(hashes), u.id).run();
+        await auditar(env, request, sessao, null, "2FA", "Ligou o login em 2 etapas");
+        const novo = await env.DB.prepare("SELECT * FROM plt_usuarios WHERE id=?").bind(u.id).first();
+        return json({ ok: true, codigos }, 200, { "set-cookie": cookieSessao(await criarCookie(env, novo), SESSAO_MS / 1000) });
+      }
+      if (!row?.totp_ativo) return json({ erro: "O login em 2 etapas não está ligado." }, 400);
+      const passo = await confere(corpo.codigo);
+      if (passo === null) return json({ erro: "Código inválido. Digite os 6 números que aparecem agora no aplicativo." }, 400);
+      await env.DB.prepare("UPDATE plt_usuarios SET totp_passo=? WHERE id=?").bind(passo, u.id).run();
+      if (corpo.acao === "2fa_novos_codigos") {
+        const { codigos, hashes } = await novosCodigosRecuperacao();
+        await env.DB.prepare("UPDATE plt_usuarios SET totp_recup=? WHERE id=?").bind(JSON.stringify(hashes), u.id).run();
+        await auditar(env, request, sessao, null, "2FA", "Gerou novos códigos de recuperação");
+        return json({ ok: true, codigos });
+      }
+      if (corpo.acao === "2fa_desligar") {
+        await env.DB.prepare("UPDATE plt_usuarios SET totp_ativo=0, totp_cifrado=NULL, totp_passo=NULL, totp_recup=NULL WHERE id=?").bind(u.id).run();
+        await auditar(env, request, sessao, null, "2FA", "Desligou o login em 2 etapas");
+        return json({ ok: true });
+      }
+      return json({ erro: "Ação inválida." }, 400);
     }
     if (corpo.acao === "sair_de_todos") {
       await env.DB.prepare("UPDATE plt_usuarios SET sessao_versao=sessao_versao+1 WHERE id=?").bind(u.id).run();
@@ -1662,6 +1756,7 @@ export default {
       await lembrarAgenda(env, await kitZap(env)).catch(e => console.error("agenda", e?.message));
       await relatoriosAgendados(env).catch(e => console.error("relatórios agendados", e?.message));
       await osDoCron(env, { ...k, ...kitEngine(env) }).catch(e => console.error("ordens de serviço", e?.message));
+      await exclusoesDoCron(env, agora(env)).catch(e => console.error("exclusões agendadas", e?.message));
       await geogridAgendados(env, k).catch(e => console.error("mapa de posição agendado", e?.message));
       await lembrarEstoque(env, await kitZap(env)).catch(e => console.error("estoque", e?.message));
       await avaliacoesDoCron(env, { ...(await kitZap(env)) }).catch(e => console.error("avaliações temporada", e?.message));

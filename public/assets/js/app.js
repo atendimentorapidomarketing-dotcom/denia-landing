@@ -1970,6 +1970,75 @@
   // Conta
   // ---------------------------------------------------------------------------
 
+  // Dados da empresa (LGPD): exportar tudo num arquivo e excluir a empresa (7 dias para desistir).
+  async function cartaoDadosEmpresa(caixa) {
+    const st = await org("dados/estado");
+    if (!st.pode_exportar && !st.pode_excluir) { caixa.remove(); return; }
+    const nomeOrg = estado.org.nome;
+    const cartao = h("section", { class: "cartao vidro formulario" }, h("h3", { style: "margin:0", text: `Dados da empresa — ${nomeOrg}` }));
+    if (st.excluir_em) cartao.append(h("p", { class: "nota nota-alerta", text: `A exclusão desta empresa está agendada para ${new Date(st.excluir_em).toLocaleString(LOCALE, { dateStyle: "long", timeStyle: "short" })}. Até lá dá para desistir.` }),
+      h("div", { class: "acoes" }, botao("Cancelar a exclusão", async () => { try { await org("dados/cancelar-exclusao", { metodo: "POST", corpo: {} }); aviso("Exclusão cancelada. Nada foi apagado.", "ok"); navegar(); } catch (e) { aviso(e.message, "erro"); } }, "btn-primario btn-pequeno")));
+    cartao.append(h("p", { class: "sub", text: "Uma cópia de tudo o que a empresa tem na DENIA (clientes, financeiro, agenda, OS, marketing, conversas do chatbot e o histórico), num arquivo que qualquer sistema lê. Senhas e chaves de integração nunca saem." }),
+      h("div", { class: "acoes" },
+        st.pode_exportar ? botao("Baixar todos os dados", async (_e, b) => {
+          const t0 = b.textContent; b.disabled = true; b.textContent = "Preparando o arquivo…";
+          try {
+            const r = await fetch(`/api/orgs/${estado.org.id}/dados/exportar`, { headers: { "x-denia": "1" }, credentials: "same-origin" });
+            if (!r.ok) throw new Error((await r.json().catch(() => ({}))).erro || "Não foi possível exportar agora.");
+            const nome = (r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "denia-dados.json";
+            const url = URL.createObjectURL(await r.blob()); const a = h("a", { href: url, download: nome }); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+            aviso("Arquivo baixado.", "ok");
+          } catch (e) { aviso(e.message, "erro"); } finally { b.disabled = false; b.textContent = t0; }
+        }, "btn-secundario btn-pequeno") : null,
+        st.pode_excluir && !st.excluir_em ? botao("Excluir a empresa", async () => {
+          const nm = h("input", { class: "entrada", placeholder: nomeOrg, autocomplete: "off" }), sh = h("input", { class: "entrada", type: "password", autocomplete: "current-password" });
+          if (!(await modal({ titulo: "Excluir a empresa e todos os dados?", perigo: true, confirmar: "Agendar a exclusão", conteudo: [
+            h("p", { text: `Todos os dados de "${nomeOrg}" — clientes, financeiro, agenda, ordens de serviço, marketing, chatbot e histórico — serão apagados para sempre. A exclusão acontece em 7 dias: até lá você pode desistir. Baixe uma cópia antes, se quiser.` }),
+            campo(`Para confirmar, digite o nome da empresa: ${nomeOrg}`, nm), campo("Sua senha", sh)] }))) return;
+          try { const r = await org("dados/excluir", { metodo: "POST", corpo: { nome: nm.value, senha: sh.value } }); aviso(`Exclusão agendada para ${new Date(r.excluir_em).toLocaleDateString(LOCALE)}. Enviamos um e-mail com como desistir.`, "ok"); navegar(); }
+          catch (e) { aviso(e.message, "erro"); }
+        }, "btn-perigo btn-pequeno") : null));
+    caixa.replaceChildren(cartao);
+  }
+  // Login em 2 etapas (aplicativo autenticador): ligar com QR code, códigos de recuperação e desligar.
+  function cartaoDoisFatores(u) {
+    const caixa = h("section", { class: "cartao vidro formulario" });
+    const mostrarCodigos = (codigos, titulo) => {
+      const texto = codigos.join("\n");
+      modal({ titulo, soInformar: true, conteudo: [h("p", { text: "Guarde estes códigos num lugar seguro (fora do celular). Cada um entra uma vez, se você perder o celular. Eles não aparecem de novo." }),
+        h("pre", { class: "dois-codigos", text: texto }),
+        h("div", { class: "acoes" }, botao("Copiar", async () => { try { await navigator.clipboard.writeText(texto); aviso("Códigos copiados.", "ok"); } catch { aviso("Não deu para copiar: selecione e copie.", "erro"); } }, "btn-secundario btn-pequeno"),
+          botao("Baixar", () => { const url = URL.createObjectURL(new Blob([`DENIA — códigos de recuperação (${u.email})\n\n${texto}\n`], { type: "text/plain" })); const a = h("a", { href: url, download: "denia-codigos-de-recuperacao.txt" }); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000); }, "btn-secundario btn-pequeno"))] });
+    };
+    const pedirCodigo = async (titulo, confirmar, perigo = false) => {
+      const cod = h("input", { class: "entrada", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", placeholder: "000000", "aria-label": "Código de 6 dígitos" });
+      if (!(await modal({ titulo, conteudo: [h("p", { text: "Digite o código de 6 dígitos que aparece agora no aplicativo autenticador." }), cod], confirmar, perigo }))) return null;
+      return cod.value;
+    };
+    const desenhar = () => {
+      if (u.dois_fatores) caixa.replaceChildren(h("h3", { style: "margin:0", text: "Login em 2 etapas" }), h("p", { class: "dois-estado ligado", text: "✓ Ligado: além da senha, a entrada pede o código do aplicativo." }),
+        h("p", { class: "sub", text: `${u.codigos_recuperacao || 0} código(s) de recuperação disponíveis.` }),
+        h("div", { class: "acoes" },
+          botao("Gerar novos códigos de recuperação", async () => { const c = await pedirCodigo("Novos códigos de recuperação", "Gerar"); if (c === null) return; try { const r = await api("/api/conta", { metodo: "POST", corpo: { acao: "2fa_novos_codigos", codigo: c } }); u.codigos_recuperacao = r.codigos.length; desenhar(); mostrarCodigos(r.codigos, "Novos códigos de recuperação"); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario btn-pequeno"),
+          botao("Desligar", async () => { const c = await pedirCodigo("Desligar o login em 2 etapas?", "Desligar", true); if (c === null) return; try { await api("/api/conta", { metodo: "POST", corpo: { acao: "2fa_desligar", codigo: c } }); u.dois_fatores = false; desenhar(); aviso("Login em 2 etapas desligado.", "ok"); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario btn-pequeno")));
+      else caixa.replaceChildren(h("h3", { style: "margin:0", text: "Login em 2 etapas" }), h("p", { class: "dois-estado", text: "Desligado. Recomendado para o dono e os administradores: mesmo que alguém descubra a senha, não entra sem o celular." }),
+        h("div", { class: "acoes" }, botao("Ligar o login em 2 etapas", async (_e, b) => {
+          b.disabled = true;
+          let ini; try { ini = await api("/api/conta", { metodo: "POST", corpo: { acao: "2fa_iniciar" } }); } catch (e) { aviso(e.message, "erro"); b.disabled = false; return; }
+          const qr = h("div", { class: "dois-qr" }); try { const img = h("img", { src: qrSvgUrl(ini.uri), alt: "QR code para o aplicativo autenticador", width: "200", height: "200" }); qr.appendChild(img); } catch { /* sem QR: usa a chave */ }
+          const cod = h("input", { class: "entrada", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", placeholder: "000000", "aria-label": "Código de 6 dígitos" });
+          const ok = await modal({ titulo: "Ligar o login em 2 etapas", confirmar: "Confirmar e ligar", conteudo: [
+            h("ol", { class: "passos" }, h("li", { text: "Instale um aplicativo autenticador no celular (Google Authenticator, Microsoft Authenticator ou Authy)." }), h("li", { text: "No aplicativo, toque em + e escaneie o QR code abaixo." }), h("li", { text: "Digite o código de 6 dígitos que aparecer." })),
+            qr, h("p", { class: "sub", text: "Não consegue escanear? Digite esta chave no aplicativo:" }), h("code", { class: "dois-chave", text: ini.segredo }), campo("Código de 6 dígitos", cod)] });
+          b.disabled = false;
+          if (!ok) return;
+          try { const r = await api("/api/conta", { metodo: "POST", corpo: { acao: "2fa_ativar", codigo: cod.value } }); u.dois_fatores = true; u.codigos_recuperacao = r.codigos.length; desenhar(); mostrarCodigos(r.codigos, "Pronto! Login em 2 etapas ligado"); }
+          catch (e) { aviso(e.message, "erro"); }
+        }, "btn-primario btn-pequeno")));
+    };
+    desenhar();
+    return caixa;
+  }
   async function paginaConta(el) {
     const u = estado.eu.usuario;
     if (u.trocar_senha) el.appendChild(h("p", { class: "nota nota-alerta", text: "Bem-vinda(o)! Para continuar, crie a sua senha pessoal no lugar da senha temporária." }));
@@ -2011,7 +2080,8 @@
         try { await api("/api/conta", { metodo: "POST", corpo: { acao: "sair_de_todos" } }); } catch { /* segue */ }
         window.location.replace("/entrar");
       }, "btn-perigo")));
-    el.appendChild(h("div", { class: "grade grade-2" }, u.trocar_senha ? [senha] : [perfil, senha, sessoes]));
+    el.appendChild(h("div", { class: "grade grade-2" }, u.trocar_senha ? [senha] : [perfil, senha, cartaoDoisFatores(u), sessoes]));
+    if (!u.trocar_senha && estado.org) { const dados = h("div", {}); el.appendChild(dados); cartaoDadosEmpresa(dados).catch(() => dados.remove()); }
   }
 
   // ---------------------------------------------------------------------------

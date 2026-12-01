@@ -200,9 +200,12 @@ export async function iniciar(op = {}) {
       b.db.prepare("VACUUM INTO ?").run(destino);
       feitos.push(path.basename(destino));
     }
+    // Guarda os últimos 7 dias e, além deles, a cópia de domingo das últimas 5 semanas.
     for (const prefixo of ["denia-", "engine-"]) {
       const delas = listarCopias().filter(f => f.startsWith(prefixo));
-      for (const velha of delas.slice(0, Math.max(0, delas.length - 7))) rmSync(path.join(PASTA_COPIAS, velha), { force: true });
+      const manter = new Set(delas.slice(-7));
+      for (const f of delas) { const d = f.slice(prefixo.length, prefixo.length + 10); if (/^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(d + "T12:00:00Z").getUTCDay() === 0 && Date.now() - Date.parse(d + "T12:00:00Z") < 36 * 86400000) manter.add(f); }
+      for (const velha of delas.filter(f => !manter.has(f))) rmSync(path.join(PASTA_COPIAS, velha), { force: true });
     }
     return feitos;
   }

@@ -95,6 +95,23 @@
   try { lembrado = localStorage.getItem("denia_email"); } catch (e) { lembrado = null; }
   if (acao === "entrar" && lembrado && form.email && !form.email.value) { form.email.value = lembrado; if (form.lembrar) form.lembrar.checked = true; }
 
+  // Login em 2 etapas: campo do código aparece só depois da senha certa.
+  var campoCodigo = null;
+  function pedirCodigo() {
+    if (!campoCodigo) {
+      var rotulo = document.createElement("div");
+      rotulo.className = "campo entrar-codigo";
+      var titulo = document.createElement("label"); titulo.htmlFor = "codigo"; titulo.textContent = "Código do aplicativo autenticador";
+      campoCodigo = document.createElement("input");
+      campoCodigo.className = "entrada"; campoCodigo.id = "codigo"; campoCodigo.name = "codigo"; campoCodigo.inputMode = "numeric"; campoCodigo.autocomplete = "one-time-code"; campoCodigo.maxLength = 12; campoCodigo.placeholder = "000000";
+      var dica = document.createElement("p"); dica.className = "entrar-dica"; dica.textContent = "Abra o Google Authenticator (ou o app que você usa) e digite os 6 números. Perdeu o celular? Use um código de recuperação.";
+      rotulo.appendChild(titulo); rotulo.appendChild(campoCodigo); rotulo.appendChild(dica);
+      var lembrar = form.querySelector(".lembrar");
+      form.insertBefore(rotulo, lembrar || botao);
+    }
+    mostrar(ok, "Senha conferida. Falta só o código do aplicativo.");
+    campoCodigo.focus();
+  }
   function enviar(url, dados, sucesso) {
     botao.disabled = true;
     botao.textContent = "Aguarde…";
@@ -115,7 +132,16 @@
     if (acao === "entrar") {
       if (!email || !form.senha.value) { mostrar(erro, "Informe o e-mail e a senha."); return; }
       try { if (form.lembrar.checked) localStorage.setItem("denia_email", email); else localStorage.removeItem("denia_email"); } catch (x) { /* navegação privada */ }
-      enviar("/api/entrar", { email: email, senha: form.senha.value, lembrar: comoApp || form.lembrar.checked }, function () { location.replace("/app"); });
+      var dadosEntrar = { email: email, senha: form.senha.value, lembrar: comoApp || form.lembrar.checked };
+      if (campoCodigo) {
+        if (!/^\s*[\dA-Za-z-]{6,12}\s*$/.test(campoCodigo.value)) { mostrar(erro, "Digite o código de 6 dígitos do aplicativo autenticador (ou um código de recuperação)."); campoCodigo.focus(); return; }
+        dadosEntrar.codigo = campoCodigo.value.trim();
+      }
+      enviar("/api/entrar", dadosEntrar, function (d) {
+        // Login em 2 etapas: a senha conferiu; agora o código do aplicativo.
+        if (d && d.precisa_codigo) { pedirCodigo(); return; }
+        location.replace("/app");
+      });
     } else if (acao === "cadastro") {
       if (!form.nome.value.trim() || !form.empresa.value.trim() || !email || !form.senha.value) { mostrar(erro, "Preencha todos os campos."); return; }
       if (!form.aceite.checked) { mostrar(erro, "Para criar a conta, aceite os Termos de uso e a Política de privacidade."); return; }
