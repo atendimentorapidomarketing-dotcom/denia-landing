@@ -258,6 +258,7 @@
     painel: { titulo: "Painel", render: paginaPainel },
     denia: { titulo: "DENIA por voz", render: paginaDenia },
     problemas: { titulo: "Avisos e problemas", render: paginaProblemas },
+    impacto: { titulo: "DENIA Impact", render: paginaImpacto },
     relatorios: { titulo: "Relatórios", render: paginaRelatorios },
     financeiro: { titulo: "Financeiro", render: paginaFinanceiro },
     os: { titulo: "Ordens de serviço", render: paginaOS },
@@ -867,6 +868,45 @@
         h("a", { class: "btn btn-secundario btn-pequeno", href: "#/aprendizados", style: "width:fit-content" }, "Ver aprendizados")) : null);
     inferior.replaceChildren(saude, controle);
   }
+  // ----- DENIA Impact: o que a DENIA fez sozinha (comprovado) e quanto isso vale (estimativa, com as premissas à vista).
+  async function paginaImpacto(el, _p, vivo) {
+    const dias = estado.impactoDias || 30;
+    const filtro = h("div", { class: "abas abas-chips", role: "group", "aria-label": "Período" }, [[7, "7 dias"], [30, "30 dias"], [90, "90 dias"]].map(([d0, n0]) => h("button", { type: "button", class: "aba" + (d0 === dias ? " ativo" : ""), "aria-pressed": String(d0 === dias), onclick: () => { estado.impactoDias = d0; navegar(); } }, n0)));
+    el.append(cabeca("DENIA Impact", "O que a DENIA fez sozinha e quanto tempo isso devolveu para a sua equipe. Os números de cima são contagens reais; o valor em horas e reais é uma estimativa com premissas que você pode ajustar."), filtro);
+    const corpo = h("div", { class: "grade" }, carregando()); el.append(corpo);
+    let r; try { r = await org(`impacto?dias=${dias}`); } catch (e) { if (vivo()) falha(corpo, e); return; }
+    if (!vivo()) return;
+    const G = window.DeniaGraficos, din = c => dinheiroFin(c, r.moeda || "BRL"), e = r.estimativa, c = r.comprovado;
+    const horas = h0 => h0 >= 1 ? `${new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 }).format(h0)} h` : `${Math.round(h0 * 60)} min`;
+    const destaque = h("section", { class: "cartao vidro imp-hero" },
+      h("div", { class: "imp-hero-num" }, h("span", { class: "imp-rot", text: `Nos últimos ${r.dias} dias a DENIA devolveu` }), h("strong", { text: horas(e.horas) }), h("span", { class: "imp-sub", text: `de trabalho à sua equipe — cerca de ${din(e.valor_cent)}` }),
+        h("span", { class: "imp-selo", text: "estimativa" })),
+      h("div", { class: "imp-hero-lado" },
+        h("div", { class: "imp-kpi" }, h("strong", { text: numero(c.acoes) }), h("span", { text: "ações feitas sozinha (comprovado)" })),
+        c.fatia_denia != null ? h("div", { class: "imp-kpi" }, h("strong", { text: `${String(c.fatia_denia).replace(".", ",")}%` }), h("span", { text: `das mensagens enviadas foram da DENIA (${numero(c.mensagens_denia)} de ${numero(c.mensagens_denia + c.mensagens_equipe)})` })) : null,
+        e.retorno != null && e.plano ? h("div", { class: "imp-kpi" }, h("strong", { text: `${String(e.retorno).replace(".", ",")}×` }), h("span", { text: `o valor do plano ${e.plano.nome} no período (${din(e.plano.custo_periodo_cent)})` })) : null));
+    const tabela = c.itens.length ? h("div", { class: "tabela-caixa" }, h("table", { class: "imp-tabela" }, h("thead", {}, h("tr", {}, ["O que a DENIA fez", "Quantidade", "Minutos de uma pessoa (cada)", "Tempo devolvido"].map((t0, i0) => h("th", { class: i0 ? "num" : null, text: t0 })))),
+      h("tbody", {}, c.itens.map(x => h("tr", {}, h("td", {}, h("strong", { text: x.rotulo }), h("small", { text: x.explica })), h("td", { class: "num", text: numero(x.n) }), h("td", { class: "num", text: String(x.minutos_cada).replace(".", ",") }), h("td", { class: "num", text: horas(x.minutos / 60) })))),
+      h("tfoot", {}, h("tr", {}, h("th", { text: "Total" }), h("th", { class: "num", text: numero(c.acoes) }), h("th", {}), h("th", { class: "num", text: horas(e.horas) })))))
+      : vazio("Ainda sem atividade no período", "Quando a DENIA responder clientes, publicar posts, lembrar compromissos ou registrar serviços, tudo aparece aqui.");
+    const blocos = [destaque, h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "O que foi feito (comprovado)" }), h("p", { class: "sub", text: "Contagem dos registros do período. Ao lado, os minutos que uma pessoa levaria — é com eles que o tempo devolvido é calculado." }), tabela)];
+    if (c.itens.length) blocos.push(h("div", { class: c.itens.length > 1 ? "grade grade-2" : "grade" },
+      c.itens.length < 2 ? null : h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Onde a DENIA mais economizou tempo" }), G.pareto({ itens: c.itens.map(x => ({ rotulo: x.rotulo, valor: Math.round(x.minutos / 6) / 10 })), formato: v => `${new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 }).format(v)} h` })),
+      r.serie.some(x => x.n) ? h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Mensagens respondidas pela DENIA por dia" }), G.colunas({ itens: r.serie.map(x => ({ rotulo: dataCompleta(x.dia), curto: dataCurta(x.dia), valor: x.n })), nome: "Mensagens" })) : h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Mensagens respondidas pela DENIA por dia" }), vazio("Sem mensagens no período", ""))));
+    // Premissas editáveis (dono e administradores).
+    const prem = h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Como o valor é calculado" }),
+      h("p", { class: "sub", text: `Tempo devolvido = cada ação × os minutos que uma pessoa levaria. Valor = horas × custo da hora (${din(e.hora_cent)}${e.hora_informada ? ", informado pela empresa" : ", valor padrão — ajuste para o da sua equipe"}). É uma estimativa: não inclui vendas a mais nem erros evitados.` }));
+    if (r.pode_configurar) {
+      const hora = h("input", { class: "entrada", inputmode: "decimal", value: (e.hora_cent / 100).toFixed(2).replace(".", ","), "aria-label": "Custo da hora" });
+      const campos = Object.entries(r.premissas).map(([k, p0]) => { const i0 = h("input", { class: "entrada", inputmode: "decimal", value: String(p0.min).replace(".", ","), "aria-label": p0.rotulo }); i0.dataset.k = k; return [k, p0, i0]; });
+      prem.append(h("div", { class: "imp-prem" }, campo("Custo da hora da equipe (R$)", hora, "Salário + encargos ÷ horas trabalhadas no mês."),
+        ...campos.map(([, p0, i0]) => campo(`${p0.rotulo} (min)`, i0, p0.explica))),
+        botao("Salvar premissas", async (_e, b) => { b.disabled = true; try { await org("impacto/config", { metodo: "PUT", corpo: { hora: hora.value, minutos: Object.fromEntries(campos.map(([k, , i0]) => [k, i0.value])) } }); aviso("Premissas salvas.", "ok"); navegar(); } catch (er) { aviso(er.message, "erro"); b.disabled = false; } }, "btn-secundario"));
+    }
+    blocos.push(prem);
+    trocar(corpo, ...blocos);
+  }
+
   // ----- Resumo ao abrir ("desde o seu último acesso") e painel executivo — uma leitura de todos os módulos.
   async function blocoResumoExecutivo(caixa, vivo) {
     const b = await org("briefing");
@@ -3628,7 +3668,7 @@ Botão só com texto = resposta.` })),
     chatbot: "chatbot", temporada: "temporada", estudio: "marketing", midias: "marketing", calendario: "marketing", aprovacoes: "marketing", marcas: "marketing", instagram: "marketing", facebook: "marketing", google: "marketing", social: "marketing", denia: "voz"
   };
   window.DENIA_RECURSOS = window.DENIA_RECURSOS || { chatbot: "Chatbot do WhatsApp com botões e listas", chatbot_ia: "IA no chatbot", ia_completa: "IA completa de atendimento (atende como uma pessoa, com memória)", marketing: "Instagram, Facebook e Google: posts, artes, comentários e avaliações", voz: "DENIA por voz, ao vivo", multiempresa: "Várias empresas, marcas e unidades", temporada: "Locação por temporada" };
-  const ROTAS_LIVRES = ["plano", "conta", "equipe", "auditoria", "empresas", "contatos", "painel", "integracoes", "consumo", "problemas", "relatorios", "rotina", "ajuda", "financeiro", "admin", "apresentacao", "os", "dre"];
+  const ROTAS_LIVRES = ["impacto", "plano", "conta", "equipe", "auditoria", "empresas", "contatos", "painel", "integracoes", "consumo", "problemas", "relatorios", "rotina", "ajuda", "financeiro", "admin", "apresentacao", "os", "dre"];
   const acessoAtual = () => (estado.org && estado.org.acesso) || { liberado: true, recursos: [], status: "?" };
   const temRecurso = r => !r || estado.eu.usuario.super_admin || (acessoAtual().liberado && (acessoAtual().recursos || []).includes(r));
   const NOME_STATUS_PLANO = { TESTE: "Teste grátis", ATIVO: "Ativo", ATRASADO: "Pagamento pendente", CANCELADO: "Cancelado (usa até o fim do período)", CORTESIA: "Cortesia — acesso total", BLOQUEADO: "Bloqueado", TESTE_ACABOU: "Teste encerrado" };

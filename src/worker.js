@@ -35,10 +35,11 @@ import { DDL_ZAP, webhookZap, rotasZap, webhookTelegram, segredoTelegram, tokenT
 import { publicoCelular, comandoEquipeZap } from "./agendaequipe.js";
 import { rotasOS, osDoCron } from "./ordens.js";
 import { montarBriefing } from "./briefing.js";
+import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.53.0";
+const VERSAO = "3.54.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -1145,6 +1146,25 @@ async function apiOrg(request, env, sessao, orgId, resto, ctx) {
   if (resto === "problemas" || resto.startsWith("problemas/")) {
     // Empresa com a IA da Central ligada: os avisos não urgentes dela (que não vão ao Telegram) entram aqui.
     return (await rotasProblemas(request, env, orgId, papel, resto, pode(papel, "AGENTE"), sessao.usuario.email, avisosCentralDe(env, orgId))) || json({ erro: "Rota não encontrada." }, 404);
+  }
+  // DENIA Impact: o que a DENIA fez sozinha (comprovado) e quanto tempo/dinheiro isso representa (estimativa).
+  if (resto === "impacto" && metodo === "GET") {
+    if (!pode(papel, "AGENTE") && papel !== "CONTADOR") return json({ erro: "Sem permissão." }, 403);
+    const t = agora(env), q = new URL(request.url).searchParams;
+    const o = await env.DB.prepare("SELECT * FROM plt_organizacoes WHERE id=?").bind(orgId).first();
+    const ps = (await lerPlanos(env)).planos, ac = acessoDa(o, t, ps);
+    const plano = ac && !ac.cortesia && ps[ac.plano] ? { nome: ps[ac.plano].nome, mensal: ps[ac.plano].mensal } : null;
+    const r = await impactoDoPeriodo(env, { orgId, dias: q.get("dias"), agoraMs: t, engine: (await conexaoDa(env, orgId).catch(() => null)) ? kitEngine(env).engine : null, plano });
+    if (!pode(papel, "ADMIN")) { r.estimativa.plano = null; r.estimativa.retorno = null; } // preço do plano: só o dono e os administradores
+    return json({ ...r, moeda: (await env.DB.prepare("SELECT moeda FROM fin_config WHERE org_id=?").bind(orgId).first().catch(() => null))?.moeda || "BRL", pode_configurar: pode(papel, "ADMIN") });
+  }
+  if (resto === "impacto/config" && metodo === "PUT") {
+    if (!pode(papel, "ADMIN")) return json({ erro: "Só o dono e os administradores mudam as premissas." }, 403);
+    const { corpo, erro } = await lerCorpo(request); if (erro) return erro;
+    const r = await salvarConfigImpacto(env, orgId, corpo || {});
+    if (r.erro) return json({ erro: r.erro }, 400);
+    await auditar(env, request, sessao, orgId, "IMPACTO", "Atualizou o custo da hora e as premissas do DENIA Impact");
+    return json(r);
   }
   // Resumo ao abrir ("desde o seu último acesso") e painel executivo: uma leitura de todos os módulos.
   if (resto === "briefing" && metodo === "GET") {
