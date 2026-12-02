@@ -783,6 +783,34 @@ async function respostaPosVenda(z, texto) {
   return false;
 }
 
+// Quem fala com este número está na agenda (equipe ou contato) de alguma empresa que usa este número?
+async function pessoaDaAgenda(env, contaOrg, tel) {
+  const tels = variantesTel(tel); if (!tels.length) return false;
+  const marcas = tels.map(() => "?").join(",");
+  const r = await env.DB.prepare(`SELECT 1 FROM (SELECT org_id FROM adm_pessoas WHERE ativo=1 AND telefone IN (${marcas}) UNION SELECT org_id FROM adm_contatos WHERE ativo=1 AND telefone IN (${marcas})) x
+    JOIN adm_config c ON c.org_id=x.org_id AND COALESCE(c.zap_agenda,0)=1 WHERE COALESCE(c.zap_org_id, x.org_id)=? LIMIT 1`).bind(...tels, ...tels, contaOrg).first().catch(() => null);
+  return Boolean(r);
+}
+// Baixa o áudio na Meta e transcreve (OpenAI). Só para a agenda: o atendimento de clientes segue como antes.
+async function transcreverAudioZap(z, mediaId) {
+  const token = await tokenDa(z);
+  const info = await (await fetch(`${GRAPH}/${encodeURIComponent(mediaId)}`, { headers: { authorization: "Bearer " + token }, signal: AbortSignal.timeout(15000) })).json();
+  if (!info?.url) throw new Error("a Meta não entregou o áudio");
+  const r = await fetch(info.url, { headers: { authorization: "Bearer " + token }, signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error("download do áudio: " + r.status);
+  const buf = await r.arrayBuffer();
+  if (buf.byteLength > 20 * 1024 * 1024) throw new Error("áudio grande demais");
+  const mime = String(info.mime_type || "audio/ogg").split(";")[0];
+  const f = new FormData();
+  f.append("model", String(z.env.OPENAI_TRANSCRIPTION_MODEL || "gpt-4o-mini-transcribe")); f.append("language", "pt");
+  f.append("file", new Blob([buf], { type: mime }), "audio." + (mime.split("/")[1] || "ogg").replace("mpeg", "mp3"));
+  const envIA = await z.k.comIA(z.env, z.org);
+  const d = await z.k.openai(envIA, "audio/transcriptions", f, { timeout: 45000 });
+  const t = String(d?.text || "").trim();
+  if (!t) throw new Error("áudio sem fala");
+  return t.slice(0, 600);
+}
+
 async function receberMensagem(env, k, conta, msg, nome) {
   const tel = digitos(msg.from);
   const wamid = String(msg.id || "");
@@ -818,6 +846,11 @@ async function receberMensagem(env, k, conta, msg, nome) {
         : `💬 *${quem}* (${tel}): "${semMarkdown(cortar(e.rotulo, 900))}"\n🕒 ${quando}${pausado}`;
       await telegram(z, txt, tel, !nova, true).catch(() => false);
     }
+  }
+  // Áudio de alguém da agenda (equipe ou contato cadastrado): a DENIA ouve e transcreve — "DENIA, marca reunião amanhã às 10".
+  if (msg.type === "audio" && msg.audio?.id && !e.texto && await pessoaDaAgenda(env, z.org, tel)) {
+    try { e.texto = "[Áudio transcrito] " + await transcreverAudioZap(z, msg.audio.id); }
+    catch (err) { console.error("áudio da agenda", err?.message); await enviarTexto(z, "Não consegui ouvir esse áudio agora. Pode mandar de novo ou escrever?", "ROBO").catch(() => { }); return; }
   }
   // Pessoa da equipe (número cadastrado na Administração): comandos da agenda — AGENDA, MARCAR, FEITO C12, PAGO P34…
   if (e.texto && !e.acao) {

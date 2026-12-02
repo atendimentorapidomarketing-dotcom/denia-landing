@@ -3720,6 +3720,14 @@ async function processarLote(c, tel, itens) {
   const id = await identificar(c, tel);
   // Pessoa cadastrada na agenda da plataforma (equipe ou contato): AGENDA, MARCAR, FEITO… viram agenda, não atendimento.
   // Profissional com atendimento aberto só vai para a agenda com um comando explícito (senão "amanhã às 10h" dele é resposta ao cliente).
+  // Áudio (sem outra mídia junto): transcreve já, uma vez só — "DENIA, marca reunião amanhã às 10" vira agenda.
+  // Se não for com a agenda, o atendimento segue com o mesmo texto (o áudio seria transcrito de qualquer jeito).
+  if (!opts.apenasRegistrar && c.env.PLATAFORMA && !c.sim && msgs.some(m => m.tipo === "audio" && m.mediaId) && msgs.every(m => !m.mediaId || m.tipo === "audio")) {
+    for (const m of msgs) if (m.tipo === "audio" && m.mediaId) {
+      try { const a = await metaBaixarMidia(c.env, m.mediaId); m.texto = "[Áudio transcrito] " + await transcreverAudio(c, a.buffer, a.mime); m.mediaId = null; }
+      catch (e) { console.warn("áudio", e?.message); }
+    }
+  }
   const textoAg = msgs.map(m => String(m.texto || "").trim()).join(" ");
   const comandoExplicito = /^\s*[/!]?(agenda|hoje|amanh[aã]|semana|pend[eê]ncias?|marcar|agendar|lembrar|lembrete|me lembr|tarefa|anotar|comprar|repor|feito|conclu[ií]d|iniciar|adiar|cancelar|remover|apagar|tirar|desmarcar|pago|paguei|recebido|recebi|contas|empresa|ajuda|menu|comandos)\b/i.test(textoAg);
   const ehProfissionalOcupado = id.papel === "PRESTADOR" && (await consultasAbertasPrestador(c, tel).catch(() => [])).length > 0;
