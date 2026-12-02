@@ -704,6 +704,38 @@ export async function importarCentral(env, orgId, dados, quem, agoraMs) {
     }
     if (await lancar({ tipo: "SAIDA", descricao: c.desc, valor_cent: v, categoria: c.categoria, data: venc, pago, pago_em: dt(c.pagoEm), forma: c.forma, contato: c.fornecedor, obs: c.obs, centro: centroDe(c), chave: `central:conta:${c.id}`, valor_pago_cent: pago && Number(c.valorPago) > 0 ? cents(c.valorPago) : undefined })) n.contas++;
   }
+  // Contas fixas (repetem todo mês, a cada 2 meses…): na Central, cada mês é uma cópia da mesma "série".
+  // Aqui viram uma conta fixa do Financeiro, que cria os próximos meses sozinha; os meses importados ficam ligados a ela.
+  n.fixas = 0;
+  await env.DB.prepare("ALTER TABLE fin_recorrente ADD COLUMN chave_externa TEXT").run().catch(() => { });
+  const FREQ_OK = { mensal: 1, bimestral: 1, trimestral: 1, semestral: 1, anual: 1 };
+  for (const [col, tipo] of [["contas", "SAIDA"], ["receber", "ENTRADA"]]) {
+    const series = new Map();
+    for (const c of lista(dados[col])) {
+      const freq = c.freq || (c.recorrente ? "mensal" : "");
+      if (!FREQ_OK[freq] || c.parcelas || !dt(c.venc)) continue;
+      const k0 = String(c.serie || "_" + c.id);
+      if (!series.has(k0)) series.set(k0, []);
+      series.get(k0).push({ ...c, freq });
+    }
+    for (const [serie, itens] of series) {
+      itens.sort((a, b) => dt(a.venc).localeCompare(dt(b.venc)));
+      const ult = itens[itens.length - 1], prim = itens[0];
+      if (ult.status === "cancelada" || ult.encerrada || ult.ativo === false) continue;
+      const valor = cents(ult.valor) || cents(itens.map(x => x.valor).filter(Boolean).pop());
+      if (!valor || !re(ult.desc)) continue;
+      const chave = `central:serie:${col}:${serie}`;
+      let r = await env.DB.prepare("SELECT id FROM fin_recorrente WHERE org_id=? AND chave_externa=?").bind(orgId, chave).first();
+      if (!r) {
+        r = await env.DB.prepare(`INSERT INTO fin_recorrente(org_id,tipo,descricao,valor_cent,categoria,dia,ativo,ultimo_mes,criado_ms,freq,inicio_mes,forma,contato,centro,chave_externa) VALUES(?,?,?,?,?,?,1,?,?,?,?,?,?,?,?) RETURNING id`)
+          .bind(orgId, tipo, re(ult.desc, 160), valor, re(ult.categoria, 60) || null, Number(dt(ult.venc).slice(8, 10)), dt(ult.venc).slice(0, 7), agoraMs, ult.freq, dt(prim.venc).slice(0, 7),
+            re(ult.forma, 30) || null, re(tipo === "SAIDA" ? ult.fornecedor : ult.pagador, 120) || null, centroDe(ult), chave).first();
+        n.fixas++;
+      }
+      const pref = col === "contas" ? "central:conta:" : "central:rec:";
+      for (const x of itens) await env.DB.prepare("UPDATE fin_lanc SET recorrente_id=? WHERE org_id=? AND chave_externa=? AND recorrente_id IS NULL").bind(r.id, orgId, pref + x.id).run();
+    }
+  }
   for (const m of lista(dados.movimentos)) {
     const v = cents(m.valor), d = dt(m.data); if (!v || !d || m.vinculo || m.ignorado) { n.ignorados++; continue; }
     if (await lancar({ tipo: m.tipo === "entrada" ? "ENTRADA" : "SAIDA", descricao: m.desc, valor_cent: v, categoria: m.categoria, data: d, pago: true, pago_em: d, forma: m.forma, contato: m.quem, obs: m.obs, chave: `central:mov:${m.id}` })) n.movimentos++;
@@ -1092,17 +1124,24 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
   if (area === "lista" && metodo === "GET") {
     const minhas = url.searchParams.get("minhas") ? Number(euP.id || 0) : 0, ate = somarDias(hoje, 14);
     const filtroT = minhas ? " AND (t.responsavel_id=? OR t.responsavel_id IS NULL)" : "", filtroA = minhas ? " AND (a.responsavel_id=? OR a.responsavel_id IS NULL)" : "", am = minhas ? [minhas] : [];
+    // ver: lista (abertos até 14 dias + concluídos hoje), feitas (concluídos dos últimos 90 dias), todas (abertos até 60 dias + concluídos de 30 dias).
+    const ver = ["feitas", "todas"].includes(url.searchParams.get("ver")) ? url.searchParams.get("ver") : "lista";
     const inicioHoje = Date.parse(hoje + "T03:00:00Z");
+    const desdeFeito = ver === "feitas" ? ms - 90 * 86400000 : ver === "todas" ? ms - 30 * 86400000 : inicioHoje;
+    const ateAberto = ver === "todas" ? somarDias(hoje, 60) : ate;
+    // Concluído sem a hora registrada (importado ou antigo): vale a data em que foi feito.
+    const feitoQuando = x => `(${x}.feito=1 AND (COALESCE(${x}.feito_ms,0) >= ? OR (${x}.feito_ms IS NULL AND COALESCE(${x}.feito_em,'') >= ?)))`;
+    const diaDesde = new Date(desdeFeito - 3 * 3600000).toISOString().slice(0, 10);
     const ts = (await env.DB.prepare(`SELECT t.*, COALESCE(NULLIF(u.nome,''), u.email) AS responsavel_nome FROM adm_tarefas t LEFT JOIN plt_usuarios u ON u.id=t.responsavel_id
-      WHERE t.org_id=? AND (t.feito=0 OR t.feito_ms >= ?)${filtroT} ORDER BY t.id LIMIT 600`).bind(orgId, inicioHoje, ...am).all()).results || [];
+      WHERE t.org_id=? AND (${ver === "feitas" ? "0" : "t.feito=0"} OR ${feitoQuando("t")})${filtroT} ORDER BY t.id DESC LIMIT 800`).bind(orgId, desdeFeito, diaDesde, ...am).all()).results || [];
     const cs = (await env.DB.prepare(`SELECT a.*, COALESCE(NULLIF(u.nome,''), u.email) AS responsavel_nome FROM adm_agenda a LEFT JOIN plt_usuarios u ON u.id=a.responsavel_id
-      WHERE a.org_id=? AND ((a.feito=0 AND a.data <= ?) OR (a.feito=1 AND a.feito_ms >= ?))${filtroA} ORDER BY a.data, COALESCE(a.hora,'99:99') LIMIT 600`).bind(orgId, ate, inicioHoje, ...am).all()).results || [];
-    const base = x => ({ id: x.id, titulo: x.titulo, feito: Boolean(x.feito), feito_por: x.feito_por || null, feito_ms: x.feito_ms || null, prioridade: prioridadeValida(x.prioridade), responsavel_nome: x.responsavel_nome || null, obs: x.obs || null, criado_por: x.criado_por || null });
+      WHERE a.org_id=? AND (${ver === "feitas" ? "0" : "(a.feito=0 AND a.data <= ?)"} OR ${feitoQuando("a")})${filtroA} ORDER BY a.data, COALESCE(a.hora,'99:99') LIMIT 800`).bind(orgId, ...(ver === "feitas" ? [] : [ateAberto]), desdeFeito, diaDesde, ...am).all()).results || [];
+    const base = x => ({ id: x.id, titulo: x.titulo, feito: Boolean(x.feito), feito_por: x.feito_por || null, feito_ms: x.feito_ms || (x.feito_em ? Date.parse(x.feito_em + "T15:00:00Z") : null), feito_em: x.feito_em || null, prioridade: prioridadeValida(x.prioridade), responsavel_nome: x.responsavel_nome || null, obs: x.obs || null, criado_por: x.criado_por || null });
     const itens = [
       ...ts.map(t => ({ ...base(t), tipo: "T", data: t.prazo || null, hora: null, checklist: (() => { try { return JSON.parse(t.checklist || "[]"); } catch { return []; } })() })),
       ...cs.map(a => ({ ...base(a), tipo: "C", data: a.data, hora: a.hora || null, local: a.local || null, quem: a.quem || null, google: a.origem === "google" }))
     ];
-    return json({ hoje, agora: ms, eu: euP.id, itens });
+    return json({ hoje, agora: ms, eu: euP.id, ver, itens });
   }
   // ----- Novidades desde o último olhar (quem concluiu, reabriu ou criou): a tela de todos se atualiza sozinha.
   if (area === "novidades" && metodo === "GET") {

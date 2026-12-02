@@ -7985,6 +7985,49 @@ Botão só com texto = resposta.` })),
   }
   const MOEDA_LOCALE = { BRL: "pt-BR", USD: "en-US", EUR: "de-DE", GBP: "en-GB", ARS: "es-AR", CLP: "es-CL", MXN: "es-MX", COP: "es-CO", PEN: "es-PE", UYU: "es-UY", PYG: "es-PY" };
   const dinheiroFin = (cent, moeda = "BRL") => new Intl.NumberFormat(MOEDA_LOCALE[moeda] || LOCALE, { style: "currency", currency: moeda || "BRL" }).format((Number(cent) || 0) / 100);
+  // Gráficos do financeiro: previsto x realizado do mês, comparação com o mês anterior e a média, e 12 meses.
+  function graficosFin(r, moeda) {
+    const din = c => dinheiroFin(c, moeda), t = r.totais, p = r.previsto, G = window.DeniaGraficos;
+    const seta = (v, bomSubir) => {
+      if (v === null || v === undefined) return h("span", { class: "sub", text: "sem base" });
+      const sobe = v > 0, bom = v === 0 ? null : sobe === bomSubir;
+      return h("span", { class: bom === null ? "sub" : bom ? "fin-mais" : "fin-menos", text: `${sobe ? "▲" : v < 0 ? "▼" : "="} ${String(Math.abs(v)).replace(".", ",")}%` });
+    };
+    const linhaComp = (rotulo, atual, v1, v3, bomSubir) => h("tr", {}, h("td", { text: rotulo }), h("td", { class: "fin-num", text: din(atual) }), h("td", {}, seta(v1, bomSubir)), h("td", {}, seta(v3, bomSubir)));
+    const comp = h("table", { class: "fin-comp" },
+      h("thead", {}, h("tr", {}, h("th", { text: "" }), h("th", { text: "Este mês" }), h("th", { text: "vs. mês anterior" }), h("th", { text: "vs. média de 3 meses" }))),
+      h("tbody", {},
+        linhaComp("Recebido", t.entradas, r.comparativo.entradas, r.vs_media.entradas, true),
+        linhaComp("Pago", t.saidas, r.comparativo.saidas, r.vs_media.saidas, false),
+        linhaComp("Resultado", t.saldo, r.comparativo.saldo, r.vs_media.saldo, true)));
+    // Alertas de queda/alta em linguagem simples.
+    const alertas = [];
+    const ant = r.serie12[10];
+    if (r.comparativo.entradas !== null && r.comparativo.entradas <= -10) alertas.push(`Queda de ${String(-r.comparativo.entradas).replace(".", ",")}% no que entrou em relação a ${ant.rotulo}.`);
+    if (r.comparativo.saidas !== null && r.comparativo.saidas >= 10) alertas.push(`Os gastos subiram ${String(r.comparativo.saidas).replace(".", ",")}% em relação a ${ant.rotulo}.`);
+    if (p.resultado < 0) alertas.push(`Pelo previsto, o mês fecha no negativo: ${din(p.resultado)}.`);
+    const barra = (rotulo, feito, total, cor, nota) => h("div", { class: "fin-prev" },
+      h("div", { class: "fin-cat-topo" }, h("span", { text: rotulo }), h("strong", { text: `${din(feito)} de ${din(total)}` })),
+      h("div", { class: "fin-cat-barra" }, h("i", { style: `width:${total ? Math.min(100, Math.max(feito ? 2 : 0, 100 * feito / total)) : 0}%;background:${cor}` })),
+      h("small", { class: "sub", text: nota }));
+    const prev = h("div", { style: "display:grid;gap:14px" },
+      barra("Recebido × previsto a receber", t.entradas, p.receber, "var(--verde)", `Falta receber ${din(Math.max(0, p.receber - t.entradas))}${p.fixas_receber ? ` (inclui ${din(p.fixas_receber)} de contas fixas)` : ""}`),
+      barra("Pago × previsto a pagar", t.saidas, p.pagar, "var(--vermelho)", `Falta pagar ${din(Math.max(0, p.pagar - t.saidas))}${p.fixas_pagar ? ` (inclui ${din(p.fixas_pagar)} de contas fixas)` : ""}`),
+      h("div", { class: "fin-cat-topo" }, h("span", { text: "Resultado previsto do mês" }), h("strong", { class: p.resultado < 0 ? "fin-menos" : "fin-mais", text: din(p.resultado) })));
+    const centavos = v => dinheiroFin(Math.round(v * 100), moeda), eixo = G ? G.compacto(moeda) : String;
+    const doze = G ? G.series({ series: [
+      { nome: "Entradas", pontos: r.serie12.map(x => ({ rotulo: x.rotulo, curto: x.rotulo, valor: x.entradas / 100 })) },
+      { nome: "Saídas", pontos: r.serie12.map(x => ({ rotulo: x.rotulo, curto: x.rotulo, valor: x.saidas / 100 })) }], formato: centavos, formatoEixo: eixo, meia: true }) : graficoBarrasFin(r.serie12, moeda);
+    const resultado = G ? G.colunas({ nome: "Resultado", itens: r.serie12.map((x, i) => ({ rotulo: x.rotulo, curto: x.rotulo, valor: x.saldo / 100, destaque: i === 11, extra: i ? (() => { const a = r.serie12[i - 1].saldo; return a ? `${x.saldo >= a ? "▲" : "▼"} ${din(Math.abs(x.saldo - a))} vs. mês anterior` : ""; })() : "" })), formato: centavos }) : null;
+    return h("div", { style: "display:grid;gap:12px;margin-top:12px" },
+      alertas.length ? h("p", { class: "prb-urgente", style: "display:block;margin:0", text: "📉 " + alertas.join(" ") }) : null,
+      h("div", { class: "grade grade-2" },
+        h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 12px", text: "Previsto × realizado do mês" }), prev),
+        h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 8px", text: "Comparação com meses anteriores" }), h("div", { style: "overflow-x:auto" }, comp),
+          h("p", { class: "sub", style: "margin:8px 0 0", text: `Média dos 3 meses anteriores: entrou ${din(r.media3.entradas)}, saiu ${din(r.media3.saidas)}.` }))),
+      h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 8px", text: "Entradas e saídas — últimos 12 meses" }), doze),
+      resultado ? h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 4px", text: "Resultado de cada mês (lucro ou prejuízo)" }), h("p", { class: "sub", style: "margin:0 0 8px", text: "Colunas abaixo de zero são meses em que saiu mais do que entrou." }), resultado) : null);
+  }
   const pctFin = v => v === null || v === undefined ? "sem comparação" : `${v > 0 ? "+" : ""}${String(v).replace(".", ",")}% vs. mês anterior`;
 
   // Formas de pagamento: uma só ou várias (parte Pix, parte dinheiro, parte cartão…), cada parte na sua conta.
@@ -8213,8 +8256,9 @@ Botão só com texto = resposta.` })),
       metrica("Resultado", din(t.saldo), t.margem !== null ? `Margem de ${String(t.margem).replace(".", ",")}%` : "Sem entradas no mês"),
       metrica(mes > mesAtualLocal() ? "Previsto" : "Em aberto", din(t.a_receber - t.a_pagar), `A receber ${din(t.a_receber)} · a pagar ${din(t.a_pagar)}`)));
     const saidas = r.categorias.filter(c => c.tipo === "SAIDA"), maxC = Math.max(1, ...saidas.map(c => c.valor_cent));
+    if (r.serie12 && r.previsto) blocos.push(graficosFin(r, moeda));
     blocos.push(h("div", { class: "grade grade-2", style: "margin-top:12px" },
-      h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 8px", text: "Últimos 6 meses" }), graficoBarrasFin(r.serie, moeda)),
+      r.serie12 ? null : h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 8px", text: "Últimos 6 meses" }), graficoBarrasFin(r.serie, moeda)),
       h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 8px", text: "Para onde foi o dinheiro" }),
         saidas.length ? h("ul", { class: "fin-cats" }, saidas.slice(0, 8).map(c => {
           const orc = (r.orcamento || []).find(o => o.tipo === "SAIDA" && o.categoria === c.categoria);
@@ -8852,21 +8896,26 @@ Botão só com texto = resposta.` })),
   // concluiu e quando, e a tela de quem estiver na mesma empresa se atualiza sozinha (vigiarEquipe).
   async function admTarefas(el, vivo) {
     const ver = admEstado.verTarefas = admEstado.verTarefas || "lista";
-    if (ver !== "lista") return admTarefasCompleta(el, vivo);
-    const r = await adm(`lista${admEstado.tarefasMinhas ? "?minhas=1" : ""}`);
+    if (!["lista", "feitas", "todas"].includes(ver)) admEstado.verTarefas = "lista";
+    const r = await adm(`lista?ver=${admEstado.verTarefas}${admEstado.tarefasMinhas ? "&minhas=1" : ""}`);
     if (!vivo()) return;
     vigiarEquipe(r.agora);
     const hoje = r.hoje, amanha = new Date(Date.parse(hoje + "T12:00:00Z") + 86400000).toISOString().slice(0, 10);
     const peso = { EXTREMA: 0, ALTA: 1, NORMAL: 2, BAIXA: 3 };
     const ordem = (a, b) => String(a.data || "9999").localeCompare(String(b.data || "9999")) || String(a.hora || "99").localeCompare(String(b.hora || "99")) || peso[a.prioridade] - peso[b.prioridade] || a.id - b.id;
     const abertos = r.itens.filter(x => !x.feito).sort(ordem), feitos = r.itens.filter(x => x.feito).sort((a, b) => (b.feito_ms || 0) - (a.feito_ms || 0));
-    const grupos = [
+    const ontem = new Date(Date.parse(hoje + "T12:00:00Z") - 86400000).toISOString().slice(0, 10);
+    const diaFeito = x => x.feito_ms ? new Date(x.feito_ms - 3 * 3600000).toISOString().slice(0, 10) : (x.feito_em || "");
+    const nomeDiaFeito = d => d === hoje ? "Concluídas hoje" : d === ontem ? "Concluídas ontem" : `Concluídas em ${dataCurtaFin(d)}`;
+    const gruposFeitos = [...new Set(feitos.map(diaFeito))].map(d => [nomeDiaFeito(d), feitos.filter(x => diaFeito(x) === d), "feitos"]);
+    const grupos = ver === "feitas" ? gruposFeitos : [
       ["Atrasadas", abertos.filter(x => x.data && x.data < hoje), "atrasado"],
       ["Hoje", abertos.filter(x => x.data === hoje), "hoje"],
       ["Amanhã", abertos.filter(x => x.data === amanha), ""],
       ["Próximos dias", abertos.filter(x => x.data && x.data > amanha), ""],
       ["Sem prazo", abertos.filter(x => !x.data), ""]
     ];
+    const feitosNoFim = ver === "lista" ? feitos.filter(x => diaFeito(x) === hoje) : ver === "todas" ? feitos : [];
     const hora = ms0 => new Date(ms0).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
     const quandoFoi = ms0 => { const d = new Date(ms0); return d.toDateString() === new Date().toDateString() ? `às ${hora(ms0)}` : horaMs(ms0); };
     async function marcar(x, li) {
@@ -8896,16 +8945,16 @@ Botão só com texto = resposta.` })),
       return li;
     };
     const chip = (v, n) => h("button", { type: "button", class: "aba" + (ver === v ? " ativo" : ""), "aria-pressed": ver === v ? "true" : "false", onclick: () => { admEstado.verTarefas = v; navegar(); } }, n);
-    const vazios = abertos.length === 0;
+    const vazios = ver === "feitas" ? feitos.length === 0 : abertos.length === 0;
     trocar(el, cabeca("Tarefas e compromissos", "Toque na bolinha para concluir. Todo mundo da empresa vê na hora quem concluiu e quando.", botao("+ Tarefa", () => editarTarefa(null), "btn-primario")),
       escreverCompromisso(() => recarregarAdm(), { tarefa: true }),
-      h("div", { class: "fin-mes" }, h("div", { class: "abas abas-chips", role: "group" }, chip("lista", "Lista"), chip("feitas", "Concluídas"), chip("todas", "Todas as tarefas")),
+      h("div", { class: "fin-mes" }, h("div", { class: "abas abas-chips", role: "group" }, chip("lista", "Lista"), chip("feitas", "Concluídas"), chip("todas", "Todas")),
         h("label", { class: "fin-check" }, h("input", { type: "checkbox", checked: Boolean(admEstado.tarefasMinhas), onchange: e => { admEstado.tarefasMinhas = e.target.checked; navegar(); } }), " Só as minhas"),
         h("span", { class: "todo-aovivo", title: "A lista se atualiza sozinha quando alguém conclui" }, h("i"), " ao vivo")),
       h("section", { class: "cartao vidro todo" },
-        vazios ? vazio("Tudo em dia 🎉", "Nada pendente. Escreva acima para criar uma tarefa: pedir orçamento da pintura até sexta.") : null,
+        vazios ? (ver === "feitas" ? vazio("Nada concluído nos últimos 90 dias", "Toque na bolinha de uma tarefa ou compromisso para concluir.") : vazio("Tudo em dia 🎉", "Nada pendente. Escreva acima para criar uma tarefa: pedir orçamento da pintura até sexta.")) : null,
         ...grupos.filter(([, l]) => l.length).map(([nome, l, cls]) => h("div", { class: "todo-grupo " + cls }, h("h3", { class: "todo-cab" }, nome, h("span", { class: "todo-n", text: String(l.length) })), h("ul", { class: "todo-lista" }, l.map(linha)))),
-        feitos.length ? h("details", { class: "todo-grupo todo-feitos", open: true }, h("summary", { class: "todo-cab" }, "Concluídas hoje", h("span", { class: "todo-n", text: String(feitos.length) })), h("ul", { class: "todo-lista" }, feitos.map(linha))) : null));
+        feitosNoFim.length ? h("details", { class: "todo-grupo todo-feitos", open: ver === "lista" }, h("summary", { class: "todo-cab" }, ver === "lista" ? "Concluídas hoje" : "Concluídas (últimos 30 dias)", h("span", { class: "todo-n", text: String(feitosNoFim.length) })), h("ul", { class: "todo-lista" }, feitosNoFim.map(linha))) : null));
   }
 
   // Ao vivo: a cada 10 s, olha o que os outros da empresa concluíram, reabriram ou criaram, avisa e atualiza a tela.
@@ -8978,6 +9027,27 @@ Botão só com texto = resposta.` })),
   }
 
   // ----- WhatsApp e celular: agenda do dia, lembretes e comandos pelo WhatsApp da empresa; alarmes no iPhone.
+  // "Está tudo configurado?": o caminho para a DENIA funcionar como secretária (nada esquecido, lista toda manhã).
+  async function checklistSecretaria({ admin, pes, cel, zap, zapLigado, numeroEnvia }) {
+    const [g, inscr] = await Promise.all([admin ? adm("gagenda").catch(() => null) : Promise.resolve(null), inscricaoAtual().catch(() => null)]);
+    const eu = (pes.pessoas || []).find(p0 => p0.usuario_id === pes.eu) || {};
+    const hora = zap && zap.config && zap.config.hora_resumo;
+    const itens = [
+      admin ? [Boolean(g && g.conectado), "Google Agenda conectado", g && g.conectado ? `Sincronizando com ${g.email || "a sua conta Google"} nos dois sentidos.` : "Ajustes → Google Agenda → Conectar. O que você marca no Google aparece aqui e vice-versa (e no iPhone, se a conta Google estiver em Ajustes → Calendário → Contas).", "#/admin/ajustes"] : null,
+      admin ? [zapLigado, "Agenda pelo WhatsApp ligada", zapLigado ? `Lista do dia às ${hora || "07:00"}, lembretes antes de cada compromisso e aviso de contas.` : "Ligue no botão logo abaixo.", null] : null,
+      admin ? [Boolean(numeroEnvia), "Número que envia as mensagens", numeroEnvia ? `Sai do número ${numeroEnvia}. Para a DENIA ter um número só dela, conecte um chip próprio numa empresa separada (ex.: “DENIA Secretária”) e escolha essa empresa em “WhatsApp da empresa que envia”, logo abaixo.` : "Escolha em “WhatsApp da empresa que envia”, logo abaixo, qual WhatsApp conectado manda as mensagens.", null] : null,
+      [Boolean(eu.telefone && eu.zap_manha), "Seu WhatsApp cadastrado para receber a lista da manhã", eu.telefone ? (eu.zap_manha ? "Você recebe a lista do dia e pode responder AGENDA, FEITO, MARCAR… ou mandar áudio." : "Marque “Lista do dia” no seu cadastro abaixo.") : "Cadastre o seu número em “Meu WhatsApp”, abaixo. Responda a mensagem da DENIA uma vez por dia para manter a janela de 24 horas aberta (fora dela, vai o resumo por modelo aprovado).", null],
+      [Boolean(cel && cel.ativo), "Alarmes no celular", cel && cel.ativo ? `Link criado${cel.usado_ms ? " e já usado pelo celular" : ""}. No iPhone: assine o calendário e instale o atalho (passo a passo em “Alarmes no meu celular”).` : "Em “Alarmes no meu celular”, abaixo, crie o link e siga o passo a passo do iPhone ou do Android.", null],
+      [Boolean(inscr), "Notificações neste aparelho", inscr ? "Este aparelho recebe os avisos da DENIA (inclusive quando alguém conclui uma tarefa)." : "Toque em “Ativar notificações” (no iPhone, primeiro adicione a DENIA à Tela de Início pelo Safari).", null],
+    ].filter(Boolean);
+    const feitos = itens.filter(x => x[0]).length;
+    return h("section", { class: "cartao vidro", style: "margin-top:12px" },
+      h("h3", { style: "margin:0 0 4px", text: `Sua secretária está pronta? ${feitos} de ${itens.length}` }),
+      h("p", { class: "sub", style: "margin:0 0 10px", text: "Com tudo marcado, toda manhã chega no WhatsApp a lista do dia (compromissos, tarefas e contas), o celular toca antes de cada compromisso e o que for concluído sai da lista." }),
+      h("ul", { class: "checklist-sec" }, itens.map(([ok, tit, txt, link]) => h("li", { class: ok ? "ok" : "" },
+        h("span", { class: "checklist-bola", "aria-hidden": "true", text: ok ? "✓" : "" }),
+        h("div", {}, h("strong", { text: tit }), h("p", { class: "sub", style: "margin:2px 0 0", text: txt }), !ok && link ? h("a", { href: link, class: "btn btn-secundario btn-pequeno", style: "margin-top:6px;display:inline-flex", text: "Abrir" }) : null)))));
+  }
   async function admAvisos(el, vivo) {
     const admin = pode("ADMIN");
     const [pes, cel, zap, cts] = await Promise.all([adm("pessoas"), adm("celular"), admin ? adm("zap").catch(e => ({ erro: e.message })) : Promise.resolve(null), adm("contatos").catch(() => ({ contatos: [] }))]);
@@ -8991,6 +9061,7 @@ Botão só com texto = resposta.` })),
     const blocos = [alertaTarefas, cabeca("WhatsApp e celular", "A lista do dia, os lembretes e as pendências chegam pelo WhatsApp que a empresa já usa — e pelo mesmo número quem recebe consulta e conclui. No iPhone, alarmes de verdade pelo app Atalhos.")];
     // Interruptor geral: a agenda só vai pelo WhatsApp se a empresa ligar (padrão: desligada).
     const zapLigado = Boolean(zap && !zap.erro && zap.config && zap.config.zap_agenda);
+    blocos.push(await checklistSecretaria({ admin, pes, cel, zap, zapLigado, numeroEnvia }));
     blocos.push(h("section", { class: "cartao vidro", style: "margin-top:12px" + (zapLigado ? "" : ";border-color:var(--borda-forte)") },
       h("h3", { style: "margin:0 0 6px", text: zapLigado ? "📲 Agenda pelo WhatsApp: LIGADA" : "📵 Agenda pelo WhatsApp: DESLIGADA" }),
       h("p", { class: "sub", style: "margin:0 0 8px", text: zapLigado ? "A lista da manhã, os lembretes e os avisos da agenda saem pelo WhatsApp para quem está cadastrado abaixo, e quem está cadastrado pode mandar comandos (AGENDA, MARCAR…) para o número." : "Nenhuma mensagem da agenda sai pelo WhatsApp (nem lista da manhã, nem lembretes) e as mensagens para o número não viram comandos da agenda. Os alarmes no app da DENIA e os e-mails continuam." }),
@@ -9437,7 +9508,7 @@ Botão só com texto = resposta.` })),
       if (f.size > 2_800_000) return aviso("Arquivo grande demais (máximo 2,8 MB).", "erro");
       let dados; try { dados = JSON.parse(await f.text()); } catch { return aviso("Este arquivo não é um .json válido.", "erro"); }
       try { const x = await adm("importar", { metodo: "POST", corpo: { dados: dados.dados || dados } });
-        await modal({ titulo: "Importação concluída", soInformar: true, conteudo: [`Locatários: ${x.locatarios} · Cobranças: ${x.cobrancas} · Contas a pagar: ${x.contas} · Recebimentos: ${x.recebimentos} · Movimentos: ${x.movimentos}`, `Obrigações: ${x.rotinas} · Serviços: ${x.servicos} · Agenda: ${x.agenda} · Documentos: ${x.documentos} · Depósitos/entregas de dinheiro: ${x.transferencias}`, x.ignorados ? `${x.ignorados} registro(s) ignorado(s) (isentos ou sem data/valor).` : "Nada ficou de fora.", "Pode importar o mesmo arquivo de novo: nada é duplicado."] }); }
+        await modal({ titulo: "Importação concluída", soInformar: true, conteudo: [`Locatários: ${x.locatarios} · Cobranças: ${x.cobrancas} · Contas a pagar: ${x.contas} · Contas fixas: ${x.fixas || 0} · Recebimentos: ${x.recebimentos} · Movimentos: ${x.movimentos}`, `Obrigações: ${x.rotinas} · Serviços: ${x.servicos} · Agenda: ${x.agenda} · Documentos: ${x.documentos} · Depósitos/entregas de dinheiro: ${x.transferencias}`, x.ignorados ? `${x.ignorados} registro(s) ignorado(s) (isentos ou sem data/valor).` : "Nada ficou de fora.", "Pode importar o mesmo arquivo de novo: nada é duplicado."] }); }
       catch (e) { aviso(e.message, "erro"); }
     } });
     trocar(el, cabeca("Ajustes e importação", "Como a administração funciona nesta empresa."),

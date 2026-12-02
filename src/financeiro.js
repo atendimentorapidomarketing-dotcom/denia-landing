@@ -209,7 +209,26 @@ export async function resumoDoMes(env, orgId, mes, agoraMs) {
   const variacao = (a, b) => b ? Math.round(1000 * (a - b) / Math.abs(b)) / 10 : null;
   const comparativo = { entradas: variacao(t.entradas, ant.entradas), saidas: variacao(t.saidas, ant.saidas), saldo: variacao(t.saldo, ant.saldo) };
   const proximas = (await env.DB.prepare("SELECT * FROM fin_lanc WHERE org_id=? AND pago=0 AND COALESCE(fora_conta,0)=0 AND data <= date(?, '+15 day') ORDER BY data LIMIT 30").bind(orgId, hoje).all()).results || [];
-  return { mes, nome: nomeMes(mes), totais: t, categorias, serie, comparativo, lancamentos: lanc.length, proximas, hoje };
+  // Últimos 12 meses para os gráficos (queda, alta e comparação com a média).
+  const ini12 = somarMes(mes, -11) + "-01";
+  const s12 = (await env.DB.prepare("SELECT substr(COALESCE(pago_em,data),1,7) AS mes, tipo, SUM(COALESCE(valor_pago_cent,valor_cent)) AS v FROM fin_lanc WHERE org_id=? AND pago=1 AND COALESCE(fora_conta,0)=0 AND COALESCE(pago_em,data) BETWEEN ? AND ? GROUP BY 1,2").bind(orgId, ini12, ate).all()).results || [];
+  const serie12 = [];
+  for (let i = -11; i <= 0; i++) {
+    const m = somarMes(mes, i);
+    const e = s12.find(x => x.mes === m && x.tipo === "ENTRADA")?.v || 0, s = s12.find(x => x.mes === m && x.tipo === "SAIDA")?.v || 0;
+    serie12.push({ mes: m, rotulo: NOMES_MES[Number(m.slice(5)) - 1] + "/" + m.slice(2, 4), entradas: e, saidas: s, saldo: e - s });
+  }
+  const tres = serie12.slice(-4, -1), media = k => Math.round(tres.reduce((a, x) => a + x[k], 0) / 3);
+  const media3 = { entradas: media("entradas"), saidas: media("saidas"), saldo: media("saldo") };
+  const vsMedia = { entradas: variacao(t.entradas, media3.entradas), saidas: variacao(t.saidas, media3.saidas), saldo: variacao(t.saldo, media3.saldo) };
+  // Previsto do mês: o que já entrou/saiu + o que está em aberto + as contas fixas que ainda vão ser geradas.
+  let fixasE = 0, fixasS = 0;
+  try { for (const p of await previstosDoMes(env, orgId, mes)) { if (p.tipo === "ENTRADA") fixasE += p.valor_cent; else fixasS += p.valor_cent; } } catch { /* sem contas fixas */ }
+  const previsto = {
+    receber: t.entradas + t.a_receber + fixasE, pagar: t.saidas + t.a_pagar + fixasS, fixas_receber: fixasE, fixas_pagar: fixasS,
+    resultado: (t.entradas + t.a_receber + fixasE) - (t.saidas + t.a_pagar + fixasS),
+  };
+  return { mes, nome: nomeMes(mes), totais: t, categorias, serie, serie12, media3, vs_media: vsMedia, previsto, comparativo, lancamentos: lanc.length, proximas, hoje };
 }
 
 // Recorrentes: cria a conta de cada ocorrência uma vez só (aluguel, internet, salário...).
@@ -239,6 +258,7 @@ export async function gerarRecorrentes(env, orgId, mes, agoraMs) {
     if (r.ultimo_mes && mesValido(r.ultimo_mes)) for (let m = somarMes(r.ultimo_mes, 1); m < mes && meses.length < 12; m = somarMes(m, 1)) meses.push(m);
     meses.push(mes);
     for (const data of meses.flatMap(m => ocorrencias(r, m))) {
+      if (r.freq !== "semanal" && await env.DB.prepare("SELECT 1 FROM fin_lanc WHERE org_id=? AND recorrente_id=? AND substr(data,1,7)=?").bind(orgId, r.id, data.slice(0, 7)).first()) continue;
       const x = await env.DB.prepare(`INSERT OR IGNORE INTO fin_lanc(org_id,tipo,descricao,valor_cent,categoria,data,pago,recorrente_id,origem,chave_externa,criado_por,criado_ms,forma,contato,centro,conta_id)
         VALUES(?,?,?,?,?,?,0,?,'recorrente',?,'DENIA',?,?,?,?,?)`).bind(orgId, r.tipo, r.descricao, r.valor_cent, r.categoria, data, r.id, chaveRec(r, data), agoraMs, r.forma || null, r.contato || null, r.centro || null, r.conta_id || null).run();
       if (x.meta?.changes) n++;
@@ -253,7 +273,8 @@ export async function previstosDoMes(env, orgId, mes) {
   const out = [];
   const rs = (await env.DB.prepare("SELECT * FROM fin_recorrente WHERE org_id=? AND ativo=1").bind(orgId).all()).results || [];
   for (const r of rs) for (const data of ocorrencias(r, mes)) {
-    const ja = await env.DB.prepare("SELECT 1 FROM fin_lanc WHERE org_id=? AND chave_externa=?").bind(orgId, chaveRec(r, data)).first();
+    // Já existe neste mês (criada pela DENIA ou trazida de outro sistema e ligada à conta fixa)?
+    const ja = await env.DB.prepare("SELECT 1 FROM fin_lanc WHERE org_id=? AND (chave_externa=? OR (recorrente_id=? AND substr(data,1,7)=?))").bind(orgId, chaveRec(r, data), r.id, data.slice(0, 7)).first();
     if (!ja) out.push({ id: null, previsto: true, origem: "recorrente", recorrente_id: r.id, tipo: r.tipo, descricao: r.descricao, valor_cent: r.valor_cent, categoria: r.categoria, data, pago: 0, contato: r.contato || null, forma: r.forma || null });
   }
   try {
