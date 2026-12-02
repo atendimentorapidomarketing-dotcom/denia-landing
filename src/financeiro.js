@@ -782,7 +782,14 @@ export async function rotasFinanceiro(request, env, k, orgId, papel, resto) {
     return json({ itens, por_mes: { ganhos: somaM("ENTRADA"), gastos: somaM("SAIDA"), saldo: somaM("ENTRADA") - somaM("SAIDA") } });
   }
   if (partes[0] === "recorrentes") {
-    if (metodo === "GET" && !partes[1]) return json({ recorrentes: (await env.DB.prepare("SELECT * FROM fin_recorrente WHERE org_id=? ORDER BY ativo DESC, tipo, descricao").bind(orgId).all()).results || [] });
+    if (metodo === "GET" && !partes[1]) {
+      // Cadastro das contas fixas: cada uma com quantos lançamentos já gerou, o último e o próximo em aberto.
+      const rs = (await env.DB.prepare(`SELECT r.*, (SELECT COUNT(*) FROM fin_lanc l WHERE l.org_id=r.org_id AND l.recorrente_id=r.id) AS lancados,
+        (SELECT MAX(COALESCE(l.pago_em,l.data)) FROM fin_lanc l WHERE l.org_id=r.org_id AND l.recorrente_id=r.id AND l.pago=1) AS ultimo_pago,
+        (SELECT MIN(l.data) FROM fin_lanc l WHERE l.org_id=r.org_id AND l.recorrente_id=r.id AND l.pago=0) AS proximo_aberto
+        FROM fin_recorrente r WHERE r.org_id=? ORDER BY r.ativo DESC, r.tipo DESC, r.descricao`).bind(orgId).all()).results || [];
+      return json({ recorrentes: rs, frequencias: FREQUENCIAS });
+    }
     if (metodo === "POST" && !partes[1]) {
       const { corpo, erro } = await lerCorpo(request); if (erro) return erro;
       const v = validar({ ...corpo, data: hoje }); if (typeof v === "string") return json({ erro: v }, 400);
@@ -810,9 +817,22 @@ export async function rotasFinanceiro(request, env, k, orgId, papel, resto) {
         if (typeof v === "string") return json({ erro: v }, 400);
         const dia = Math.min(Math.max(1, Number(corpo.dia) || atual.dia || 5), 31);
         await env.DB.prepare("UPDATE fin_recorrente SET descricao=?, valor_cent=?, categoria=?, contato=?, dia=?, ate_mes=?, ativo=1 WHERE id=?").bind(v.descricao, v.valor_cent, v.categoria, v.contato, dia, mesValido(corpo.ate_mes) ? corpo.ate_mes : null, id).run();
+        if (FREQUENCIAS[corpo.frequencia]) await env.DB.prepare("UPDATE fin_recorrente SET freq=? WHERE id=?").bind(corpo.frequencia, id).run();
+        if (corpo.dia_semana !== undefined && corpo.dia_semana !== "" && Number.isInteger(Number(corpo.dia_semana))) await env.DB.prepare("UPDATE fin_recorrente SET dia_semana=? WHERE id=?").bind(Math.min(6, Math.max(0, Number(corpo.dia_semana))), id).run();
+        if (corpo.forma !== undefined) await env.DB.prepare("UPDATE fin_recorrente SET forma=? WHERE id=?").bind(re(corpo.forma, 40) || null, id).run();
+        // Contas em aberto que ainda vão vencer seguem o novo valor (as pagas e as vencidas não mudam).
+        if (corpo.atualizar_abertas) await env.DB.prepare("UPDATE fin_lanc SET valor_cent=?, descricao=?, categoria=? WHERE org_id=? AND recorrente_id=? AND pago=0 AND data >= ?").bind(v.valor_cent, v.descricao, v.categoria, orgId, id, hoje).run();
         if (!atual.ativo) await pularPausa(id);
         await registrar("editou ganho/gasto fixo", null, { de: { descricao: atual.descricao, valor: atual.valor_cent, dia: atual.dia }, para: { descricao: v.descricao, valor: v.valor_cent, dia } });
         return json({ ok: true });
+      }
+      // Excluir de vez: some do cadastro e das contas futuras em aberto; o que já foi pago (e o que venceu) fica no histórico.
+      if (metodo === "DELETE" && url.searchParams.get("excluir") === "1") {
+        const fut = await env.DB.prepare("DELETE FROM fin_lanc WHERE org_id=? AND recorrente_id=? AND pago=0 AND data >= ?").bind(orgId, id, hoje).run();
+        await env.DB.prepare("UPDATE fin_lanc SET recorrente_id=NULL WHERE org_id=? AND recorrente_id=?").bind(orgId, id).run();
+        await env.DB.prepare("DELETE FROM fin_recorrente WHERE id=? AND org_id=?").bind(id, orgId).run();
+        await registrar("excluiu ganho/gasto fixo", null, { de: { descricao: atual.descricao, valor: atual.valor_cent } });
+        return json({ ok: true, removidas: fut.meta?.changes || 0 });
       }
       const ativo = metodo === "PUT" ? (corpo.ativo ? 1 : 0) : 0;
       await env.DB.prepare("UPDATE fin_recorrente SET ativo=? WHERE id=? AND org_id=?").bind(ativo, id, orgId).run();
