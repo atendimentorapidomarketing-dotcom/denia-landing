@@ -1741,3 +1741,11 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .gx-simulador { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 10px; }
 .gx-simulador label { display: grid; gap: 4px; font-size: 13px; color: var(--texto-2); }
 .gx-simulador-saida p { margin: 6px 0; }
+/* Fundo de escritório desfocado, como numa câmera de verdade */
+.reuniao-fundo { background: #2a2420; overflow: hidden; }
+.reuniao-fundo::after { background: radial-gradient(ellipse at 50% 55%, transparent 40%, rgba(10, 8, 6, .45) 100%); }
+.reuniao-fundo svg, .reuniao-fundo img { position: absolute; inset: -12px; width: calc(100% + 24px); height: calc(100% + 24px); object-fit: cover; filter: blur(7px) saturate(1.05) brightness(.92); }
+.reuniao-fundo.com-foto img { filter: blur(6px) brightness(.9); }
+.reuniao-fundo-acoes { align-items: center; margin: -4px 0 14px; justify-content: center; }
+.reuniao-legenda { bottom: 18px; width: min(44%, 560px); font-size: 15px; }
+@media (max-width: 700px) { .reuniao-legenda { bottom: 84px; width: 90%; } }

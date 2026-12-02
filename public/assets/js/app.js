@@ -11074,6 +11074,67 @@ Botão só com texto = resposta.` })),
     }
   };
 
+  // Fundo da reunião: um escritório (desfocado como numa câmera de verdade) ou a foto do escritório da pessoa,
+  // guardada só neste navegador.
+  const ESCRITORIO_DENIA = `<svg class="escritorio-svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <defs>
+    <linearGradient id="es-parede" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9cfc3"/><stop offset="1" stop-color="#b9ab9b"/></linearGradient>
+    <linearGradient id="es-ceu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9cc6ea"/><stop offset=".6" stop-color="#d8e8f2"/><stop offset="1" stop-color="#f4efe6"/></linearGradient>
+    <radialGradient id="es-luz" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff4d6" stop-opacity=".9"/><stop offset="1" stop-color="#fff4d6" stop-opacity="0"/></radialGradient>
+    <linearGradient id="es-madeira" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8b6142"/><stop offset="1" stop-color="#5e3f2a"/></linearGradient>
+    <linearGradient id="es-chao" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7a6553"/><stop offset="1" stop-color="#4c3d31"/></linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#es-parede)"/>
+  <rect x="980" y="90" width="520" height="560" rx="6" fill="url(#es-ceu)"/>
+  <g fill="#9fb3c4" opacity=".75">
+    <rect x="1000" y="380" width="70" height="270"/><rect x="1080" y="300" width="90" height="350"/><rect x="1185" y="420" width="60" height="230"/>
+    <rect x="1260" y="250" width="110" height="400"/><rect x="1385" y="360" width="95" height="290"/>
+  </g>
+  <g fill="#e9e4dc"><rect x="975" y="85" width="530" height="16"/><rect x="975" y="640" width="530" height="18"/><rect x="1232" y="90" width="14" height="560"/><rect x="975" y="85" width="14" height="570"/><rect x="1491" y="85" width="14" height="570"/></g>
+  <rect x="960" y="70" width="560" height="600" fill="url(#es-luz)" opacity=".5"/>
+  <g>
+    <rect x="70" y="120" width="380" height="560" fill="url(#es-madeira)"/>
+    <g fill="#4a3222"><rect x="86" y="250" width="348" height="14"/><rect x="86" y="390" width="348" height="14"/><rect x="86" y="530" width="348" height="14"/></g>
+    <g><rect x="100" y="170" width="22" height="80" fill="#2f4858"/><rect x="124" y="180" width="18" height="70" fill="#c8553d"/><rect x="144" y="165" width="26" height="85" fill="#e9c46a"/><rect x="172" y="185" width="16" height="65" fill="#264653"/><rect x="260" y="200" width="70" height="50" rx="8" fill="#e0e0e0"/><circle cx="380" cy="215" r="30" fill="#5f7d4a"/></g>
+    <g><rect x="110" y="320" width="20" height="70" fill="#8d99ae"/><rect x="132" y="330" width="24" height="60" fill="#e76f51"/><rect x="158" y="315" width="18" height="75" fill="#2a9d8f"/><rect x="280" y="335" width="120" height="55" fill="#f1faee"/></g>
+    <g><rect x="100" y="460" width="26" height="70" fill="#3d405b"/><rect x="128" y="470" width="20" height="60" fill="#f2cc8f"/><rect x="150" y="455" width="22" height="75" fill="#81b29a"/><rect x="174" y="465" width="18" height="65" fill="#e07a5f"/><ellipse cx="330" cy="505" rx="55" ry="25" fill="#c9ada7"/></g>
+  </g>
+  <rect x="560" y="170" width="250" height="170" rx="4" fill="#f5f1ea"/><rect x="580" y="190" width="210" height="130" fill="#7aa5a8" opacity=".55"/>
+  <g transform="translate(860 520)"><path d="M0 160C-10 80 -60 40 -40 0C0 40 10 90 10 160Z" fill="#4f7942"/><path d="M10 160C20 70 70 30 60 -20C20 30 0 80 0 160Z" fill="#5f8f52"/><path d="M5 160C-30 100 -100 90 -110 60C-50 60 -10 100 5 160Z" fill="#3f6b38"/><rect x="-30" y="150" width="70" height="90" rx="10" fill="#e8e1d5"/></g>
+  <ellipse cx="560" cy="380" rx="140" ry="140" fill="url(#es-luz)" opacity=".7"/>
+  <rect y="760" width="1600" height="140" fill="url(#es-chao)"/>
+  <rect x="300" y="700" width="1000" height="40" rx="6" fill="#3b2a1e"/>
+</svg>`;
+
+  function fundoDaReuniao() {
+    let foto = null;
+    try { foto = localStorage.getItem("denia_reuniao_fundo"); } catch { foto = null; }
+    const caixa = h("div", { class: "reuniao-fundo" + (foto ? " com-foto" : "") });
+    if (foto) { const img = h("img", { alt: "", src: foto }); caixa.appendChild(img); }
+    else caixa.innerHTML = ESCRITORIO_DENIA;
+    return caixa;
+  }
+  // Foto do escritório: reduzida no próprio aparelho (até 1600 px, JPEG) antes de guardar.
+  function escolherFundo(depois) {
+    const input = h("input", { type: "file", accept: "image/*" });
+    input.addEventListener("change", () => {
+      const arq = input.files && input.files[0];
+      if (!arq) return;
+      const url = URL.createObjectURL(arq), img = new Image();
+      img.onload = () => {
+        const esc = Math.min(1, 1600 / img.width), c = document.createElement("canvas");
+        c.width = Math.round(img.width * esc); c.height = Math.round(img.height * esc);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        try { localStorage.setItem("denia_reuniao_fundo", c.toDataURL("image/jpeg", 0.82)); aviso("Fundo trocado. Ele fica guardado neste navegador.", "ok"); }
+        catch { aviso("A foto é grande demais para guardar. Tente uma menor.", "erro"); }
+        depois();
+      };
+      img.src = url;
+    });
+    input.click();
+  }
+
   async function paginaReuniao(el) {
     if (reuniao.rosto) reuniao.rosto.parar();
     const rosto = rostoDenia();
@@ -11098,7 +11159,7 @@ Botão só com texto = resposta.` })),
       if (aoVivo.ativo) { reuniao.comecou(); reuniao.estado(""); }
     };
     const palco = h("section", { class: "reuniao-palco", id: "reuniao-palco" },
-      h("div", { class: "reuniao-fundo" }),
+      fundoDaReuniao(),
       rosto.el,
       h("div", { class: "reuniao-nome" }, h("strong", { text: "DENIA" }), h("span", { text: "Inteligência artificial" })),
       h("div", { class: "reuniao-tempo", id: "reuniao-tempo", text: "00:00" }),
@@ -11113,6 +11174,11 @@ Botão só com texto = resposta.` })),
       botao("reuniao-btn-sair", "Encerrar", ICONE_SAIR, () => pararAoVivo(), "perigo"));
     el.appendChild(palco);
     el.appendChild(controles);
+    const trocarFundo = () => { const velho = el.querySelector(".reuniao-fundo"); if (velho) velho.replaceWith(fundoDaReuniao()); };
+    el.appendChild(h("div", { class: "acoes reuniao-fundo-acoes" },
+      h("span", { class: "sub", text: "Fundo da reunião:" }),
+      h("button", { class: "btn btn-secundario", type: "button", onclick: () => escolherFundo(trocarFundo) }, "Usar foto do meu escritório"),
+      h("button", { class: "btn btn-secundario", type: "button", onclick: () => { try { localStorage.removeItem("denia_reuniao_fundo"); } catch { /* sem armazenamento */ } trocarFundo(); } }, "Escritório padrão")));
     el.appendChild(h("section", { class: "cartao vidro reuniao-info" },
       h("h3", { text: "Como funciona" }),
       h("ul", {},
