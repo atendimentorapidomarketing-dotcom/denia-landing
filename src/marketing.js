@@ -840,7 +840,19 @@ Responda em JSON: {"descricao":"","por_que":"(uma frase dizendo o que melhorou)"
     }
     if ((m = resto.match(/^marcas\/(\d{1,12})\/remover$/)) && metodo === "POST") {
       exigir("ADMIN");
-      await env.DB.prepare("UPDATE plt_mk_marcas SET ativa=0 WHERE id=? AND org_id=?").bind(Number(m[1]), orgId).run();
+      const marcaId = Number(m[1]);
+      const marca = await env.DB.prepare("SELECT nome FROM plt_mk_marcas WHERE id=? AND org_id=?").bind(marcaId, orgId).first();
+      if (!marca) return json({ erro: "Perfil não encontrado." }, 404);
+      // Remover o perfil desconecta tudo dele (Google, Instagram e Facebook): antes só escondia o perfil e o acesso
+      // continuava ligado por trás. Os posts já criados continuam guardados.
+      await env.DB.batch([
+        env.DB.prepare("UPDATE plt_mk_marcas SET ativa=0 WHERE id=? AND org_id=?").bind(marcaId, orgId),
+        ...["plt_mk_google", "plt_mk_contas"].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE org_id=? AND marca_id=?`).bind(orgId, marcaId))
+      ]).catch(async () => {
+        // Banco ainda sem as tabelas de conexão (empresa que nunca conectou): só esconde o perfil.
+        await env.DB.prepare("UPDATE plt_mk_marcas SET ativa=0 WHERE id=? AND org_id=?").bind(marcaId, orgId).run();
+      });
+      await auditar(env, request, sessao, orgId, "MARKETING", `Removeu o perfil ${marca.nome} e desconectou as contas dele (Google, Instagram e Facebook)`);
       return json({ ok: true });
     }
 
@@ -933,7 +945,7 @@ Responda em JSON: {"descricao":"","por_que":"(uma frase dizendo o que melhorou)"
         }
         const r = await aoAprovar(request, env, k, p);
         await auditar(env, request, sessao, orgId, "MARKETING", `Post #${p.id}: ${r.resumo}`.slice(0, 400));
-        return json({ ok: true, status: r.publicado ? "PUBLICADO" : "APROVADO", publicado: r.publicado, resumo: r.resumo });
+        return json({ ok: true, status: r.publicado ? "PUBLICADO" : "APROVADO", publicado: r.publicado, ...(r.em_analise ? { em_analise: true } : {}), resumo: r.resumo });
       }
       if (acao === "rejeitar") { exigir("ADMIN"); return mudar("REJEITADO", { comentario: txt(c.comentario, 400) || "Rejeitado" }); }
       if (acao === "tirar_do_ar") {
