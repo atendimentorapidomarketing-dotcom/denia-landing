@@ -3899,6 +3899,63 @@ test("Financeiro — valores em centavos, OFX e CSV do banco sem duplicar, parce
   delete p.env.__agora;
 });
 
+test("Financeiro sem erros — extrato do banco (OFX/CSV), resumo pelo caixa, contas fixas sem buracos e sem semanas passadas", async () => {
+  const f = await import("../src/financeiro.js");
+  assert.equal(f.centavos("(1.234,56)"), -123456, "negativo entre parênteses");
+  // OFX: o valor vem sempre com decimal, nunca com milhar.
+  const ofx = "<OFX><STMTTRN><DTPOSTED>20991003<TRNAMT>-50.000<MEMO>TARIFA</STMTTRN>" +
+    "<STMTTRN><DTPOSTED>20991004<TRNAMT>-10.00<MEMO>PIX ENVIADO ANA</STMTTRN><STMTTRN><DTPOSTED>20991004<TRNAMT>-10.00<MEMO>PIX ENVIADO ANA</STMTTRN></OFX>";
+  const lo = f.lerOfx(ofx);
+  assert.deepEqual(lo.map(i => i.valor_cent), [-5000, -1000, -1000], "-50.000 no OFX é R$ 50,00");
+  assert.notEqual(lo[1].chave, lo[2].chave, "dois Pix iguais no mesmo dia são dois lançamentos");
+  // CSV: linhas de saldo ficam de fora, "D" no fim é saída, data com traço e lançamentos iguais no mesmo dia.
+  const csv = "Data;Lançamento;Valor\n01-10-2099;SALDO ANTERIOR;5.000,00\n02-10-2099;PAGTO BOLETO;150,00 D\n02-10-2099;CAFE;12,00 D\n02-10-2099;CAFE;12,00 D\n03-10-2099;S A L D O;4.826,00\n";
+  assert.deepEqual(f.lerCsv(csv).map(i => [i.data, i.valor_cent, i.descricao]), [["2099-10-02", -15000, "PAGTO BOLETO"], ["2099-10-02", -1200, "CAFE"], ["2099-10-02", -1200, "CAFE"]]);
+
+  const p = await criarPlataforma();
+  let agora = Date.parse("2099-08-10T15:00:00Z");
+  p.env.__agora = () => agora;
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const F = "/api/orgs/1/fin";
+  const ok = async (caminho, op = {}) => { const r = await p.req(caminho, { quem: "admin", ...op }); assert.ok(r.status < 300, `${caminho}: ${r.status} ${JSON.stringify(r.dados)}`); return r.dados; };
+  const imp = await ok(F + "/importar", { metodo: "POST", corpo: { conteudo: csv } });
+  assert.deepEqual([imp.novos, imp.repetidos], [3, 0], "os dois cafés entram");
+  assert.deepEqual([(await ok(F + "/importar", { metodo: "POST", corpo: { conteudo: csv } })).novos], [0], "importar de novo não duplica");
+
+  // Conta fixa mensal criada em agosto; o servidor só volta a olhar em outubro: setembro não pode sumir.
+  await ok(F + "/recorrentes", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Internet fibra", valor: "100", dia: 15 } });
+  agora = Date.parse("2099-10-20T15:00:00Z");
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  await ok(F + "/resumo?mes=2099-10");
+  assert.deepEqual(p.env.DB.q("SELECT data FROM fin_lanc WHERE descricao='Internet fibra' ORDER BY data").map(x => x.data), ["2099-08-15", "2099-09-15", "2099-10-15"]);
+  // Pausada em outubro e religada em dezembro: novembro (pausado) não vira conta.
+  const rid = p.env.DB.q("SELECT id FROM fin_recorrente WHERE descricao='Internet fibra'")[0].id;
+  await ok(`${F}/recorrentes/${rid}`, { metodo: "PUT", corpo: { ativo: false } });
+  agora = Date.parse("2099-12-05T15:00:00Z");
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  await ok(`${F}/recorrentes/${rid}`, { metodo: "PUT", corpo: { ativo: true } });
+  await ok(F + "/resumo?mes=2099-12");
+  assert.deepEqual(p.env.DB.q("SELECT data FROM fin_lanc WHERE descricao='Internet fibra' ORDER BY data").map(x => x.data), ["2099-08-15", "2099-09-15", "2099-10-15", "2099-12-15"]);
+
+  // Lançamento novo "toda semana": as próximas semanas do mês nascem também, a partir do dia escolhido.
+  await ok(F + "/lancamentos", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Diarista", valor: "120", data: "2099-12-08", frequencia: "semanal" } });
+  assert.deepEqual(p.env.DB.q("SELECT data FROM fin_lanc WHERE descricao='Diarista' ORDER BY data").map(x => x.data), ["2099-12-08", "2099-12-15", "2099-12-22", "2099-12-29"]);
+
+  // Resumo pelo caixa: conta que vencia em novembro e foi paga em dezembro, com juros, conta em dezembro pelo valor pago.
+  const atras = (await ok(F + "/lancamentos", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Aluguel do depósito", valor: "1.000,00", data: "2099-11-25" } })).ids[0];
+  assert.equal((await ok(F + "/resumo?mes=2099-11")).totais.vencidas_pagar, 100000);
+  await ok(`${F}/lancamentos/${atras}/pagar`, { metodo: "POST", corpo: { data: "2099-12-02", valor_pago: "1.020,00", forma: "Pix" } });
+  const nov = (await ok(F + "/resumo?mes=2099-11")).totais, dez = await ok(F + "/resumo?mes=2099-12");
+  assert.deepEqual([nov.saidas, nov.a_pagar], [0, 0], "novembro: nem em aberto, nem pago (o dinheiro saiu em dezembro)");
+  assert.equal(dez.totais.saidas, 102000, "dezembro: o valor pago, com juros");
+  assert.equal(dez.serie.find(s => s.mes === "2099-11").saidas, 0);
+  assert.equal(dez.serie.find(s => s.mes === "2099-12").saidas, 102000, "o gráfico bate com o resumo");
+  // Uma rota que não existe não pode apagar nem editar o lançamento.
+  assert.equal((await p.req(`${F}/lancamentos/${atras}/qualquer`, { metodo: "DELETE", quem: "admin" })).status, 404);
+  assert.equal(p.env.DB.q("SELECT COUNT(*) n FROM fin_lanc WHERE id=?", atras)[0].n, 1);
+  delete p.env.__agora;
+});
+
 test("Administração — banco e caixa, aluguéis com atraso, relatório no layout aprovado, agenda, manutenção, calendário e importação da Central", async () => {
   const p = await criarPlataforma({ RESEND_API_KEY: "re_teste", EMAIL_REMETENTE: "DENIA <avisos@denia.test>" });
   p.env.__agora = () => Date.parse("2099-10-20T15:00:00Z"); // 12:00 em Brasília
@@ -4045,7 +4102,8 @@ test("Financeiro completo — várias formas, categorias, contas que se repetem,
   // Contas que se repetem: trimestral e semanal; meses futuros mostram o previsto sem criar nada.
   await ok(F + "/recorrentes", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Contador (trimestral)", valor: "900", dia: 10, frequencia: "trimestral", inicio_mes: "2099-10" } });
   await ok(F + "/recorrentes", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Faxina", valor: "150", frequencia: "semanal", dia_semana: 5 } });
-  assert.equal(p.env.DB.q("SELECT COUNT(*) n FROM fin_lanc WHERE descricao='Faxina'")[0].n, 5, "5 sextas-feiras em outubro de 2099");
+  assert.deepEqual(p.env.DB.q("SELECT data FROM fin_lanc WHERE descricao='Faxina' ORDER BY data").map(x => x.data), ["2099-10-23", "2099-10-30"],
+    "cadastrada no dia 20: só as sextas daqui em diante (as que já passaram não viram contas vencidas)");
   const nov = await ok(F + "/lancamentos?mes=2099-11");
   assert.equal(nov.previstos.filter(x => x.descricao === "Faxina").length, 4);
   assert.ok(!nov.previstos.some(x => x.descricao.startsWith("Contador")), "trimestral não cai em novembro");
