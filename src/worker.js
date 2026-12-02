@@ -34,7 +34,7 @@ import { rotasAdmin, adminDoCron, icalAdmin, consolidadoAdmin, agendaGeral, agen
 import { DDL_PROBLEMAS, rotasProblemas, registrarProblema, resolverProblema, limparProblemas, problemasAbertos } from "./problemas.js";
 import { rotasPush, avisosNoCelular, pushAgenda } from "./push.js";
 import { DDL_ZAP, webhookZap, rotasZap, webhookTelegram, segredoTelegram, tokenTelegramPlataforma, processarCampanhas, posVendaChatbot, lembrarAgenda, brutoRelatorioZap, avisarTelegramDaEmpresa , enviarModeloZap, zapEquipe, modelosAgendaZap, MODELOS_AGENDA } from "./zap.js";
-import { publicoCelular, comandoEquipeZap } from "./agendaequipe.js";
+import { publicoCelular, comandoEquipeZap, vozDaSiri } from "./agendaequipe.js";
 import { rotasOS, osDoCron } from "./ordens.js";
 import { montarBriefing } from "./briefing.js";
 import { exportarDados, agendarExclusao, cancelarExclusao, exclusoesDoCron } from "./dados.js";
@@ -43,7 +43,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.63.0";
+const VERSAO = "3.64.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -787,7 +787,7 @@ function kitBase(env) { return { env, json, lerCorpo, txt, pode, agora, auditar,
 async function kitZap(env, base) {
   const url = base || String((await env.DB.prepare("SELECT valor FROM plt_meta WHERE chave='base_url'").first().catch(() => null))?.valor || "").replace(/\/+$/, "");
   return {
-    ...kitBase(env), comIA, base: url,
+    ...kitBase(env), comIA, openai: openaiBruto, base: url,
     alertarEmail: async (orgId, assunto, texto) => { let ok = false; for (const para of await responsaveisDa(env, orgId)) if (await enviarEmail(env, para, assunto, texto)) ok = true; return ok; },
     enviarEmail: (para, assunto, texto, anexos) => enviarEmail(env, para, assunto, texto, anexos), emailConfigurado: () => emailConfigurado(env), emailValido,
     responsaveis: orgId => responsaveisDa(env, orgId)
@@ -1664,6 +1664,7 @@ async function rotear(request, env, ctx) {
   if (caminho === "/webhook/telegram" && request.method === "POST") { await garantirSchema(env); return webhookTelegram(request, env, await kitZap(env)); }
   if (caminho === "/webhook/channex" && request.method === "POST") { await garantirSchema(env); return webhookChannex(request, env, await kitZap(env)); }
   if (caminho.startsWith("/tp/limpeza/") && ["GET", "POST"].includes(request.method)) { await garantirSchema(env); return comSeguranca((await limpezaPublica(request, env, await kitZap(env))) || new Response("Não encontrado.", { status: 404 }), request); }
+  if (caminho.startsWith("/adm/voz/") && request.method === "POST") { await garantirSchema(env); const kz = await kitZap(env); return (await vozDaSiri(env, { ...kz, ...kitAgendaZap(env, kz) }, caminho, request, agora(env))) || new Response("Não encontrado.", { status: 404 }); }
   if ((caminho.startsWith("/adm/ical/p/") || caminho.startsWith("/adm/alarmes/")) && request.method === "GET") { await garantirSchema(env); return (await publicoCelular(env, caminho, new URL(request.url), agora(env))) || new Response("Não encontrado.", { status: 404 }); }
   if (caminho.startsWith("/adm/ical/") && request.method === "GET") { await garantirSchema(env); return (await icalAdmin(env, caminho, agora(env))) || new Response("Não encontrado.", { status: 404 }); }
   if (caminho.startsWith("/tp/ical/") && request.method === "GET") { await garantirSchema(env); return (await icalPublico(env, caminho)) || new Response("Não encontrado.", { status: 404 }); }

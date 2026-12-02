@@ -120,3 +120,54 @@ test("Agenda: no iPhone, a conta em atraso aparece hoje no calendário e vira al
   const al = await (await publicoCelular(env, `/adm/alarmes/${token}.json`, new URL("https://x/"), cedo)).json();
   assert.ok(al.alarmes.some(a => a.hora_alarme === "09:00" && /Conta em atraso: Condomínio/.test(a.rotulo)));
 });
+
+test("Agenda: fala livre pela Siri vira compromisso (a IA traduz) e responde em voz, sem códigos", async () => {
+  const { vozDaSiri } = await import("../src/agendaequipe.js");
+  const env = { DB: new BancoD1(":memory:") };
+  await garantirAdmin(env);
+  for (const sql of ["CREATE TABLE IF NOT EXISTS plt_usuarios (id INTEGER PRIMARY KEY, email TEXT, nome TEXT, ativo INTEGER, super_admin INTEGER)", "CREATE TABLE IF NOT EXISTS plt_organizacoes (id INTEGER PRIMARY KEY, nome TEXT, status TEXT)", "CREATE TABLE IF NOT EXISTS plt_membros (org_id INTEGER, usuario_id INTEGER, papel TEXT)"])
+    await env.DB.prepare(sql).run();
+  await env.DB.prepare("INSERT OR REPLACE INTO plt_usuarios(id,email,nome,ativo,super_admin) VALUES(1,'a@b.c','Ana',1,0)").run();
+  await env.DB.prepare("INSERT INTO plt_organizacoes(id,nome,status) VALUES(1,'Empresa A','ATIVA')").run();
+  await env.DB.prepare("INSERT INTO plt_membros(org_id,usuario_id,papel) VALUES(1,1,'OWNER')").run();
+  const token = "v".repeat(30);
+  await env.DB.prepare("INSERT INTO adm_alarme_tokens(token,usuario_id) VALUES(?,1)").bind(token).run();
+  const pedidos = [];
+  const k = { agora: () => AGORA, comIA: async () => ({ OPENAI_API_KEY: "sk" }), openai: async (_e, rota, corpo) => { pedidos.push(corpo); return { output_text: JSON.stringify({ comando: "MARCAR reunião com o contador dia 03/12 às 10:00" }) }; } };
+  const req = new Request("https://x/adm/voz/" + token, { method: "POST", body: "marca pra mim uma reunião com o contador amanhã às dez" });
+  const r = await vozDaSiri(env, k, "/adm/voz/" + token, req, AGORA);
+  const fala = await r.text();
+  assert.match(pedidos[0].instructions, /quarta, 02\/12\/2026/, "a IA sabe o dia de hoje");
+  const a = await env.DB.prepare("SELECT * FROM adm_agenda WHERE org_id=1").first();
+  assert.deepEqual([a.data, a.hora, a.criado_por], ["2026-12-03", "10:00", "Ana"]);
+  assert.match(a.titulo, /contador/i);
+  assert.doesNotMatch(fala, /\[C\d+\]|\*|CANCELAR/, "resposta limpa para falar");
+  assert.match(fala, /reuni/i);
+  // Link errado: responde em voz, não quebra.
+  assert.match(await (await vozDaSiri(env, k, "/adm/voz/" + "x".repeat(30), new Request("https://x/", { method: "POST", body: "oi" }), AGORA)).text(), /não está mais ligado/);
+});
+
+test("Agenda: áudio no WhatsApp ('DENIA, …') de quem está na agenda vira tarefa; conversa comum de cliente não", async () => {
+  const { comandoEquipeZap } = await import("../src/agendaequipe.js");
+  const env = { DB: new BancoD1(":memory:") };
+  await garantirAdmin(env);
+  for (const sql of ["CREATE TABLE IF NOT EXISTS plt_usuarios (id INTEGER PRIMARY KEY, email TEXT, nome TEXT, ativo INTEGER, super_admin INTEGER)", "CREATE TABLE IF NOT EXISTS plt_organizacoes (id INTEGER PRIMARY KEY, nome TEXT, status TEXT)", "CREATE TABLE IF NOT EXISTS plt_membros (org_id INTEGER, usuario_id INTEGER, papel TEXT)"])
+    await env.DB.prepare(sql).run();
+  await env.DB.prepare("INSERT OR REPLACE INTO plt_usuarios(id,email,nome,ativo,super_admin) VALUES(1,'a@b.c','Ana',1,0)").run();
+  await env.DB.prepare("INSERT INTO plt_organizacoes(id,nome,status) VALUES(1,'Empresa A','ATIVA')").run();
+  await env.DB.prepare("INSERT INTO plt_membros(org_id,usuario_id,papel) VALUES(1,1,'OWNER')").run();
+  await env.DB.prepare("INSERT INTO adm_config(org_id, zap_agenda) VALUES(1,1)").run().catch(async () => { await env.DB.prepare("UPDATE adm_config SET zap_agenda=1 WHERE org_id=1").run(); });
+  await env.DB.prepare("INSERT INTO adm_pessoas(org_id,usuario_id,telefone,ativo) VALUES(1,1,'5521999998888',1)").run();
+  let chamadas = 0;
+  const k = { agora: () => AGORA, comIA: async () => ({ OPENAI_API_KEY: "sk" }), openai: async () => { chamadas++; return { output_text: JSON.stringify({ comando: "TAREFA pagar o IPTU até 04/12" }) }; } };
+  const respostas = [];
+  const ok = await comandoEquipeZap(env, k, 1, "5521999998888", "[Áudio transcrito] DENIA, preciso lembrar de pagar o IPTU até sexta", async t => { respostas.push(t); return true; });
+  assert.ok(ok);
+  const t = await env.DB.prepare("SELECT * FROM adm_tarefas WHERE org_id=1").first();
+  assert.equal(t.prazo, "2026-12-04"); assert.match(t.titulo, /IPTU/);
+  assert.match(respostas[0], /✅/);
+  // Número que não está na agenda: segue o atendimento normal, sem gastar IA.
+  chamadas = 0;
+  assert.equal(await comandoEquipeZap(env, k, 1, "5511911112222", "[Áudio transcrito] quero marcar uma limpeza de sofá amanhã", async () => true), false);
+  assert.equal(chamadas, 0);
+});

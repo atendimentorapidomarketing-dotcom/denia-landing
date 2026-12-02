@@ -338,18 +338,48 @@ const AJUDA_ZAP = `*Agenda pelo WhatsApp* — comandos:
 • EMPRESA — escolher a empresa (quem cuida de várias)
 Os códigos (C = compromisso, T = tarefa, P = conta) aparecem entre colchetes na agenda.`;
 
-export async function comandoEquipeZap(env, k, contaOrg, tel, texto, responder) {
-  const bruto = String(texto || "").trim();
+// Fala livre ("DENIA, marca pra mim uma reunião com o João amanhã às dez"), escrita ou em áudio: a IA traduz para
+// um dos comandos da agenda. Devolve o comando ou "" (não é com a agenda).
+const DIAS_SEMANA = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+export async function comandoPelaIA(env, k, orgId, texto, hoje, hora) {
+  if (!k.comIA || !k.openai) return "";
+  const envIA = await k.comIA(env, orgId);
+  if (!String(envIA.OPENAI_API_KEY || "").trim()) return "";
+  const dia = DIAS_SEMANA[new Date(hoje + "T12:00:00Z").getUTCDay()];
+  const d = await k.openai(envIA, "responses", { model: "gpt-5-mini", reasoning: { effort: "minimal" }, max_output_tokens: 300,
+    instructions: `Você é a secretária DENIA. Transforme o pedido (escrito ou falado, pode vir com erros de transcrição) em UM comando da agenda. Hoje é ${dia}, ${br(hoje)}, ${hora} (Brasília).
+Comandos (responda SÓ JSON {"comando": "..."}):
+- MARCAR <o que> dia DD/MM às HH:MM   (compromisso com hora; sem hora: MARCAR <o que> dia DD/MM)
+- LEMBRAR <o que> dia DD/MM às HH:MM  (lembrete)
+- TAREFA <o que> até DD/MM            (tarefa; sem prazo: TAREFA <o que>)
+- AGENDA (o dia de hoje) · AMANHA · SEMANA · PENDENCIAS · CONTAS
+- FEITO C12 / FEITO T5 (só se disser o código) · ADIAR C12 para DD/MM às HH:MM · PAGO P34
+Escreva datas sempre como DD/MM e horas como HH:MM. "Urgente"/"muito importante" → acrescente "urgente" no fim.
+Se não for um pedido para a agenda/tarefas/contas (conversa comum, pergunta de cliente), responda {"comando": ""}.`,
+    input: String(texto).slice(0, 600) }, { timeout: 20000 }).catch(e => { console.error("agenda pela IA", e?.message); return null; });
+  let t = "";
+  try { t = String(JSON.parse(String(d?.output_text || "{}").replace(/^```(?:json)?|```$/g, "").trim()).comando || ""); } catch { t = ""; }
+  return t.replace(/\s+/g, " ").trim().slice(0, 300);
+}
+const PALAVRAS_AGENDA = /\b(marc|agend|lembr|anot|tarefa|compromisso|reuni|consulta|amanh|hoje|semana|segunda|terca|quarta|quinta|sexta|sabado|domingo|conta|pag|receb|feito|conclu|adia|remarc|cancel|pend)/;
+
+export async function comandoEquipeZap(env, k, contaOrg, tel, texto, responder, opc = {}) {
+  let bruto = String(texto || "").trim();
+  // Áudio transcrito e "DENIA, …" no começo: tira o marcador e o chamado, e lembra que veio de voz.
+  const audio = Boolean(opc.audio) || /^\[[ÁA]udio transcrito\]\s*/i.test(bruto);
+  bruto = bruto.replace(/^\[[ÁA]udio transcrito\]\s*/i, "");
+  const chamou = /^(ol[aá],?\s+|oi,?\s+|ei,?\s+|ok,?\s+)?d[eê]nia\b[\s,.:!-]*/i.test(bruto);
+  bruto = bruto.replace(/^(ol[aá],?\s+|oi,?\s+|ei,?\s+|ok,?\s+)?d[eê]nia\b[\s,.:!-]*/i, "").trim();
   if (!bruto || bruto.length > 600) return false;
   await garantirAdmin(env);
-  const tels = variantesTel(tel); if (!tels.length) return false;
-  const pessoas = (await env.DB.prepare(`SELECT p.*, COALESCE(NULLIF(u.nome,''), u.email) AS nome, u.email, u.super_admin, o.nome AS org_nome, m.papel
+  const tels = opc.pessoas ? ["voz" + (opc.chave || "")] : variantesTel(tel); if (!tels.length) return false;
+  const pessoas = opc.pessoas ? [...opc.pessoas] : (await env.DB.prepare(`SELECT p.*, COALESCE(NULLIF(u.nome,''), u.email) AS nome, u.email, u.super_admin, o.nome AS org_nome, m.papel
     FROM adm_pessoas p JOIN plt_usuarios u ON u.id=p.usuario_id JOIN plt_organizacoes o ON o.id=p.org_id LEFT JOIN plt_membros m ON m.org_id=p.org_id AND m.usuario_id=p.usuario_id LEFT JOIN adm_config c ON c.org_id=p.org_id
     WHERE p.telefone IN (${tels.map(() => "?").join(",")}) AND p.ativo=1 AND u.ativo=1 AND o.status='ATIVA' AND COALESCE(c.zap_agenda, 0)=1 AND COALESCE(c.zap_org_id, p.org_id)=? ORDER BY p.org_id`).bind(...tels, contaOrg).all().catch(() => null))?.results || [];
   // Contatos de fora da equipe (sem login) também consultam a própria agenda e concluem pelo WhatsApp.
-  const contatos = (await env.DB.prepare(`SELECT p.*, p.id AS contato_id, NULL AS usuario_id, o.nome AS org_nome FROM adm_contatos p JOIN plt_organizacoes o ON o.id=p.org_id LEFT JOIN adm_config c ON c.org_id=p.org_id
+  const contatos = opc.pessoas ? [] : (await env.DB.prepare(`SELECT p.*, p.id AS contato_id, NULL AS usuario_id, o.nome AS org_nome FROM adm_contatos p JOIN plt_organizacoes o ON o.id=p.org_id LEFT JOIN adm_config c ON c.org_id=p.org_id
     WHERE p.telefone IN (${tels.map(() => "?").join(",")}) AND p.ativo=1 AND o.status='ATIVA' AND COALESCE(c.zap_agenda, 0)=1 AND COALESCE(c.zap_org_id, p.org_id)=? ORDER BY p.org_id`).bind(...tels, contaOrg).all().catch(() => null))?.results || [];
-  for (const c0 of contatos) if (!pessoas.some(p => p.org_id === c0.org_id)) pessoas.push(c0);
+  if (!opc.pessoas) for (const c0 of contatos) if (!pessoas.some(p => p.org_id === c0.org_id)) pessoas.push(c0);
   if (!pessoas.length) return false;
   const t = semAcento(bruto).toLowerCase().replace(/\s+/g, " ").replace(/^[/!]/, "").trim();
   const ms = k.agora(env), hoje = hojeLocal(ms);
@@ -482,7 +512,8 @@ export async function comandoEquipeZap(env, k, contaOrg, tel, texto, responder) 
     await responder(`🗑️ Tirei da agenda: ${item.titulo}${item.data ? ` (${nomeDia(item.data, hoje)}${item.hora ? " " + item.hora : ""})` : ""}.`); return true;
   }
   // Sem comando: se a mensagem tem dia (e/ou hora) de algo a fazer, já vira compromisso — "dentista amanhã às 15h".
-  if (!/\?\s*$/.test(bruto) && bruto.length <= 200) {
+  // (Fala livre — áudio, Siri ou "DENIA, …" — vai direto para a IA, que entende "às dez" e "marca pra mim".)
+  if (!audio && !chamou && !opc.pessoas && !/\?\s*$/.test(bruto) && bruto.length <= 200) {
     const v = interpretarCompromisso(bruto, hoje);
     const temQuando = !v.erro && v.data && (v.hora || /\b(hoje|amanha|depois de amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|dia \d{1,2}|\d{1,2}\/\d{1,2})\b/.test(t));
     if (temQuando && v.titulo && v.titulo.length >= 3 && !/^(ok|sim|nao|obrigad|bom dia|boa tarde|boa noite)/.test(semAcento(v.titulo).toLowerCase())) {
@@ -493,6 +524,12 @@ export async function comandoEquipeZap(env, k, contaOrg, tel, texto, responder) 
         await responder(`✅ ${r.frase} [C${r.id}]\nPara tirar: CANCELAR C${r.id} · Para ver o dia: AGENDA`); return true;
       }
     }
+  }
+  // Nada bateu: se veio por voz, chamou a DENIA pelo nome ou fala de agenda, a IA entende o pedido e vira comando.
+  if (!opc.daIA && (audio || chamou || opc.pessoas || PALAVRAS_AGENDA.test(t))) {
+    const cmd = await comandoPelaIA(env, k, atual.org_id, bruto, hoje, horaLocal(ms));
+    if (cmd && semAcento(cmd).toLowerCase() !== t) return comandoEquipeZap(env, k, contaOrg, tel, cmd, responder, { ...opc, daIA: true, audio: false });
+    if (audio || chamou || opc.pessoas) { await responder(`Não entendi o que anotar${audio ? " no áudio" : ""}. Tente: "marca reunião com o contador amanhã às 10h", "tarefa pagar o IPTU até sexta" ou "agenda de hoje".`); return true; }
   }
   return false;
 }
@@ -706,6 +743,40 @@ function gatilhos(p, avisoMin, antecedencia) {
   if (p === "NORMAL") return [Math.max(0, avisoMin ?? antecedencia)];
   return [];
 }
+// Siri (iPhone, app Atalhos): "E aí Siri, DENIA" → dita o pedido → a DENIA anota e responde em voz.
+// Funciona com o celular bloqueado. Usa o mesmo endereço secreto dos alarmes (um por pessoa), por POST.
+export async function vozDaSiri(env, k, caminho, request, ms) {
+  const m = /^\/adm\/voz\/([A-Za-z0-9_-]{20,80})$/.exec(caminho);
+  if (!m) return null;
+  await garantirAdmin(env);
+  const fala = t => new Response(String(t || ""), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+  const tk = await env.DB.prepare("SELECT * FROM adm_alarme_tokens WHERE token=?").bind(m[1]).first();
+  if (!tk) return fala("Este atalho não está mais ligado à DENIA. Gere o endereço de novo na DENIA, em Lembretes.");
+  let texto = "";
+  const tipo = String(request.headers.get("content-type") || "");
+  try {
+    if (/json/.test(tipo)) { const c = await request.json(); texto = String(c?.texto ?? c?.text ?? Object.values(c || {})[0] ?? ""); }
+    else if (/form-data/.test(tipo)) { const f = await request.formData(); texto = String(f.get("texto") ?? [...f.values()].find(v => typeof v === "string" && v) ?? ""); }
+    else { const bruto = await request.text(); const f = /urlencoded/.test(tipo) ? new URLSearchParams(bruto) : null; texto = f && f.get("texto") ? f.get("texto") : f && [...f.values()].some(Boolean) ? [...f.values()].find(Boolean) : /urlencoded/.test(tipo) ? decodeURIComponent(bruto.replace(/\+/g, " ").replace(/=$/, "")) : bruto; }
+  } catch { texto = ""; }
+  texto = texto.trim().slice(0, 600);
+  if (!texto) return fala("Não ouvi nada. Diga, por exemplo: marca reunião com o contador amanhã às dez.");
+  const orgs = await orgsDoUsuario(env, tk.usuario_id);
+  if (!orgs.length) return fala("Sua conta não está em nenhuma empresa ativa.");
+  const u = await env.DB.prepare("SELECT COALESCE(NULLIF(nome,''), email) AS nome, super_admin FROM plt_usuarios WHERE id=?").bind(tk.usuario_id).first();
+  const papeis = new Map(((await env.DB.prepare("SELECT org_id, papel FROM plt_membros WHERE usuario_id=?").bind(tk.usuario_id).all()).results || []).map(x => [x.org_id, x.papel]));
+  const regs = new Map(((await env.DB.prepare("SELECT * FROM adm_pessoas WHERE usuario_id=?").bind(tk.usuario_id).all()).results || []).map(x => [x.org_id, x]));
+  const pessoas = orgs.map(o => ({ org_id: o.id, org_nome: o.nome, usuario_id: tk.usuario_id, nome: u?.nome || "", super_admin: u?.super_admin || 0, papel: papeis.get(o.id) || (o.admin ? "OWNER" : "AGENTE"),
+    so_minhas: regs.get(o.id)?.so_minhas || 0, zap_manha: regs.get(o.id)?.zap_manha ?? 1, contato_id: null }));
+  const respostas = [];
+  await env.DB.prepare("UPDATE adm_alarme_tokens SET usado_ms=? WHERE token=?").bind(ms, tk.token).run().catch(() => { });
+  const ok = await comandoEquipeZap(env, k, 0, "", texto, async t => { respostas.push(String(t)); return true; }, { pessoas, chave: tk.usuario_id, audio: true });
+  if (!ok || !respostas.length) return fala("Não entendi. Tente: marca reunião com o contador amanhã às dez, ou: qual a minha agenda de hoje.");
+  // Para falar: sem negrito, sem códigos, sem as dicas de comando do WhatsApp.
+  const limpo = respostas.join("\n").replace(/\*/g, "").replace(/\s*\[[CTP]\d+\]/g, "").replace(/\n*(Responda|Para tirar|Para confirmar|Para ver)[^\n]*/g, "").replace(/[•]/g, "").replace(/✓/g, "feito:").replace(/\p{Extended_Pictographic}\uFE0F?/gu, "").replace(/[ \t]+/g, " ").replace(/\n /g, "\n").replace(/\n{2,}/g, "\n").trim();
+  return fala(limpo.slice(0, 1500));
+}
+
 export async function publicoCelular(env, caminho, url, ms) {
   let m = /^\/adm\/(ical\/p|alarmes)\/([A-Za-z0-9_-]{20,80})\.(ics|json|txt)$/.exec(caminho);
   if (!m) return null;
@@ -1055,7 +1126,7 @@ export async function rotasAgendaEquipe(request, env, k, orgId, papel, partes, a
         .bind(eu.id, token, prioridadeValida(c.prio_min ?? tk?.prio_min, "ALTA"), antecedencia, ms).run();
       tk = await env.DB.prepare("SELECT * FROM adm_alarme_tokens WHERE usuario_id=?").bind(eu.id).first();
     }
-    return json(tk ? { ativo: true, ical: `/adm/ical/p/${tk.token}.ics`, alarmes: `/adm/alarmes/${tk.token}.json?novos=1`, alarmes_txt: `/adm/alarmes/${tk.token}.txt?novos=1`, prio_min: tk.prio_min, antecedencia: tk.antecedencia, usado_ms: tk.usado_ms || null } : { ativo: false });
+    return json(tk ? { ativo: true, ical: `/adm/ical/p/${tk.token}.ics`, alarmes: `/adm/alarmes/${tk.token}.json?novos=1`, alarmes_txt: `/adm/alarmes/${tk.token}.txt?novos=1`, voz: `/adm/voz/${tk.token}`, prio_min: tk.prio_min, antecedencia: tk.antecedencia, usado_ms: tk.usado_ms || null } : { ativo: false });
   }
   return null;
 }
