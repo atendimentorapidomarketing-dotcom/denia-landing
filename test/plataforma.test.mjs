@@ -989,7 +989,7 @@ test("Google Meu Negócio — conectar o perfil, trazer avaliações e desempenh
       { dailyMetric: "BUSINESS_IMPRESSIONS_MOBILE_MAPS", timeSeries: { datedValues: [{ value: "40" }, {}] } },
       { dailyMetric: "BUSINESS_IMPRESSIONS_MOBILE_SEARCH", timeSeries: { datedValues: [{ value: "10" }] } }] }] };
     if (url.includes("/searchkeywords/impressions/monthly")) return { searchKeywordsCounts: [{ searchKeyword: "marketing niteroi", insightsValue: { value: "120" } }, { searchKeyword: "agencia seo", insightsValue: { threshold: "15" } }] };
-    if (url.endsWith("/accounts/111/locations/222/localPosts") && metodo === "POST") return { name: "accounts/111/locations/222/localPosts/9", searchUrl: "https://local.google.com/place?id=9" };
+    if (url.endsWith("/accounts/111/locations/222/localPosts") && metodo === "POST") return { name: "accounts/111/locations/222/localPosts/9", searchUrl: "https://local.google.com/place?id=9", state: "LIVE" };
     return { error: { code: 404, message: "inesperado " + url } };
   };
   const volta = await p.req(`/api/google/retorno?code=abc&state=${encodeURIComponent(state)}`);
@@ -2351,8 +2351,8 @@ test("WhatsApp — conectar pelo Facebook com coexistência: número continua no
 });
 
 // Conecta o Google de uma marca (login do Google simulado), com as permissões pedidas.
-async function conectarGoogleTeste(p, escopos, extra = "") {
-  const marca = (await p.req("/api/orgs/1/mk/marcas", { metodo: "POST", quem: "admin", corpo: { nome: "Oficina" } })).dados.id;
+async function conectarGoogleTeste(p, escopos, extra = "", marcaExistente = null) {
+  const marca = marcaExistente || (await p.req("/api/orgs/1/mk/marcas", { metodo: "POST", quem: "admin", corpo: { nome: "Oficina" } })).dados.id;
   const ida = await p.req(`/api/orgs/1/mk/google/conectar?marca=${marca}${extra ? "&extra=" + extra : ""}`, { quem: "admin" });
   const dialogo = new URL(ida.r.headers.get("location"));
   const base = p.google;
@@ -2440,7 +2440,7 @@ test("Google — Search Console: escolher o site, números por busca e página, 
     if (url.includes("urlInspection/index:inspect")) return { inspectionResult: { indexStatusResult: { verdict: "PASS", coverageState: "Enviada e indexada", lastCrawlTime: "2026-10-12T10:00:00Z", googleCanonical: "https://oficina.test/servicos" }, inspectionResultLink: "https://search.google.com/x" } };
     return { error: { code: 404, message: "inesperado " + url } };
   };
-  const { marca, dialogo } = await conectarGoogleTeste(p, "https://www.googleapis.com/auth/business.manage https://www.googleapis.com/auth/webmasters", "sc");
+  const { marca, dialogo } = await conectarGoogleTeste(p, "https://www.googleapis.com/auth/business.manage https://www.googleapis.com/auth/webmasters", "sc", antiga.marca);
   assert.match(dialogo.searchParams.get("scope"), /webmasters/);
   const sites = (await p.req(`/api/orgs/1/mk/google/sc/sites?marca=${marca}`, { quem: "admin" })).dados;
   assert.deepEqual(sites.sites.map(s => s.site), ["https://oficina.test/"], "site não verificado fica de fora");
@@ -4885,4 +4885,201 @@ test("Chatbot — diagnóstico do Telegram: sem grupo diz o motivo; com grupo, o
   assert.ok(p.engine.telegram.slice(n0).some(t => /NOVO CLIENTE/.test(t) && /Informática/.test(t)), "agora o aviso sai");
   d = (await p.req(`/api/orgs/${inf}/zap/recebimento`, { quem: "admin" })).dados;
   assert.equal(d.telegram_lead.ultimo.enviado, true); assert.equal(d.telegram_lead.opcoes_sem_aviso, 0);
+});
+
+// ----- Contas conectadas: nunca duplicar, desconectar de verdade e mostrar a conexão real.
+async function voltaGoogle(p, marca, renomear = false) {
+  const ida = await p.req(`/api/orgs/1/mk/google/conectar?marca=${marca}`, { quem: "admin" });
+  const state = new URL(ida.r.headers.get("location")).searchParams.get("state");
+  return (await (await p.req(`/api/google/retorno?code=abc&state=${encodeURIComponent(state)}`)).r.text()).match(/google-([A-Za-z0-9_-]+)/)[1];
+}
+async function voltaMeta(p, marca) {
+  const ida = await p.req(`/api/orgs/1/mk/meta/conectar?marca=${marca}`, { quem: "admin" });
+  const state = new URL(ida.r.headers.get("location")).searchParams.get("state");
+  return (await (await p.req(`/api/meta/retorno?code=abc&state=${encodeURIComponent(state)}`)).r.text()).match(/meta-([A-Za-z0-9_-]+)/)[1];
+}
+const novaMarca = async (p, nome) => (await p.req("/api/orgs/1/mk/marcas", { metodo: "POST", quem: "admin", corpo: { nome } })).dados.id;
+
+test("Contas conectadas: o mesmo perfil do Google nunca entra duas vezes, remover desconecta e desconectar apaga de verdade", async () => {
+  const p = await criarPlataforma({ GOOGLE_CLIENT_ID: "c.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "s" });
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  let semAcesso = false;
+  p.google = (url) => {
+    if (url.startsWith("https://oauth2.googleapis.com/token")) return { access_token: "ya29.a", refresh_token: "1//perm", expires_in: 3599 };
+    if (semAcesso && /\/locations\/\d\?readMask=name$/.test(url)) return { error: { code: 403, message: "The caller does not have permission" } };
+    if (url.includes("/v1/accounts?")) return { accounts: [{ name: "accounts/111" }] };
+    if (url.includes("/accounts/111/locations?")) return { locations: [{ name: "locations/1", title: "Reforma Tudo" }, { name: "locations/2", title: "Chaveiro" }] };
+    if (/\/locations\/\d\?readMask=name$/.test(url)) return { name: "locations/x" };
+    if (/reviews\?|fetchMultiDailyMetrics|searchkeywords|readMask=/.test(url)) return {};
+    return { error: { code: 404, message: "inesperado " + url } };
+  };
+  const a = await novaMarca(p, "Reforma Tudo");
+  await p.req("/api/orgs/1/mk/google/escolher", { metodo: "POST", quem: "admin", corpo: { n: await voltaGoogle(p, a), local_id: "locations/1" } });
+  const conexoes = () => p.env.DB.q("SELECT marca_id, local_nome FROM plt_mk_google ORDER BY marca_id");
+  assert.deepEqual(conexoes(), [{ marca_id: a, local_nome: "locations/1" }]);
+
+  // "Conectar conta nova" com o mesmo perfil: não duplica, renova onde já estava e o perfil vazio criado para isso some.
+  const b = await novaMarca(p, "Minha empresa");
+  const nb = await voltaGoogle(p, b);
+  const locais = (await p.req(`/api/orgs/1/mk/google/locais?n=${nb}`, { quem: "admin" })).dados.locais;
+  assert.equal(locais.find(l => l.id === "locations/1").conectado_em, "Reforma Tudo");
+  const r = (await p.req("/api/orgs/1/mk/google/escolher", { metodo: "POST", quem: "admin", corpo: { n: nb, local_id: "locations/1", renomear: true } })).dados;
+  assert.equal(r.conectados[0].ja_estava_em, "Reforma Tudo");
+  assert.equal(r.perfil_vazio_descartado, true);
+  assert.deepEqual(conexoes(), [{ marca_id: a, local_nome: "locations/1" }], "continua uma conexão só");
+  assert.equal(p.env.DB.q("SELECT ativa FROM plt_mk_marcas WHERE id=?", b)[0].ativa, 0, "o perfil vazio não fica na lista");
+
+  // Duplicado antigo (de versões anteriores): a tela mostra, e reconectar limpa a cópia.
+  const c = await novaMarca(p, "Cópia");
+  p.env.DB.prepare("INSERT INTO plt_mk_google(org_id,marca_id,conta_nome,local_nome,local_titulo,token_cifrado,criado_ms,atualizado_ms) VALUES(1,?,?,?,?,?,?,?)").bind(c, "accounts/111", "locations/1", "Reforma Tudo", "x", 1, 1).run();
+  assert.equal((await p.req("/api/orgs/1/mk/google/estado", { quem: "admin" })).dados.contas.filter(x => x.local_nome === "locations/1").length, 2);
+  await p.req("/api/orgs/1/mk/google/escolher", { metodo: "POST", quem: "admin", corpo: { n: await voltaGoogle(p, a), local_id: "locations/1" } });
+  assert.deepEqual(conexoes(), [{ marca_id: a, local_nome: "locations/1" }], "a cópia saiu");
+
+  // Conexão presa num perfil já removido (versões antigas só escondiam o perfil): some ao abrir a tela.
+  p.env.DB.prepare("UPDATE plt_mk_marcas SET ativa=0 WHERE id=?").bind(c).run();
+  p.env.DB.prepare("INSERT INTO plt_mk_google(org_id,marca_id,conta_nome,local_nome,local_titulo,token_cifrado,criado_ms,atualizado_ms) VALUES(1,?,?,?,?,?,?,?)").bind(c, "accounts/111", "locations/2", "Chaveiro", "x", 1, 1).run();
+  await p.req("/api/orgs/1/mk/google/estado", { quem: "admin" });
+  assert.deepEqual(conexoes(), [{ marca_id: a, local_nome: "locations/1" }]);
+
+  // A conexão é conferida no Google: perfil que a conta não administra mais aparece como "conexão caiu".
+  let est = (await p.req("/api/orgs/1/mk/google/estado", { quem: "admin" })).dados.contas[0];
+  assert.equal(est.conexao_erro, null, JSON.stringify(est));
+  assert.ok(est.verificado_ms > 0, "foi conferida no Google");
+  semAcesso = true;
+  await p.req("/api/orgs/1/mk/google/verificar", { metodo: "POST", quem: "admin", corpo: {} });
+  est = (await p.req("/api/orgs/1/mk/google/estado", { quem: "admin" })).dados.contas[0];
+  assert.match(est.conexao_erro || "", /não administra mais este perfil/);
+  semAcesso = false;
+  // Reconectar limpa o aviso.
+  await p.req("/api/orgs/1/mk/google/escolher", { metodo: "POST", quem: "admin", corpo: { n: await voltaGoogle(p, a), local_id: "locations/1" } });
+  assert.equal((await p.req("/api/orgs/1/mk/google/estado", { quem: "admin" })).dados.contas[0].conexao_erro, null);
+
+  // Desconectar apaga de verdade; desconectar de novo não dá erro.
+  const d1 = await p.req("/api/orgs/1/mk/google/desconectar", { metodo: "POST", quem: "admin", corpo: { marca_id: a } });
+  assert.equal(d1.dados.ok, true); assert.equal(d1.dados.perfil, "Reforma Tudo");
+  assert.deepEqual(conexoes(), []);
+  assert.equal((await p.req("/api/orgs/1/mk/google/desconectar", { metodo: "POST", quem: "admin", corpo: { marca_id: a } })).dados.ja_estava_desconectado, true);
+
+  // Remover o perfil desconecta o que ele tinha.
+  await p.req("/api/orgs/1/mk/google/escolher", { metodo: "POST", quem: "admin", corpo: { n: await voltaGoogle(p, a), local_id: "locations/2" } });
+  assert.equal(conexoes().length, 1);
+  assert.equal((await p.req(`/api/orgs/1/mk/marcas/${a}/remover`, { metodo: "POST", quem: "admin", corpo: {} })).status, 200);
+  assert.deepEqual(conexoes(), [], "remover o perfil desconecta o Google dele");
+  const loc2 = (await p.req(`/api/orgs/1/mk/google/locais?n=${await voltaGoogle(p, await novaMarca(p, "Nova"))}`, { quem: "admin" })).dados.locais;
+  assert.ok(loc2.every(l => !l.conectado_em), "perfil removido não conta como já conectado");
+});
+
+test("Contas conectadas: a mesma página/Instagram nunca entra duas vezes, desconectar apaga e acesso cortado aparece", async () => {
+  const p = await criarPlataforma({ META_APP_ID: "123456", META_APP_SECRET: "segredo-do-app" });
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  let acessoCortado = false;
+  p.meta = (url) => {
+    if (url.includes("oauth/access_token") && url.includes("code=")) return { access_token: "curto" };
+    if (url.includes("oauth/access_token")) return { access_token: "longo" };
+    if (url.includes("me/accounts")) return { data: [{ id: "PAG1", name: "Clínica Sol", access_token: "token-da-pagina", instagram_business_account: { id: "IG1", username: "clinicasol" } }, { id: "PAG2", name: "Outra", access_token: "t2" }] };
+    if (url.includes("/PAG1?") && url.includes("fields=id%2Cname%2Cinstagram_business_account")) return acessoCortado ? { error: { code: 190, message: "Error validating access token" } } : { id: "PAG1", name: "Clínica Sol", instagram_business_account: { id: "IG1" } };
+    return {};
+  };
+  const contas = () => p.env.DB.q("SELECT marca_id, pagina_id FROM plt_mk_contas ORDER BY marca_id");
+  const a = await novaMarca(p, "Clínica Sol");
+  await p.req("/api/orgs/1/mk/meta/escolher", { metodo: "POST", quem: "admin", corpo: { n: await voltaMeta(p, a), pagina_id: "PAG1" } });
+  assert.deepEqual(contas(), [{ marca_id: a, pagina_id: "PAG1" }]);
+
+  // Conectar a mesma página de novo por "Conectar conta nova": renova no mesmo perfil, sem duplicar.
+  const b = await novaMarca(p, "Minha empresa");
+  const nb = await voltaMeta(p, b);
+  const pags = (await p.req(`/api/orgs/1/mk/meta/paginas?n=${nb}`, { quem: "admin" })).dados.paginas;
+  assert.equal(pags.find(x => x.id === "PAG1").conectado_em, "Clínica Sol");
+  const r = (await p.req("/api/orgs/1/mk/meta/escolher", { metodo: "POST", quem: "admin", corpo: { n: nb, pagina_ids: ["PAG1"], renomear: true } })).dados;
+  assert.equal(r.conectadas[0].ja_estava_em, "Clínica Sol");
+  assert.equal(r.perfil_vazio_descartado, true);
+  assert.deepEqual(contas(), [{ marca_id: a, pagina_id: "PAG1" }]);
+
+  // Conexão de verdade: acesso cortado na Meta aparece como conexão caída.
+  assert.equal((await p.req("/api/orgs/1/mk/meta/estado", { quem: "admin" })).dados.contas[0].conexao_erro, null);
+  acessoCortado = true;
+  await p.req("/api/orgs/1/mk/meta/verificar", { metodo: "POST", quem: "admin", corpo: {} });
+  assert.match((await p.req("/api/orgs/1/mk/meta/estado", { quem: "admin" })).dados.contas[0].conexao_erro, /Reconectar/);
+
+  // Desconectar apaga; remover perfil desconecta.
+  const d = (await p.req("/api/orgs/1/mk/meta/desconectar", { metodo: "POST", quem: "admin", corpo: { marca_id: a } })).dados;
+  assert.deepEqual([d.ok, d.pagina, d.instagram], [true, "Clínica Sol", "clinicasol"]);
+  assert.deepEqual(contas(), []);
+  acessoCortado = false;
+  await p.req("/api/orgs/1/mk/meta/escolher", { metodo: "POST", quem: "admin", corpo: { n: await voltaMeta(p, a), pagina_id: "PAG1" } });
+  assert.equal(contas()[0].marca_id, a);
+  await p.req(`/api/orgs/1/mk/marcas/${a}/remover`, { metodo: "POST", quem: "admin", corpo: {} });
+  assert.deepEqual(contas(), [], "remover o perfil desconecta Instagram e Facebook dele");
+});
+
+test("Post no Google: só vira Publicado quando o Google confirma que está no ar; em análise não conta, e sem confirmação volta com aviso", async () => {
+  const p = await criarPlataforma({ GOOGLE_CLIENT_ID: "c.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "s" });
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const estadoDoPost = {}; let envios = 0;
+  p.google = (url, metodo) => {
+    if (url.startsWith("https://oauth2.googleapis.com/token")) return { access_token: "ya29.a", refresh_token: "1//perm", expires_in: 3599 };
+    if (url.includes("/v1/accounts?")) return { accounts: [{ name: "accounts/111" }] };
+    if (url.includes("/accounts/111/locations?")) return { locations: [{ name: "locations/1", title: "Reforma Tudo" }] };
+    if (url.endsWith("/localPosts") && metodo === "POST") { envios++; const nome = `accounts/111/locations/1/localPosts/p${envios}`; estadoDoPost[nome] ??= "PROCESSING"; return { name: nome, state: "PROCESSING" }; }
+    const m = url.match(/(accounts\/111\/locations\/1\/localPosts\/p\d+)$/);
+    if (m && metodo === "GET") return { name: m[1], state: estadoDoPost[m[1]], searchUrl: "https://local.google.com/" + m[1].split("/").pop() };
+    if (/readMask=|reviews\?|fetchMultiDailyMetrics|searchkeywords/.test(url)) return {};
+    return { error: { code: 404, message: "inesperado " + url } };
+  };
+  const marca = await novaMarca(p, "Reforma Tudo");
+  await p.req("/api/orgs/1/mk/google/escolher", { metodo: "POST", quem: "admin", corpo: { n: await voltaGoogle(p, marca), local_id: "locations/1" } });
+  const criar = async titulo => (await p.req("/api/orgs/1/mk/posts", { metodo: "POST", quem: "admin", corpo: { marca_id: marca, canais: ["google"], formato: "google", data: "2020-01-01", hora: "09:00", titulo, legenda: "Texto do post " + titulo } })).dados.id;
+  const linha = id => { const r = p.env.DB.q("SELECT status, publicacao FROM plt_mk_posts WHERE id=?", id)[0]; return { status: r.status, google: JSON.parse(r.publicacao || "{}").google || {} }; };
+  const cron = async () => { const modW = await import("../src/worker.js"); const pend = []; await modW.default.scheduled({}, p.env, { waitUntil: pr => pend.push(pr) }); await Promise.all(pend); await new Promise(r => setTimeout(r, 30)); };
+  const recuar = (id, ms) => p.env.DB.prepare("UPDATE plt_mk_posts SET publicacao=json_set(publicacao,'$.google.em',?) WHERE id=?").bind(Date.now() - ms, id).run();
+
+  // 1) O Google ainda está analisando: a DENIA NÃO diz que publicou.
+  const a = await criar("A");
+  const ap = (await p.req(`/api/orgs/1/mk/posts/${a}/acao`, { metodo: "POST", quem: "admin", corpo: { acao: "aprovar" } })).dados;
+  assert.equal(ap.publicado, false);
+  assert.equal(ap.em_analise, true);
+  assert.match(ap.resumo, /em análise pelo Google; ainda não está no ar/);
+  assert.doesNotMatch(ap.resumo, /Publicado\./);
+  assert.deepEqual([linha(a).status, linha(a).google.estado], ["APROVADO", "PROCESSING"]);
+  // O agendador não envia de novo (não duplica o post no Google) nem apaga o que está em análise.
+  await cron();
+  assert.equal(envios, 1, "não reenvia enquanto o Google analisa");
+  assert.equal(linha(a).google.estado, "PROCESSING");
+  // 2) O Google confirmou: agora sim, Publicado.
+  estadoDoPost["accounts/111/locations/1/localPosts/p1"] = "LIVE";
+  recuar(a, 10 * 60000);
+  await cron();
+  assert.deepEqual([linha(a).status, linha(a).google.estado], ["PUBLICADO", "LIVE"]);
+  assert.ok(linha(a).google.conferido);
+
+  // 3) Confirmado na hora pelo Google: Publicado direto.
+  const b = await criar("B");
+  estadoDoPost["accounts/111/locations/1/localPosts/p2"] = "LIVE";
+  const bp = (await p.req(`/api/orgs/1/mk/posts/${b}/acao`, { metodo: "POST", quem: "admin", corpo: { acao: "aprovar" } })).dados;
+  assert.equal(bp.publicado, true); assert.match(bp.resumo, /publicado\. Google: https:\/\/local\.google\.com\/p2/i);
+  assert.equal(linha(b).status, "PUBLICADO");
+
+  // 4) Recusado depois de analisar: volta para Aprovado com o motivo.
+  const c = await criar("C");
+  await p.req(`/api/orgs/1/mk/posts/${c}/acao`, { metodo: "POST", quem: "admin", corpo: { acao: "aprovar" } });
+  estadoDoPost["accounts/111/locations/1/localPosts/p3"] = "REJECTED";
+  recuar(c, 10 * 60000);
+  await cron();
+  assert.equal(linha(c).status, "APROVADO"); assert.match(linha(c).google.erro, /recusou o post depois de analisar/);
+
+  // 5) Em análise por mais de 3 dias: não fica "pendurado" como se tivesse saído.
+  const d = await criar("D");
+  await p.req(`/api/orgs/1/mk/posts/${d}/acao`, { metodo: "POST", quem: "admin", corpo: { acao: "aprovar" } });
+  recuar(d, 4 * 86400000);
+  await cron();
+  assert.equal(linha(d).status, "APROVADO"); assert.match(linha(d).google.erro, /não confirmou este post em 3 dias/);
+
+  // 6) Google desconectado enquanto o post estava em análise: avisa que não dá para garantir.
+  const e = await criar("E");
+  await p.req(`/api/orgs/1/mk/posts/${e}/acao`, { metodo: "POST", quem: "admin", corpo: { acao: "aprovar" } });
+  await p.req("/api/orgs/1/mk/google/desconectar", { metodo: "POST", quem: "admin", corpo: { marca_id: marca } });
+  recuar(e, 10 * 60000);
+  await cron();
+  assert.equal(linha(e).status, "APROVADO"); assert.match(linha(e).google.erro, /desconectado antes de confirmar/);
 });

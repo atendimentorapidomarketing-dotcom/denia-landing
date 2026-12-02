@@ -53,6 +53,20 @@
     foguete: ["M5 15c-1.5 1.3-2 4-2 6 2 0 4.7-.5 6-2", "M9 15l-3-3c1-4 4.5-9 12-9 0 7.5-5 11-9 12z", "M14.5 9.5a1 1 0 1 0 0-.01"]
   };
 
+  // Cada seção do menu (Início, Dia a dia, Administrativo e financeiro…) com a sua cor: o título e os ícones
+  // dos itens dela. As cores seguem a ordem das seções que aparecem e se ajustam sozinhas ao tema claro/escuro.
+  function colorirGruposDoMenu() {
+    let n = 0, cor = "";
+    for (const el of document.querySelectorAll("#lateral-nav > *")) {
+      if (el.classList.contains("lateral-grupo")) {
+        if (el.classList.contains("oculto") || getComputedStyle(el).display === "none") { cor = ""; continue; }
+        cor = `var(--grupo-${(n++ % 7) + 1})`;
+        el.style.setProperty("--cor-grupo", cor);
+      } else if (el.tagName === "A") {
+        if (cor) el.style.setProperty("--cor-grupo", cor); else el.style.removeProperty("--cor-grupo");
+      }
+    }
+  }
   function aviso(texto, tipo) {
     if (tipo === "erro" && piloto.ativo) piloto.erros.push(texto);
     const el = h("div", { class: "aviso" + (tipo ? " aviso-" + tipo : ""), role: tipo === "erro" ? "alert" : "status", text: texto });
@@ -451,6 +465,7 @@
       while (el && !el.classList.contains("lateral-grupo")) { if (el.tagName === "A" && !el.classList.contains("oculto")) algum = true; el = el.nextElementSibling; }
       g.classList.toggle("oculto", !algum);
     });
+    colorirGruposDoMenu();
     if (ehRevisor()) $("status-engine").replaceChildren(h("span", { class: "ponto" }), "Revisor de aprendizados");
     else if (!estado.eu.usuario.trocar_senha) {
       atualizarStatus(); atualizarAprovacoes();
@@ -4004,6 +4019,7 @@ Botão só com texto = resposta.` })),
     document.body.classList.toggle("modo-temporada", modo === "temporada");
     for (const el of nav.children) { const m = el.dataset.modoDe; el.classList.toggle("fora", modo ? !(m && m.split(" ").includes(modo)) : Boolean(m)); }
     const t = $("titulo-modo"); if (t) t.textContent = modo ? NOME_MODO[modo] : "";
+    colorirGruposDoMenu();
     const aba = param || ABA_PADRAO[nome] || "";
     nav.querySelectorAll("a").forEach(a => a.classList.toggle("ativo", !a.dataset.entra && a.dataset.rota === nome && (!a.dataset.aba || a.dataset.aba === aba)));
     return modo;
@@ -5599,7 +5615,8 @@ Botão só com texto = resposta.` })),
       pub.manual ? h("p", { class: "nota", text: `Marcado como publicado à mão${pub.manual.por ? " por " + pub.manual.por : ""} (publicado por fora da DENIA).` }) : null,
       (p.status === "APROVADO" || p.status === "PUBLICADO" ? (p.canais || []) : (p.canais || []).filter(c => pub[c])).map(c => {
         const r = pub[c] || {}, onde = r.perfil ? ` em ${r.perfil}` : "";
-        if (r.id) return h("div", {}, h("p", { class: "nota nota-ok" }, `✓ ${NOME_CANAL[c]}: publicado${onde}${r.estado === "PROCESSING" ? " (o Google ainda está analisando; a DENIA confere sozinha)" : r.conferido ? " · conferido no Google" : ""} `, r.link ? h("a", { href: r.link, target: "_blank", rel: "noopener noreferrer", text: "ver post" }) : null),
+        if (r.id && r.estado === "PROCESSING") return h("p", { class: "nota nota-alerta", text: `⏳ ${NOME_CANAL[c]}: enviado${onde}, em análise pelo Google. Ainda não está no ar; a DENIA confere sozinha e só marca como publicado quando o Google confirmar.` });
+        if (r.id) return h("div", {}, h("p", { class: "nota nota-ok" }, `✓ ${NOME_CANAL[c]}: publicado${onde}${r.conferido ? " · conferido no Google" : ""} `, r.link ? h("a", { href: r.link, target: "_blank", rel: "noopener noreferrer", text: "ver post" }) : null),
           r.aviso ? h("p", { class: "nota nota-alerta", text: "⚠ " + r.aviso }) : null);
         if (r.removido) return h("p", { class: "nota", text: `↩ ${NOME_CANAL[c]}: retirado do ar${r.perfil ? " (" + r.perfil + ")" : ""} em ${new Date(r.removido).toLocaleString(LOCALE)}` });
         if (r.erro) return h("p", { class: "nota nota-alerta", text: `✗ ${NOME_CANAL[c]}: não publicado — ${r.erro}` });
@@ -5649,7 +5666,7 @@ Botão só com texto = resposta.` })),
         try {
           await salvar(true);
           const r = await mk(`posts/${p.id}/publicar`, { metodo: "POST", corpo: {} });
-          aviso(r.resumo, "ok"); fechar(); recarregar && recarregar();
+          aviso(r.resumo, r.ok ? "ok" : "info"); fechar(); recarregar && recarregar();
         } catch (e) { aviso(e.message, "erro"); } finally { b.textContent = "Publicar agora"; }
       }, "btn-primario") : null,
       pode("ADMIN") && ["google", "facebook", "instagram"].some(c => pub[c] && pub[c].id) ? botao("Tirar do ar", async (_e, b) => {
@@ -5752,7 +5769,7 @@ Botão só com texto = resposta.` })),
           h("p", { class: "aprovacao-legenda", text: p.legenda || "" }),
           p.revisao ? h("p", { class: "evidencia", text: `Revisão da IA: ${p.revisao.nota}/10 — ${p.revisao.comentario}` }) : null,
           h("div", { class: "acoes" },
-            pode("ADMIN") ? botao("Aprovar", async (_e, b) => { b.textContent = "Aprovando…"; try { const r = await mk(`posts/${p.id}/acao`, { metodo: "POST", corpo: { acao: "aprovar" } }); aviso(r.resumo || "Aprovado.", r.resumo && /falhou/.test(r.resumo) ? "erro" : "ok"); navegar(); atualizarAprovacoes(); } catch (e) { aviso(e.message, "erro"); b.textContent = "Aprovar"; } }, "btn-primario btn-pequeno") : null,
+            pode("ADMIN") ? botao("Aprovar", async (_e, b) => { b.textContent = "Aprovando…"; try { const r = await mk(`posts/${p.id}/acao`, { metodo: "POST", corpo: { acao: "aprovar" } }); aviso(r.resumo || "Aprovado.", r.resumo && /falhou/.test(r.resumo) ? "erro" : r.em_analise ? "info" : "ok"); navegar(); atualizarAprovacoes(); } catch (e) { aviso(e.message, "erro"); b.textContent = "Aprovar"; } }, "btn-primario btn-pequeno") : null,
             botao("Abrir e editar", () => editorPost(p, lista, () => navegar()), "btn-secundario btn-pequeno"))));
     })));
   }
@@ -5823,16 +5840,19 @@ Botão só com texto = resposta.` })),
     let d;
     try { d = await mk(`meta/paginas?n=${encodeURIComponent(nonce)}`); }
     catch (e) { aviso(e.message, "erro"); irPara("#/marcas"); return; }
+    const primeiraNova = d.paginas.findIndex(p => !p.conectado_em);
     const opcoes = h("div", { class: "lista-saude lista-rolavel" }, d.paginas.map((p, i) => h("label", { class: "opcao-pagina" },
-      h("input", { type: "checkbox", name: "pagina-meta", value: p.id, checked: i === 0 }),
-      h("span", {}, h("strong", { text: p.nome }), h("span", { class: "sub", text: p.ig_usuario ? `Instagram @${p.ig_usuario}` : "Sem Instagram profissional ligado a esta página" })))));
+      h("input", { type: "checkbox", name: "pagina-meta", value: p.id, checked: i === (primeiraNova >= 0 ? primeiraNova : 0) }),
+      h("span", {}, h("strong", { text: p.nome }), h("span", { class: "sub", text: (p.ig_usuario ? `Instagram @${p.ig_usuario}` : "Sem Instagram profissional ligado a esta página") + (p.conectado_em ? ` · já está na DENIA (${p.conectado_em})` : "") })))));
     if (!(await modal({ titulo: "Quais páginas você quer conectar?", conteudo: [h("p", { class: "dica", text: "Marque uma ou várias. Cada página marcada vira um perfil, com a logo e os dados puxados sozinhos." }), ...(d.paginas.length > 6 ? [filtroDaLista(opcoes, `Procurar entre as ${d.paginas.length} páginas`)] : []), opcoes], confirmar: "Conectar" }))) { irPara("#/marcas"); return; }
     const ids = [...opcoes.querySelectorAll("input:checked")].map(x => x.value);
     try {
       aviso(ids.length > 1 ? `Conectando ${ids.length} páginas e puxando os dados…` : "Conectando e puxando os dados da página…");
       const r = await mk("meta/escolher", { metodo: "POST", corpo: { n: nonce, pagina_ids: ids, renomear: perfilNovo(d.marca_id) } });
       const cs = r.conectadas || [];
-      aviso(cs.length > 1 ? `${cs.length} páginas conectadas: ${cs.map(c => c.pagina).join(", ")}. Cada uma virou um perfil.` : (r.instagram ? `Conectado: ${r.pagina} · @${r.instagram}.` : `Conectado: ${r.pagina}.`) + textoPreenchidos(r.preenchidos), "ok");
+      const renovadasM = cs.filter(c => c.ja_estava_em);
+      aviso((cs.length > 1 ? `${cs.length} páginas conectadas: ${cs.map(c => c.pagina).join(", ")}.` : (r.instagram ? `Conectado: ${r.pagina} · @${r.instagram}.` : `Conectado: ${r.pagina}.`) + textoPreenchidos(r.preenchidos))
+        + (renovadasM.length ? ` ${renovadasM.map(c => `${c.pagina} já estava em ${c.ja_estava_em}: só a conexão foi renovada, sem duplicar.`).join(" ")}` : ""), "ok");
       cacheMeta = null; cacheMarcas = null;
     } catch (e) { aviso(e.message, "erro"); }
     irPara("#/marcas");
@@ -5847,6 +5867,22 @@ Botão só com texto = resposta.` })),
     return d;
   }
   const contaGoogleDa = (g, marcaId) => (g.contas || []).find(c => String(c.marca_id) === String(marcaId)) || null;
+  // Desconectar sem apagar nada: tira só o acesso da DENIA a esta conta. O perfil, os posts e as avaliações
+  // já trazidas continuam aqui, e o perfil no Google/Instagram/Facebook não é mexido.
+  async function desconectarGoogle(marca, conta) {
+    if (!(await modal({ titulo: `Desconectar o Google de ${marca.nome}?`, conteudo: [
+      `A DENIA para de publicar, de responder avaliações e de ler os números do perfil ${conta && conta.local_titulo ? "“" + conta.local_titulo + "” " : ""}no Google.`,
+      "Nada é apagado: o seu perfil no Google continua igual, e o que já está na DENIA (posts, avaliações, relatórios) fica guardado. Você pode conectar de novo quando quiser."], confirmar: "Desconectar", perigo: true }))) return;
+    try { await mk("google/desconectar", { metodo: "POST", corpo: { marca_id: marca.id } }); cacheGoogle = null; aviso(`Google desconectado de ${marca.nome}. Nada foi apagado.`, "ok"); navegar(); }
+    catch (e) { aviso(e.message, "erro"); }
+  }
+  async function desconectarMeta(marca) {
+    if (!(await modal({ titulo: `Desconectar o Instagram e o Facebook de ${marca.nome}?`, conteudo: [
+      "A DENIA para de publicar e de responder no Instagram e no Facebook deste perfil (as duas redes saem juntas: é a mesma autorização da Meta).",
+      "Nada é apagado: as suas contas continuam iguais, e o que já está na DENIA fica guardado. Você pode conectar de novo quando quiser."], confirmar: "Desconectar", perigo: true }))) return;
+    try { await mk("meta/desconectar", { metodo: "POST", corpo: { marca_id: marca.id } }); cacheMeta = null; aviso(`Instagram e Facebook desconectados de ${marca.nome}. Nada foi apagado.`, "ok"); navegar(); }
+    catch (e) { aviso(e.message, "erro"); }
+  }
   async function conectarGoogle(marca, extra) {
     const g = await estadoGoogle(true);
     if (g.erro) { aviso(g.erro, "erro"); return; }
@@ -5880,9 +5916,11 @@ Botão só com texto = resposta.` })),
     try {
       aviso(ids.length > 1 ? `Conectando ${ids.length} perfis do Google e trazendo as avaliações…` : "Conectando o perfil do Google e trazendo as avaliações…");
       const r = await mk("google/escolher", { metodo: "POST", corpo: { n: nonce, local_ids: ids, renomear: perfilNovo(d.marca_id) } });
-      if ((r.conectados || []).length > 1) { aviso(`${r.conectados.length} perfis do Google conectados${r.conectados.length <= 6 ? ": " + r.conectados.map(c => c.perfil).join(", ") : ""}. As avaliações e os dados de cada um continuam chegando em segundo plano.`, "ok"); cacheGoogle = null; cacheMarcas = null; irPara("#/marcas"); return; }
+      const renovadosG = (r.conectados || []).filter(c => c.ja_estava_em);
+      const semDuplicar = renovadosG.length ? ` ${renovadosG.length === 1 ? `${renovadosG[0].perfil} já estava em ${renovadosG[0].ja_estava_em}` : `${renovadosG.length} deles já estavam na DENIA`}: só a conexão foi renovada, sem duplicar.` : "";
+      if ((r.conectados || []).length > 1) { aviso(`${r.conectados.length} perfis do Google conectados${r.conectados.length <= 6 ? ": " + r.conectados.map(c => c.perfil).join(", ") : ""}. As avaliações e os dados de cada um continuam chegando em segundo plano.${semDuplicar}`, "ok"); cacheGoogle = null; cacheMarcas = null; irPara("#/marcas"); return; }
       const s = r.sincronizacao || {};
-      aviso(`Google conectado: ${r.perfil}.${s.avaliacoes_total != null ? ` ${s.avaliacoes_total} avaliação(ões) trazidas do perfil.` : s.em_andamento ? " As avaliações e os dados continuam chegando em segundo plano; aparecem em instantes." : ""}` + textoPreenchidos(r.preenchidos), "ok");
+      aviso(`Google conectado: ${r.perfil}.${s.avaliacoes_total != null ? ` ${s.avaliacoes_total} avaliação(ões) trazidas do perfil.` : s.em_andamento ? " As avaliações e os dados continuam chegando em segundo plano; aparecem em instantes." : ""}` + textoPreenchidos(r.preenchidos) + semDuplicar, "ok");
       cacheGoogle = null; cacheMarcas = null;
     } catch (e) { aviso(e.message, "erro"); }
     irPara("#/marcas");
@@ -5903,6 +5941,10 @@ Botão só com texto = resposta.` })),
         pode("ADMIN") ? h("div", { class: "acoes", style: "justify-content:center" }, botao("Conectar Google", () => conectarNovoPerfil("google"), "btn-primario"), botao("Conectar Instagram e Facebook", () => conectarNovoPerfil("meta"), "btn-primario"), botao("Preencher à mão", () => formMarca({}), "btn-secundario")) : null));
       return;
     }
+    // Mesma conta em mais de um perfil (sobra de versões antigas): mostra onde mais ela está.
+    const nomeDe = id => (lista.find(x => String(x.id) === String(id)) || {}).nome || "outro perfil";
+    const outros = (contas, chave, c) => (contas || []).filter(x => x[chave] && x[chave] === c[chave] && String(x.marca_id) !== String(c.marca_id) && lista.some(l => String(l.id) === String(x.marca_id))).map(x => nomeDe(x.marca_id)).join(", ");
+    const repetidoG = c => outros(goo.contas, "local_nome", c), repetidoM = c => outros(meta.contas, "pagina_id", c);
     area.replaceChildren(...lista.map(m => {
       const conta = contaDa(meta, m.id), contaG = contaGoogleDa(goo, m.id);
       return h("article", { class: "cartao vidro marca-cartao" },
@@ -5910,13 +5952,21 @@ Botão só com texto = resposta.` })),
         // Cada canal com a sua situação e o seu botão. Nenhum depende do outro: o Google funciona sozinho.
         h("ul", { class: "lista-saude" },
           h("li", {}, h("span", {}, h("strong", { text: "Google (perfil da empresa)" }), h("span", { class: "sub", style: "display:block", text: contaG ? String(contaG.local_titulo || "").slice(0, 60) : "Avaliações, posts, posição no Maps e desempenho" })),
-            contaG ? h("span", { class: "acoes" }, selo("Conectado", "ok"), pode("ADMIN") ? botao("Desconectar Google", async () => { if (!(await modal({ titulo: `Desconectar o Google de ${m.nome}?`, conteudo: "A DENIA para de publicar e de buscar avaliações no perfil do Google desta marca.", confirmar: "Desconectar", perigo: true }))) return; try { await mk("google/desconectar", { metodo: "POST", corpo: { marca_id: m.id } }); cacheGoogle = null; navegar(); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario btn-pequeno") : null) : pode("ADMIN") ? botao("Conectar Google", () => conectarGoogle(m), "btn-primario btn-pequeno") : selo("Não conectado", "alerta")),
+            contaG ? h("span", { class: "acoes" }, contaG.conexao_erro ? selo("Conexão caiu", "erro") : selo("Conectado", "ok"), repetidoG(contaG) ? selo("Repetido em outro perfil", "alerta") : null,
+              pode("ADMIN") && contaG.conexao_erro ? botao("Reconectar", () => conectarGoogle(m), "btn-primario btn-pequeno") : null,
+              pode("ADMIN") ? botao("Desconectar Google", () => desconectarGoogle(m, contaG), "btn-secundario btn-pequeno") : null) : pode("ADMIN") ? botao("Conectar Google", () => conectarGoogle(m), "btn-primario btn-pequeno") : selo("Não conectado", "alerta")),
+          contaG && contaG.conexao_erro ? h("li", {}, h("span", { class: "sub", text: contaG.conexao_erro })) : null,
+          contaG && repetidoG(contaG) ? h("li", {}, h("span", { class: "sub", text: `Este mesmo perfil do Google também está em: ${repetidoG(contaG)}. Desconecte nos perfis que sobram para não publicar duas vezes.` })) : null,
           h("li", {}, h("span", {}, h("strong", { text: "Instagram e Facebook (opcional)" }), h("span", { class: "sub", style: "display:block", text: conta ? `${conta.ig_usuario ? "@" + conta.ig_usuario + " · " : ""}${String(conta.pagina_nome || "").slice(0, 40)}` : "Só se quiser que a DENIA publique e responda lá também" })),
-            conta ? h("span", { class: "acoes" }, selo("Conectado", "ok"), pode("ADMIN") ? botao("Desconectar", async () => { if (!(await modal({ titulo: `Desconectar ${m.nome}?`, conteudo: "A DENIA para de publicar sozinha nesta marca.", confirmar: "Desconectar", perigo: true }))) return; try { await mk("meta/desconectar", { metodo: "POST", corpo: { marca_id: m.id } }); cacheMeta = null; navegar(); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario btn-pequeno") : null) : pode("ADMIN") ? botao("Conectar", () => conectarMeta(m), "btn-secundario btn-pequeno") : selo("Não conectado", "info"))),
+            conta ? h("span", { class: "acoes" }, conta.conexao_erro ? selo("Conexão caiu", "erro") : selo("Conectado", "ok"), repetidoM(conta) ? selo("Repetido em outro perfil", "alerta") : null,
+              pode("ADMIN") && conta.conexao_erro ? botao("Reconectar", () => conectarMeta(m), "btn-primario btn-pequeno") : null,
+              pode("ADMIN") ? botao("Desconectar", () => desconectarMeta(m), "btn-secundario btn-pequeno") : null) : pode("ADMIN") ? botao("Conectar", () => conectarMeta(m), "btn-secundario btn-pequeno") : selo("Não conectado", "info")),
+          conta && conta.conexao_erro ? h("li", {}, h("span", { class: "sub", text: conta.conexao_erro })) : null,
+          conta && repetidoM(conta) ? h("li", {}, h("span", { class: "sub", text: `Esta mesma página também está em: ${repetidoM(conta)}. Desconecte nos perfis que sobram para não publicar duas vezes.` })) : null),
         h("p", { class: "nota" + (!contaG && !conta ? " nota-alerta" : ""), text: contaG && conta ? "Tudo conectado: a DENIA cuida do Google, do Instagram e do Facebook deste perfil." : contaG ? "Google conectado: avaliações, posts e números do Google já funcionam. Instagram e Facebook são opcionais." : conta ? "Instagram e Facebook conectados. Conecte o Google para cuidar também das avaliações e do Maps." : "Nada conectado ainda: conecte o Google, o Instagram/Facebook ou os dois." }),
         pode("ADMIN") ? h("div", { class: "acoes", style: "margin-top:14px" },
           botao("Editar", () => formMarca(m), "btn-secundario btn-pequeno"),
-          botao("Remover", async () => { if (!(await modal({ titulo: `Remover ${m.nome}?`, conteudo: "Os posts já criados continuam guardados.", confirmar: "Remover", perigo: true }))) return; await mk(`marcas/${m.id}/remover`, { metodo: "POST", corpo: {} }); navegar(); }, "btn-perigo btn-pequeno")) : null);
+          botao("Remover", async () => { if (!(await modal({ titulo: `Remover ${m.nome}?`, conteudo: "O perfil sai da lista e o Google, o Instagram e o Facebook dele são desconectados. Os posts já criados continuam guardados.", confirmar: "Remover", perigo: true }))) return; try { await mk(`marcas/${m.id}/remover`, { metodo: "POST", corpo: {} }); cacheMarcas = null; cacheGoogle = null; cacheMeta = null; aviso(`${m.nome} removido e desconectado.`, "ok"); navegar(); } catch (e) { aviso(e.message, "erro"); } }, "btn-perigo btn-pequeno")) : null);
     }));
   }
   const IDIOMAS_CONTEUDO = [["pt-BR", "Português (Brasil)"], ["en", "English"], ["es", "Español"], ["de", "Deutsch"], ["it", "Italiano"], ["fr", "Français"], ["ja", "日本語"], ["hi", "हिन्दी"]];
@@ -6408,7 +6458,9 @@ Botão só com texto = resposta.` })),
       const c = contaDa(meta, m.id);
       if (!c) return pode("ADMIN") ? botao("Conectar", () => conectarMeta(m), "btn-primario btn-pequeno") : selo("Não conectada", "alerta");
       if (canal === "instagram" && !c.ig_id) return selo("Página sem Instagram profissional", "alerta");
-      return h("span", { class: "acoes" }, selo("Conectada", "ok"), pode("ADMIN") ? botao("Reconectar", () => conectarMeta(m), "btn-secundario btn-pequeno") : null);
+      return h("span", { class: "acoes" }, c.conexao_erro ? selo("Conexão caiu", "erro") : selo("Conectada", "ok"),
+        pode("ADMIN") ? botao("Reconectar", () => conectarMeta(m), c.conexao_erro ? "btn-primario btn-pequeno" : "btn-secundario btn-pequeno") : null,
+        pode("ADMIN") ? botao("Desconectar", () => desconectarMeta(m), "btn-secundario btn-pequeno") : null);
     };
     trocar(area, h("section", { class: "grade grade-2" },
       h("div", { class: "cartao vidro" }, h("h3", { text: "Contas por perfil" }),
@@ -6471,13 +6523,15 @@ Botão só com texto = resposta.` })),
         const g = await estadoGoogle(true);
         const marca = lista.find(m => String(m.id) === String(marcaId));
         const c = contaGoogleDa(g, marcaId);
-        area.replaceChildren(h("div", { class: "cartao vidro" }, h("h3", { text: c ? `Conectado: ${c.local_titulo}` : "Conectar o perfil" }),
+        area.replaceChildren(h("div", { class: "cartao vidro" }, h("h3", { text: c ? `${c.conexao_erro ? "Conexão caiu" : "Conectado"}: ${c.local_titulo}` : "Conectar o perfil" }),
+          c && c.conexao_erro ? h("p", { class: "nota nota-alerta", text: c.conexao_erro }) : null,
           c ? h("p", { text: `A DENIA publica os posts aprovados neste perfil, traz as avaliações novas de hora em hora e publica as respostas direto no Google.${c.sincronizado_ms ? " Última atualização: " + new Date(c.sincronizado_ms).toLocaleString(LOCALE) + "." : ""}` })
             : h("ol", { class: "passos" }, h("li", {}, "Entre com a conta do Google que é proprietária ou administradora do perfil da empresa."),
               h("li", {}, "Autorize a DENIA e escolha o perfil da empresa."),
               h("li", {}, "Pronto: os posts aprovados saem no perfil, as avaliações chegam sozinhas e as respostas são publicadas no Google.")),
           c && c.erro ? h("p", { class: "nota nota-alerta", text: `${c.erro} Clique em Reconectar Google e entre com a conta dona do perfil.` }) : null,
-          pode("ADMIN") ? h("div", { class: "acoes" }, c ? botao("Reconectar Google", () => conectarGoogle(marca), c.erro ? "btn-primario" : "btn-secundario") : null, c ? botao("Atualizar agora", async (_e, b) => { b.textContent = "Atualizando…"; try { const r = await mk("google/sincronizar", { metodo: "POST", corpo: { marca_id: marcaId } }); aviso(`Atualizado: ${r.avaliacoes_novas} avaliação(ões) nova(s).`, "ok"); navegar(); } catch (e) { aviso(e.message, "erro"); } finally { b.textContent = "Atualizar agora"; } }, "btn-secundario")
+          pode("ADMIN") ? h("div", { class: "acoes" }, c ? botao("Reconectar Google", () => conectarGoogle(marca), c.erro || c.conexao_erro ? "btn-primario" : "btn-secundario") : null,
+            c ? botao("Desconectar Google", () => desconectarGoogle(marca, c), "btn-perigo") : null, c ? botao("Atualizar agora", async (_e, b) => { b.textContent = "Atualizando…"; try { const r = await mk("google/sincronizar", { metodo: "POST", corpo: { marca_id: marcaId } }); aviso(`Atualizado: ${r.avaliacoes_novas} avaliação(ões) nova(s).`, "ok"); navegar(); } catch (e) { aviso(e.message, "erro"); } finally { b.textContent = "Atualizar agora"; } }, "btn-secundario")
             : botao("Conectar Google", () => conectarGoogle(marca), "btn-primario")) : null,
           pode("ADMIN") ? h("div", { class: "acoes", style: "margin-top:10px" }, botao("Conectar outra conta do Google", () => conectarNovoPerfil("google"), "btn-secundario btn-pequeno"), h("span", { class: "sub", text: "Traz outros perfis de empresa (de outra conta do Google ou da mesma). Cada um vira um perfil aqui." })) : null,
           h("p", { class: "nota nota-alerta", text: "Importante: a DENIA nunca escreve avaliações para o próprio perfil — isso é proibido pelo Google e pode suspender o perfil. Ela pede avaliações aos clientes reais depois de cada atendimento." })));
@@ -7309,7 +7363,7 @@ Botão só com texto = resposta.` })),
         h("div", { class: "tabela-caixa" }, h("table", {},
           h("thead", {}, h("tr", {}, ["Perfil", "Nota", "Avaliações", "Sem resposta", "Ruins (30 dias)", "Posts (30 dias)", "Programados", "Posição nas buscas", ""].map(t => h("th", { text: t })))),
           h("tbody", {}, perfis.map(p => h("tr", {},
-            h("td", {}, h("strong", { text: p.local_titulo || p.nome }), p.erro ? h("span", { class: "sub", style: "color:#f87171", text: "Conexão com problema: " + p.erro }) : h("span", { class: "sub", text: p.sincronizado_ms ? "Atualizado " + quando(p.sincronizado_ms) : "Aguardando a primeira leitura" })),
+            h("td", {}, h("strong", { text: p.local_titulo || p.nome }), p.erro ? h("span", { class: "sub", style: "color:var(--cl-f87171, #f87171)", text: "Conexão com problema: " + p.erro }) : h("span", { class: "sub", text: p.sincronizado_ms ? "Atualizado " + quando(p.sincronizado_ms) : "Aguardando a primeira leitura" })),
             h("td", { text: nota(p.media_google) }), h("td", { text: numero(p.total_google || 0) }),
             h("td", {}, Number(p.sem_resposta) ? h("a", { href: "#/google/avaliacoes", onclick: e => { e.preventDefault(); ir(p.marca_id, "avaliacoes"); }, text: numero(p.sem_resposta) + " responder" }) : "0"),
             h("td", { text: numero(p.ruins_30d || 0) }),

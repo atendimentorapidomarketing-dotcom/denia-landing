@@ -39,7 +39,7 @@ const ALTERS = ["ALTER TABLE plt_mk_google ADD COLUMN review_uri TEXT", "ALTER T
   "ALTER TABLE plt_mk_avaliacoes ADD COLUMN visto_ms INTEGER", "ALTER TABLE plt_mk_google ADD COLUMN sync_token TEXT", "ALTER TABLE plt_mk_google ADD COLUMN sync_inicio_ms INTEGER",
   "ALTER TABLE plt_mk_google ADD COLUMN total_google INTEGER", "ALTER TABLE plt_mk_google ADD COLUMN media_google REAL", "ALTER TABLE plt_mk_google ADD COLUMN completo_ms INTEGER",
   "ALTER TABLE plt_mk_google ADD COLUMN escopos TEXT", "ALTER TABLE plt_mk_google ADD COLUMN sc_site TEXT", "ALTER TABLE plt_mk_google ADD COLUMN ads_cliente TEXT", "ALTER TABLE plt_mk_google ADD COLUMN ads_gerente TEXT", "ALTER TABLE plt_mk_google ADD COLUMN ads_nome TEXT", "ALTER TABLE plt_mk_google ADD COLUMN ads_moeda TEXT",
-  "ALTER TABLE plt_mk_avaliacoes ADD COLUMN resposta_em TEXT", "ALTER TABLE plt_mk_avaliacoes ADD COLUMN criado_google TEXT"];
+  "ALTER TABLE plt_mk_avaliacoes ADD COLUMN resposta_em TEXT", "ALTER TABLE plt_mk_google ADD COLUMN conexao_erro TEXT", "ALTER TABLE plt_mk_google ADD COLUMN verificado_ms INTEGER", "ALTER TABLE plt_mk_avaliacoes ADD COLUMN criado_google TEXT"];
 const prontos = new WeakSet();
 async function garantir(env) {
   if (prontos.has(env.DB)) return;
@@ -134,6 +134,30 @@ async function tokenDa(env, k, conta) {
   return d.access_token;
 }
 
+// ----- A conexão existe de fato? A cada 6 h (ou quando a tela pede), confere no próprio Google se o acesso
+// ainda vale e se a conta continua administrando aquele perfil. Se não, a tela mostra "Reconectar" em vez
+// de "Conectado". Falha de rede não conta como conexão caída (tenta de novo na próxima vez).
+const VERIFICAR_CONEXAO_MS = 6 * 3600000;
+export async function verificarContasGoogle(env, k, orgId, { forcar = false } = {}) {
+  if (!googleConfigurada(env)) return;
+  const limite = k.agora(env) - (forcar ? 0 : VERIFICAR_CONEXAO_MS);
+  const contas = (await env.DB.prepare("SELECT * FROM plt_mk_google WHERE org_id=? AND COALESCE(verificado_ms,0) < ? LIMIT 20").bind(orgId, limite).all().catch(() => null))?.results || [];
+  await Promise.all(contas.map(async conta => {
+    let erro = null;
+    try {
+      const token = await tokenDa(env, k, conta);
+      await chamar("GET", `${API_INFO}/${conta.local_nome}?readMask=name`, token);
+    } catch (e) {
+      if (e.status === 400 || e.status === 401) erro = "O Google cortou o acesso da DENIA a este perfil (senha trocada, acesso removido ou autorização vencida). Clique em Reconectar.";
+      else if (e.status === 403 || e.status === 404) erro = "A conta do Google usada não administra mais este perfil. Clique em Reconectar com a conta proprietária ou administradora.";
+      else if (/não pôde ser lido/.test(String(e.message))) erro = e.message;
+      else return; // rede ou instabilidade do Google: não marca como caída
+    }
+    if (erro) cacheTokens.delete(conta.id);
+    await env.DB.prepare("UPDATE plt_mk_google SET conexao_erro=?, verificado_ms=? WHERE id=?").bind(erro, k.agora(env), conta.id).run();
+  }));
+}
+
 // ----- State assinado (uso único)
 async function assinarState(k, dados) {
   const corpo = k.b64url(new TextEncoder().encode(JSON.stringify(dados)));
@@ -151,6 +175,20 @@ async function lerNonce(env, k, n) {
   try { const d = JSON.parse(await k.decifrar(env, v)); return d.e > k.agora(env) ? d : null; } catch { return null; }
 }
 
+// Perfil da DENIA criado só para uma conexão e que ficou sem nada (nem Google, nem Meta, nem posts): sai da lista.
+export async function descartarPerfilVazio(env, orgId, marcaId) {
+  const tem = async sql => Boolean(await env.DB.prepare(sql).bind(orgId, marcaId).first().catch(() => null));
+  if (await tem("SELECT 1 FROM plt_mk_google WHERE org_id=? AND marca_id=?") || await tem("SELECT 1 FROM plt_mk_contas WHERE org_id=? AND marca_id=?")
+    || await tem("SELECT 1 FROM plt_mk_posts WHERE org_id=? AND marca_id=?")) return false;
+  await env.DB.prepare("UPDATE plt_mk_marcas SET ativa=0 WHERE id=? AND org_id=?").bind(marcaId, orgId).run();
+  return true;
+}
+// Conexões (Google e Meta) que ficaram presas em perfis já removidos: versões antigas só escondiam o perfil e
+// deixavam o acesso ligado por trás. Remover o perfil agora desconecta tudo; isto limpa o que sobrou.
+export async function limparConexoesOrfas(env, orgId) {
+  for (const t of ["plt_mk_google", "plt_mk_contas"])
+    await env.DB.prepare(`DELETE FROM ${t} WHERE org_id=? AND marca_id NOT IN (SELECT id FROM plt_mk_marcas WHERE org_id=? AND ativa=1)`).bind(orgId, orgId).run().catch(() => { });
+}
 export async function contaGoogleDe(env, orgId, marcaId) {
   await garantir(env);
   return env.DB.prepare("SELECT * FROM plt_mk_google WHERE org_id=? AND marca_id=?").bind(orgId, marcaId).first();
@@ -166,7 +204,9 @@ export async function rotasGoogle(request, env, k, orgId, papel, resto) {
   const url = new URL(request.url);
 
   if (resto === "google/estado" && metodo === "GET") {
-    const contas = (await env.DB.prepare(`SELECT marca_id, local_titulo, atualizado_ms, sincronizado_ms, erro, total_google, media_google, sync_token IS NOT NULL AS lendo, escopos, sc_site, ads_cliente, ads_nome, ads_moeda,
+    await limparConexoesOrfas(env, orgId);
+    await verificarContasGoogle(env, k, orgId);
+    const contas = (await env.DB.prepare(`SELECT marca_id, local_nome, local_titulo, atualizado_ms, sincronizado_ms, erro, conexao_erro, verificado_ms, total_google, media_google, sync_token IS NOT NULL AS lendo, escopos, sc_site, ads_cliente, ads_nome, ads_moeda,
       (SELECT COUNT(*) FROM plt_mk_avaliacoes a WHERE a.org_id=g.org_id AND a.marca_id=g.marca_id AND a.google_id IS NOT NULL AND a.removida_ms IS NULL) AS na_denia FROM plt_mk_google g WHERE org_id=?`).bind(orgId).all())?.results || [];
     return json({ configurada: googleConfigurada(env), faltando: faltando(env), contas, ads_configurado: adsConfigurado(env), places_configurado: Boolean(chavePlaces(env)) });
   }
@@ -193,8 +233,9 @@ export async function rotasGoogle(request, env, k, orgId, papel, resto) {
   if (resto === "google/locais" && metodo === "GET") {
     const reg = await lerNonce(env, k, txt(url.searchParams.get("n"), 60));
     if (!reg || reg.o !== orgId || reg.u !== sessao.usuario.id || !reg.locais) return json({ erro: "A conexão expirou. Clique em Conectar Google de novo." }, 410);
-    // Quais já estão na DENIA (para não duplicar e já virem desmarcados).
-    const ja = new Map(((await env.DB.prepare("SELECT g.local_nome, m.nome FROM plt_mk_google g LEFT JOIN plt_mk_marcas m ON m.id=g.marca_id WHERE g.org_id=?").bind(orgId).all()).results || []).map(x => [x.local_nome, x.nome || "um perfil"]));
+    // Quais já estão na DENIA (para não duplicar e já virem desmarcados). Só contam perfis ativos.
+    await limparConexoesOrfas(env, orgId);
+    const ja = new Map(((await env.DB.prepare("SELECT g.local_nome, m.nome FROM plt_mk_google g JOIN plt_mk_marcas m ON m.id=g.marca_id AND m.ativa=1 WHERE g.org_id=?").bind(orgId).all()).results || []).map(x => [x.local_nome, x.nome || "um perfil"]));
     return json({ marca_id: reg.m, locais: reg.locais.map(l => ({ id: l.local, titulo: l.titulo, endereco: l.endereco, ...(ja.has(l.local) ? { conectado_em: ja.get(l.local) } : {}) })) });
   }
   if (resto === "google/escolher" && metodo === "POST") {
@@ -204,22 +245,31 @@ export async function rotasGoogle(request, env, k, orgId, papel, resto) {
     const n = txt(corpo.n, 60);
     const reg = await lerNonce(env, k, n);
     if (!reg || reg.o !== orgId || reg.u !== sessao.usuario.id || !reg.locais) return json({ erro: "A conexão expirou. Clique em Conectar Google de novo." }, 410);
-    // Um ou vários perfis: o primeiro vai para o perfil que pediu a conexão; cada outro vira um perfil novo.
+    // Um ou vários perfis. Trava contra duplicados: o mesmo perfil do Google fica em UM perfil da DENIA só.
+    // Se já está na DENIA, só renova a conexão onde ele já está; o primeiro perfil novo vai para o perfil que pediu
+    // a conexão; cada outro perfil novo vira um perfil novo na DENIA.
     const ids = [...new Set((Array.isArray(corpo.local_ids) ? corpo.local_ids : [corpo.local_id]).map(x => String(x || "")).filter(Boolean))].slice(0, 200);
     const escolhidos = ids.map(id => reg.locais.find(x => x.local === id)).filter(Boolean);
     if (!escolhidos.length) return json({ erro: "Escolha um dos perfis." }, 400);
     const conectados = [];
     const varios = escolhidos.length > 1;
-    for (const [i, l] of escolhidos.entries()) {
-      let marcaId = reg.m;
-      // Perfil do Google que já está na DENIA: atualiza a conexão no mesmo perfil (não cria outro igual).
-      const existente = await env.DB.prepare("SELECT marca_id FROM plt_mk_google WHERE org_id=? AND local_nome=?").bind(orgId, l.local).first();
-      // (O primeiro vai sempre para o perfil que pediu a conexão, como antes.)
-      if (i > 0 && existente) marcaId = existente.marca_id;
-      else if (i > 0) marcaId = (await env.DB.prepare("INSERT INTO plt_mk_marcas(org_id,nome,ativa,criado_ms) VALUES(?,?,1,?) RETURNING id").bind(orgId, String(l.titulo || "Novo perfil").slice(0, 200), agora(env)).first()).id;
-      else if (corpo.renomear === true) await env.DB.prepare("UPDATE plt_mk_marcas SET nome=? WHERE id=? AND org_id=?").bind(String(l.titulo || "").slice(0, 200) || "Novo perfil", marcaId, orgId).run();
+    let pedidoUsado = Boolean(await env.DB.prepare("SELECT 1 FROM plt_mk_google WHERE org_id=? AND marca_id=? AND local_nome IN (SELECT value FROM json_each(?))").bind(orgId, reg.m, JSON.stringify(escolhidos.map(l => l.local))).first());
+    for (const l of escolhidos) {
+      const existente = await env.DB.prepare("SELECT g.marca_id, m.nome FROM plt_mk_google g JOIN plt_mk_marcas m ON m.id=g.marca_id WHERE g.org_id=? AND g.local_nome=? AND m.ativa=1 ORDER BY (g.marca_id=?) DESC, g.id LIMIT 1").bind(orgId, l.local, reg.m).first();
+      let marcaId;
+      if (existente) marcaId = existente.marca_id;
+      else if (!pedidoUsado) {
+        marcaId = reg.m; pedidoUsado = true;
+        if (corpo.renomear === true) await env.DB.prepare("UPDATE plt_mk_marcas SET nome=? WHERE id=? AND org_id=?").bind(String(l.titulo || "").slice(0, 200) || "Novo perfil", marcaId, orgId).run();
+      } else marcaId = (await env.DB.prepare("INSERT INTO plt_mk_marcas(org_id,nome,ativa,criado_ms) VALUES(?,?,1,?) RETURNING id").bind(orgId, String(l.titulo || "Novo perfil").slice(0, 200), agora(env)).first()).id;
+      // Cópias antigas do mesmo perfil do Google em outros perfis da DENIA (de versões anteriores) saem aqui.
+      const copias = (await env.DB.prepare("SELECT marca_id FROM plt_mk_google WHERE org_id=? AND local_nome=? AND marca_id<>?").bind(orgId, l.local, marcaId).all())?.results || [];
+      if (copias.length) {
+        await env.DB.prepare("DELETE FROM plt_mk_google WHERE org_id=? AND local_nome=? AND marca_id<>?").bind(orgId, l.local, marcaId).run();
+        await auditar(env, request, sessao, orgId, "INTEGRACAO", `Google: cópia(s) duplicada(s) do perfil ${l.titulo} retirada(s) da(s) marca(s) ${copias.map(c => "#" + c.marca_id).join(", ")}`);
+      }
       await env.DB.prepare(`INSERT INTO plt_mk_google(org_id,marca_id,conta_nome,local_nome,local_titulo,token_cifrado,criado_por,criado_ms,atualizado_ms) VALUES(?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(org_id, marca_id) DO UPDATE SET conta_nome=excluded.conta_nome, local_nome=excluded.local_nome, local_titulo=excluded.local_titulo, token_cifrado=excluded.token_cifrado, criado_por=excluded.criado_por, atualizado_ms=excluded.atualizado_ms, sincronizado_ms=NULL, erro=NULL`)
+        ON CONFLICT(org_id, marca_id) DO UPDATE SET conta_nome=excluded.conta_nome, local_nome=excluded.local_nome, local_titulo=excluded.local_titulo, token_cifrado=excluded.token_cifrado, criado_por=excluded.criado_por, atualizado_ms=excluded.atualizado_ms, sincronizado_ms=NULL, erro=NULL, conexao_erro=NULL, verificado_ms=excluded.atualizado_ms`)
         .bind(orgId, marcaId, l.conta, l.local, l.titulo, await k.cifrar(env, reg.refresh), sessao.usuario.email, agora(env), agora(env)).run();
       await env.DB.prepare("UPDATE plt_mk_marcas SET google=COALESCE(NULLIF(google,''),?) WHERE id=? AND org_id=?").bind(l.titulo, marcaId, orgId).run();
       await env.DB.prepare("UPDATE plt_mk_google SET escopos=? WHERE org_id=? AND marca_id=?").bind(reg.escopos || ESCOPO, orgId, marcaId).run();
@@ -231,18 +281,30 @@ export async function rotasGoogle(request, env, k, orgId, papel, resto) {
       if (k.emSegundoPlano) k.emSegundoPlano(() => trabalho);
       // Vários de uma vez: tudo continua em segundo plano (não espera perfil por perfil).
       const [sinc, auto] = varios ? [{ em_andamento: true }, { preenchidos: [] }] : await Promise.race([trabalho, new Promise(r => setTimeout(() => r([{ em_andamento: true }, { preenchidos: [] }]), 8000))]);
-      conectados.push({ marca_id: marcaId, perfil: l.titulo, sincronizacao: sinc, preenchidos: auto.preenchidos });
+      conectados.push({ marca_id: marcaId, perfil: l.titulo, sincronizacao: sinc, preenchidos: auto.preenchidos, ...(existente ? { ja_estava_em: existente.nome } : {}) });
     }
     await env.DB.prepare("DELETE FROM plt_meta WHERE chave=?").bind("google_n_" + n).run();
+    // O perfil criado só para esta conexão ("Conectar conta nova") e que não recebeu nada, porque tudo o que foi
+    // escolhido já estava na DENIA, sai da lista (não fica um perfil vazio repetido).
+    const descartado = !pedidoUsado && corpo.renomear === true && await descartarPerfilVazio(env, orgId, reg.m);
     const pri = conectados[0];
-    return json({ ok: true, perfil: pri.perfil, sincronizacao: pri.sincronizacao, preenchidos: pri.preenchidos, conectados });
+    return json({ ok: true, perfil: pri.perfil, sincronizacao: pri.sincronizacao, preenchidos: pri.preenchidos, conectados, ...(descartado ? { perfil_vazio_descartado: true } : {}) });
   }
   if (resto === "google/desconectar" && metodo === "POST") {
     if (!pode(papel, "ADMIN")) return json({ erro: "Somente administradores." }, 403);
     const { corpo, erro } = await k.lerCorpo(request, 1000);
     if (erro) return erro;
-    await env.DB.prepare("DELETE FROM plt_mk_google WHERE org_id=? AND marca_id=?").bind(orgId, Number(corpo.marca_id)).run();
-    await auditar(env, request, sessao, orgId, "INTEGRACAO", `Google desconectado da marca #${Number(corpo.marca_id)}`);
+    const conta = await contaGoogleDe(env, orgId, Number(corpo.marca_id));
+    if (!conta) return json({ ok: true, ja_estava_desconectado: true });
+    // Desconecta de verdade: apaga a conexão e confere que ela não ficou no banco.
+    await env.DB.prepare("DELETE FROM plt_mk_google WHERE id=?").bind(conta.id).run();
+    cacheTokens.delete(conta.id);
+    if (await contaGoogleDe(env, orgId, Number(corpo.marca_id))) return json({ erro: "Não foi possível desconectar agora. Tente de novo." }, 500);
+    await auditar(env, request, sessao, orgId, "INTEGRACAO", `Google desconectado da marca #${Number(corpo.marca_id)}: perfil ${conta.local_titulo || conta.local_nome}`);
+    return json({ ok: true, perfil: conta.local_titulo || "" });
+  }
+  if (resto === "google/verificar" && metodo === "POST") {
+    await verificarContasGoogle(env, k, orgId, { forcar: true });
     return json({ ok: true });
   }
   if (resto === "google/sincronizar" && metodo === "POST") {
@@ -401,10 +463,19 @@ export async function publicarGoogle(env, k, conta, p, imagem, video) {
   // Oferta não leva botão no Google (o resgate vai em offer.redeemOnlineUrl).
   if (corpo.topicType !== "OFFER") { corpo.callToAction = botaoDoPost(p, marca); if (!corpo.callToAction) delete corpo.callToAction; }
   const r = await chamar("POST", `${API_V4}/${caminhoV4(conta)}/localPosts`, token, corpo);
-  // Só conta como publicado com a confirmação do Google (nome do post) e sem recusa.
   if (r.state === "REJECTED") throw new Error("O Google recusou o post (fora das regras de conteúdo do Google: telefone, link, texto proibido ou imagem). Ajuste e publique de novo.");
   if (!r.name) throw new Error("O Google não confirmou a publicação. Tente Publicar agora de novo.");
-  return { id: r.name, link: r.searchUrl || null, perfil: conta.local_titulo || "", com_foto: Boolean(corpo.media?.length), ...(r.state && r.state !== "LIVE" ? { estado: r.state } : {}), ...(videoId ? { video: videoId } : {}) };
+  // Só conta como publicado quando o Google diz que o post está no ar (LIVE). Se ele ainda está analisando,
+  // pergunta de novo na hora; se continuar em análise, fica "enviado, em análise" e a DENIA confere depois.
+  let estado = r.state || "", link = r.searchUrl || null;
+  if (estado !== "LIVE") {
+    try {
+      const c = await chamar("GET", `${API_V4}/${r.name}`, token);
+      estado = c.state || estado; link = c.searchUrl || link;
+    } catch { /* sem resposta agora: fica em análise e a conferência automática tenta de novo */ }
+  }
+  if (estado === "REJECTED") throw new Error("O Google recusou o post depois de analisar (regras de conteúdo do Google: telefone, link, texto ou imagem). Ajuste e publique de novo.");
+  return { id: r.name, link, perfil: conta.local_titulo || "", com_foto: Boolean(corpo.media?.length), estado: estado === "LIVE" ? "LIVE" : "PROCESSING", ...(videoId ? { video: videoId } : {}) };
 }
 
 // ----- Avaliações: busca no Google e grava (as novas ficam "sem resposta" para a DENIA sugerir).

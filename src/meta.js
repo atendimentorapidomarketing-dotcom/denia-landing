@@ -8,7 +8,7 @@ import { registrarUso, lerLimitesMeta, orgDoUso, recursoDo, comOrgUso } from "./
 // O cookie de sessão da plataforma é SameSite=Strict, então a volta da Meta não traz a sessão:
 // ela é validada por um "state" assinado e de uso único.
 
-import { contaGoogleDe, publicarGoogle, googleConfigurada, conferirPostGoogle, apagarPostGoogle } from "./google.js";
+import { contaGoogleDe, publicarGoogle, googleConfigurada, conferirPostGoogle, apagarPostGoogle, descartarPerfilVazio, limparConexoesOrfas } from "./google.js";
 
 const GRAPH_PADRAO = "v25.0";
 // Publicar, ler os números (insights), responder e moderar comentários do Instagram e da página.
@@ -27,6 +27,7 @@ export async function garantir(env) {
   await env.DB.batch(DDL.map(s => env.DB.prepare(s)));
   await env.DB.prepare("ALTER TABLE plt_mk_posts ADD COLUMN publicacao TEXT").run().catch(() => { });
   await env.DB.prepare("ALTER TABLE plt_mk_posts ADD COLUMN tentativas INTEGER NOT NULL DEFAULT 0").run().catch(() => { });
+  for (const c of ["conexao_erro TEXT", "verificado_ms INTEGER"]) await env.DB.prepare("ALTER TABLE plt_mk_contas ADD COLUMN " + c).run().catch(() => { });
   prontos.add(env.DB);
 }
 
@@ -136,7 +137,9 @@ export async function rotasMeta(request, env, k, orgId, papel, resto) {
   const url = new URL(request.url);
 
   if (resto === "meta/estado" && metodo === "GET") {
-    const contas = (await env.DB.prepare("SELECT marca_id, pagina_id, pagina_nome, ig_id, ig_usuario, atualizado_ms FROM plt_mk_contas WHERE org_id=?").bind(orgId).all())?.results || [];
+    await limparConexoesOrfas(env, orgId);
+    await verificarContasMeta(env, k, orgId);
+    const contas = (await env.DB.prepare("SELECT marca_id, pagina_id, pagina_nome, ig_id, ig_usuario, atualizado_ms, conexao_erro, verificado_ms FROM plt_mk_contas WHERE org_id=?").bind(orgId).all())?.results || [];
     return json({ configurada: metaConfigurada(env), faltando: ["META_APP_ID", "META_APP_SECRET"].filter(n => !String(env[n] || "").trim()), contas });
   }
 
@@ -166,7 +169,10 @@ export async function rotasMeta(request, env, k, orgId, papel, resto) {
     const n = txt(url.searchParams.get("n"), 60);
     const reg = await lerNonce(env, k, n);
     if (!reg || reg.o !== orgId || reg.u !== sessao.usuario.id || !reg.paginas) return json({ erro: "A conexão expirou. Clique em Conectar de novo." }, 410);
-    return json({ marca_id: reg.m, paginas: reg.paginas.map(p => ({ id: p.id, nome: p.nome, ig_id: p.ig_id || null, ig_usuario: p.ig_usuario || null })) });
+    // Quais já estão na DENIA (para não duplicar e já virem desmarcadas). Só contam perfis ativos.
+    await limparConexoesOrfas(env, orgId);
+    const ja = new Map(((await env.DB.prepare("SELECT c.pagina_id, m.nome FROM plt_mk_contas c JOIN plt_mk_marcas m ON m.id=c.marca_id AND m.ativa=1 WHERE c.org_id=?").bind(orgId).all()).results || []).map(x => [x.pagina_id, x.nome || "um perfil"]));
+    return json({ marca_id: reg.m, paginas: reg.paginas.map(p => ({ id: p.id, nome: p.nome, ig_id: p.ig_id || null, ig_usuario: p.ig_usuario || null, ...(ja.has(p.id) ? { conectado_em: ja.get(p.id) } : {}) })) });
   }
   if (resto === "meta/escolher" && metodo === "POST") {
     if (!pode(papel, "ADMIN")) return json({ erro: "Somente administradores conectam contas." }, 403);
@@ -174,35 +180,57 @@ export async function rotasMeta(request, env, k, orgId, papel, resto) {
     if (erro) return erro;
     const reg = await lerNonce(env, k, txt(corpo.n, 60));
     if (!reg || reg.o !== orgId || reg.u !== sessao.usuario.id || !reg.paginas) return json({ erro: "A conexão expirou. Clique em Conectar de novo." }, 410);
-    // Uma ou várias páginas: a primeira vai para o perfil que pediu a conexão; cada outra vira um perfil novo.
+    // Uma ou várias páginas. Trava contra duplicados: a mesma página (e o Instagram ligado a ela) fica em UM perfil
+    // da DENIA só. Se já está na DENIA, só renova a conexão onde ela já está; a primeira página nova vai para o
+    // perfil que pediu a conexão; cada outra página nova vira um perfil novo.
     const ids = [...new Set((Array.isArray(corpo.pagina_ids) ? corpo.pagina_ids : [corpo.pagina_id]).map(x => String(x || "")).filter(Boolean))].slice(0, 30);
     const escolhidas = ids.map(id => reg.paginas.find(x => x.id === id)).filter(Boolean);
     if (!escolhidas.length) return json({ erro: "Escolha uma das páginas." }, 400);
     const conectadas = [];
-    for (const [n, p] of escolhidas.entries()) {
-      let marcaId = reg.m;
-      if (n > 0) marcaId = (await env.DB.prepare("INSERT INTO plt_mk_marcas(org_id,nome,ativa,criado_ms) VALUES(?,?,1,?) RETURNING id").bind(orgId, String(p.nome || "Novo perfil").slice(0, 200), agora(env)).first()).id;
-      else if (corpo.renomear === true) await env.DB.prepare("UPDATE plt_mk_marcas SET nome=? WHERE id=? AND org_id=?").bind(String(p.nome || "").slice(0, 200) || "Novo perfil", marcaId, orgId).run();
+    let pedidoUsado = Boolean(await env.DB.prepare("SELECT 1 FROM plt_mk_contas WHERE org_id=? AND marca_id=? AND pagina_id IN (SELECT value FROM json_each(?))").bind(orgId, reg.m, JSON.stringify(escolhidas.map(p => p.id))).first());
+    for (const p of escolhidas) {
+      const existente = await env.DB.prepare("SELECT c.marca_id, m.nome FROM plt_mk_contas c JOIN plt_mk_marcas m ON m.id=c.marca_id WHERE c.org_id=? AND (c.pagina_id=? OR (c.ig_id IS NOT NULL AND c.ig_id=?)) AND m.ativa=1 ORDER BY (c.marca_id=?) DESC, c.id LIMIT 1").bind(orgId, p.id, p.ig_id || "", reg.m).first();
+      let marcaId;
+      if (existente) marcaId = existente.marca_id;
+      else if (!pedidoUsado) {
+        marcaId = reg.m; pedidoUsado = true;
+        if (corpo.renomear === true) await env.DB.prepare("UPDATE plt_mk_marcas SET nome=? WHERE id=? AND org_id=?").bind(String(p.nome || "").slice(0, 200) || "Novo perfil", marcaId, orgId).run();
+      } else marcaId = (await env.DB.prepare("INSERT INTO plt_mk_marcas(org_id,nome,ativa,criado_ms) VALUES(?,?,1,?) RETURNING id").bind(orgId, String(p.nome || "Novo perfil").slice(0, 200), agora(env)).first()).id;
+      // Cópias antigas da mesma página ou do mesmo Instagram em outros perfis da DENIA (de versões anteriores) saem aqui.
+      const copias = (await env.DB.prepare("SELECT marca_id FROM plt_mk_contas WHERE org_id=? AND (pagina_id=? OR (ig_id IS NOT NULL AND ig_id=?)) AND marca_id<>?").bind(orgId, p.id, p.ig_id || "", marcaId).all())?.results || [];
+      if (copias.length) {
+        await env.DB.prepare("DELETE FROM plt_mk_contas WHERE org_id=? AND (pagina_id=? OR (ig_id IS NOT NULL AND ig_id=?)) AND marca_id<>?").bind(orgId, p.id, p.ig_id || "", marcaId).run();
+        await auditar(env, request, sessao, orgId, "INTEGRACAO", `Meta: cópia(s) duplicada(s) da página ${p.nome} retirada(s) da(s) marca(s) ${copias.map(c => "#" + c.marca_id).join(", ")}`);
+      }
       await env.DB.prepare(`INSERT INTO plt_mk_contas(org_id,marca_id,pagina_id,pagina_nome,ig_id,ig_usuario,token_cifrado,criado_por,criado_ms,atualizado_ms) VALUES(?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(org_id, marca_id) DO UPDATE SET pagina_id=excluded.pagina_id, pagina_nome=excluded.pagina_nome, ig_id=excluded.ig_id, ig_usuario=excluded.ig_usuario, token_cifrado=excluded.token_cifrado, criado_por=excluded.criado_por, atualizado_ms=excluded.atualizado_ms`)
+        ON CONFLICT(org_id, marca_id) DO UPDATE SET pagina_id=excluded.pagina_id, pagina_nome=excluded.pagina_nome, ig_id=excluded.ig_id, ig_usuario=excluded.ig_usuario, token_cifrado=excluded.token_cifrado, criado_por=excluded.criado_por, atualizado_ms=excluded.atualizado_ms, conexao_erro=NULL, verificado_ms=excluded.atualizado_ms`)
         .bind(orgId, marcaId, p.id, p.nome, p.ig_id || null, p.ig_usuario || null, await k.cifrar(env, p.token), sessao.usuario.email, agora(env), agora(env)).run();
       if (p.ig_usuario) await env.DB.prepare("UPDATE plt_mk_marcas SET instagram=COALESCE(NULLIF(instagram,''),?) WHERE id=? AND org_id=?").bind(p.ig_usuario, marcaId, orgId).run();
       await auditar(env, request, sessao, orgId, "INTEGRACAO", `Meta conectada à marca #${marcaId}: página ${p.nome}${p.ig_usuario ? " · @" + p.ig_usuario : " (sem Instagram profissional ligado)"}`);
       const trabalho = preencherPelaMeta(env, orgId, marcaId, p).catch(e => { console.error("preencher pela Meta", e?.message); return { preenchidos: [] }; });
       if (k.emSegundoPlano) k.emSegundoPlano(() => trabalho);
       const auto = await Promise.race([trabalho, new Promise(r => setTimeout(() => r({ preenchidos: [] }), 6000))]);
-      conectadas.push({ marca_id: marcaId, pagina: p.nome, instagram: p.ig_usuario || null, preenchidos: auto.preenchidos });
+      conectadas.push({ marca_id: marcaId, pagina: p.nome, instagram: p.ig_usuario || null, preenchidos: auto.preenchidos, ...(existente ? { ja_estava_em: existente.nome } : {}) });
     }
     await env.DB.prepare("DELETE FROM plt_meta WHERE chave=?").bind("meta_n_" + txt(corpo.n, 60)).run();
+    const descartado = !pedidoUsado && corpo.renomear === true && await descartarPerfilVazio(env, orgId, reg.m);
     const pri = conectadas[0];
-    return json({ ok: true, pagina: pri.pagina, instagram: pri.instagram, preenchidos: pri.preenchidos, conectadas });
+    return json({ ok: true, pagina: pri.pagina, instagram: pri.instagram, preenchidos: pri.preenchidos, conectadas, ...(descartado ? { perfil_vazio_descartado: true } : {}) });
   }
   if (resto === "meta/desconectar" && metodo === "POST") {
     if (!pode(papel, "ADMIN")) return json({ erro: "Somente administradores." }, 403);
     const { corpo, erro } = await k.lerCorpo(request, 1000);
     if (erro) return erro;
-    await env.DB.prepare("DELETE FROM plt_mk_contas WHERE org_id=? AND marca_id=?").bind(orgId, Number(corpo.marca_id)).run();
-    await auditar(env, request, sessao, orgId, "INTEGRACAO", `Meta desconectada da marca #${Number(corpo.marca_id)}`);
+    const conta = await env.DB.prepare("SELECT id, pagina_nome, ig_usuario FROM plt_mk_contas WHERE org_id=? AND marca_id=?").bind(orgId, Number(corpo.marca_id)).first();
+    if (!conta) return json({ ok: true, ja_estava_desconectado: true });
+    // Desconecta de verdade: apaga a conexão e confere que ela não ficou no banco.
+    await env.DB.prepare("DELETE FROM plt_mk_contas WHERE id=?").bind(conta.id).run();
+    if (await env.DB.prepare("SELECT 1 FROM plt_mk_contas WHERE id=?").bind(conta.id).first()) return json({ erro: "Não foi possível desconectar agora. Tente de novo." }, 500);
+    await auditar(env, request, sessao, orgId, "INTEGRACAO", `Meta desconectada da marca #${Number(corpo.marca_id)}: página ${conta.pagina_nome || ""}${conta.ig_usuario ? " · @" + conta.ig_usuario : ""}`);
+    return json({ ok: true, pagina: conta.pagina_nome || "", instagram: conta.ig_usuario || null });
+  }
+  if (resto === "meta/verificar" && metodo === "POST") {
+    await verificarContasMeta(env, k, orgId, { forcar: true });
     return json({ ok: true });
   }
 
@@ -215,7 +243,8 @@ export async function rotasMeta(request, env, k, orgId, papel, resto) {
     await guardarBase(env, baseDe(request, env));
     const r = await publicarPost(env, k, p, baseDe(request, env));
     await auditar(env, request, sessao, orgId, "MARKETING", `Post #${p.id}: publicar agora — ${r.resumo}`);
-    return json(r, r.ok ? 200 : 502);
+    // Em análise no Google: não é erro, mas também não é "publicado".
+    return json(r.ok || r.pendente ? r : { ...r, erro: r.resumo }, r.ok ? 200 : r.pendente ? 202 : 502);
   }
   return json({ erro: "Rota não encontrada." }, 404);
 }
@@ -266,6 +295,11 @@ const legendaDe = (p, canal = "instagram") => {
   return [leg, tags].map(x => String(x || "").trim()).filter(Boolean).join("\n\n").slice(0, 2200);
 };
 const canaisDe = p => { try { const c = JSON.parse(p.canais || "[]"); return Array.isArray(c) ? c : []; } catch { return []; } };
+// Redes do post que contam para "Publicado" (o Facebook não recebe story).
+const redesDo = p => canaisDe(p).filter(c => ["instagram", "facebook", "google"].includes(c)).filter(c => !(c === "facebook" && p.formato === "story"));
+// Uma rede só conta como publicada com a confirmação dela. No Google, "em análise" (PROCESSING) ainda não conta.
+const confirmado = (feito, c) => Boolean(feito[c]?.id) && !(c === "google" && feito[c].estado === "PROCESSING");
+const emAnaliseNoGoogle = feito => Boolean(feito.google?.id) && feito.google.estado === "PROCESSING";
 
 // Espera o Instagram/Facebook terminar de processar o vídeo (até ~3 minutos).
 async function esperarContainer(env, id, token, espera = 5000, vezes = 36) {
@@ -309,6 +343,30 @@ async function publicarFacebook(env, conta, token, p, imagem, video) {
   return { id, link: `https://www.facebook.com/${id}`, perfil: conta.pagina_nome || "" };
 }
 
+// ----- A conexão existe de fato? A cada 6 h (ou quando a tela pede), confere na Meta se o acesso da página ainda
+// vale (e se o Instagram continua ligado a ela). Se não, a tela mostra "Reconectar" em vez de "Conectado".
+// Falha de rede não conta como conexão caída.
+const VERIFICAR_CONEXAO_MS = 6 * 3600000;
+export async function verificarContasMeta(env, k, orgId, { forcar = false } = {}) {
+  const limite = k.agora(env) - (forcar ? 0 : VERIFICAR_CONEXAO_MS);
+  const contas = (await env.DB.prepare("SELECT * FROM plt_mk_contas WHERE org_id=? AND COALESCE(verificado_ms,0) < ? LIMIT 20").bind(orgId, limite).all().catch(() => null))?.results || [];
+  await Promise.all(contas.map(async conta => {
+    let erro = null;
+    const token = await k.decifrar(env, conta.token_cifrado).catch(() => null);
+    if (!token) erro = "O acesso a esta página não pôde ser lido. Clique em Reconectar.";
+    else {
+      try {
+        const d = await graph(env, "GET", conta.pagina_id, { fields: "id,name,instagram_business_account", access_token: token });
+        if (conta.ig_id && d?.instagram_business_account?.id !== conta.ig_id) erro = "O Instagram não está mais ligado a esta página do Facebook. Ligue de novo no Facebook e clique em Reconectar.";
+      } catch (e) {
+        if ([190, 102, 10, 200, 100].includes(Number(e.codigo)) || /token|sess(ão|ion)|permiss/i.test(String(e.message))) erro = "A Meta cortou o acesso da DENIA a esta página (senha trocada, acesso removido ou autorização vencida). Clique em Reconectar.";
+        else return; // rede ou instabilidade da Meta: não marca como caída
+      }
+    }
+    await env.DB.prepare("UPDATE plt_mk_contas SET conexao_erro=?, verificado_ms=? WHERE id=?").bind(erro, k.agora(env), conta.id).run();
+  }));
+}
+
 const NOME_CANAL = { instagram: "Instagram", facebook: "Facebook", google: "Google" };
 // Publica um post aprovado em cada canal conectado (Instagram e Facebook pela Meta, Google pelo Perfil da Empresa).
 // Canais já publicados não se repetem; canais sem conexão ficam de fora.
@@ -349,13 +407,19 @@ export async function publicarPost(env, k, p, base) {
       erros.push(`${NOME_CANAL[canal]}: ${feito[canal].erro}`);
     }
   }
-  const tudo = todas.length > 0 && todas.every(c => feito[c]?.id);
+  // "Publicado" só quando TODAS as redes do post confirmaram que o post está no ar.
+  const tudo = todas.length > 0 && todas.every(c => confirmado(feito, c));
+  const falhou = todas.some(c => !feito[c]?.id);
+  const pendente = !falhou && emAnaliseNoGoogle(feito);
   await env.DB.prepare("UPDATE plt_mk_posts SET publicacao=?, status=?, tentativas=?, atualizado_ms=? WHERE id=?")
-    .bind(JSON.stringify(feito), tudo ? "PUBLICADO" : p.status, tudo ? Number(p.tentativas || 0) : Number(p.tentativas || 0) + 1, k.agora(env), p.id).run();
-  const links = todas.filter(c => feito[c]?.link).map(c => `${NOME_CANAL[c]}: ${feito[c].link}`);
+    .bind(JSON.stringify(feito), tudo ? "PUBLICADO" : p.status, falhou ? Number(p.tentativas || 0) + 1 : Number(p.tentativas || 0), k.agora(env), p.id).run();
+  const links = todas.filter(c => confirmado(feito, c) && feito[c]?.link).map(c => `${NOME_CANAL[c]}: ${feito[c].link}`);
   const faltam = todas.filter(c => !feito[c]?.id).map(c => `${NOME_CANAL[c]}: ${feito[c]?.erro || "não publicado"}`);
-  const parcial = todas.filter(c => feito[c]?.id).map(c => NOME_CANAL[c]);
-  return { ok: tudo, publicacao: feito, resumo: tudo ? `Publicado. ${links.join(" · ")}`.trim() : `${parcial.length ? "Publicado só no " + parcial.join(" e ") + ". " : "Não publicado. "}${faltam.join(" | ")}` };
+  const parcial = todas.filter(c => confirmado(feito, c)).map(c => NOME_CANAL[c]);
+  const analise = emAnaliseNoGoogle(feito) ? "Google: enviado e em análise pelo Google; ainda não está no ar. A DENIA confere sozinha e só marca como publicado quando o Google confirmar." : "";
+  const resumo = tudo ? `Publicado. ${links.join(" · ")}`.trim()
+    : [parcial.length ? `Publicado só no ${parcial.join(" e ")}.${links.length ? " " + links.join(" · ") : ""}` : "Ainda não publicado.", analise, faltam.join(" | ")].filter(Boolean).join(" ");
+  return { ok: tudo, pendente, publicacao: feito, resumo };
 }
 
 // Logo após aprovar: se o dia e a hora do post já chegaram (ou não há data), publica na hora;
@@ -373,33 +437,50 @@ export async function aoAprovar(request, env, k, p) {
   const base = baseDe(request, env);
   await guardarBase(env, base);
   const r = await publicarPost(env, k, { ...p, status: "APROVADO" }, base).catch(e => ({ ok: false, resumo: e.message }));
-  return { publicado: r.ok, resumo: r.ok ? `Post aprovado e ${r.resumo.charAt(0).toLowerCase()}${r.resumo.slice(1)}` : `Post aprovado, mas a publicação falhou: ${r.resumo}` };
+  return { publicado: r.ok, ...(r.pendente ? { em_analise: true } : {}), resumo: r.ok ? `Post aprovado e ${r.resumo.charAt(0).toLowerCase()}${r.resumo.slice(1)}` : r.pendente ? `Post aprovado. ${r.resumo}` : `Post aprovado, mas a publicação falhou: ${r.resumo}` };
 }
 
-// Volta no Google para ver se o post ficou mesmo no ar (e com a foto): até 3 dias depois de publicar.
+// Volta no Google para ver se o post ficou mesmo no ar (e com a foto). Post "em análise" só vira "Publicado"
+// quando o Google confirma (LIVE); recusado, sumido ou sem confirmação em 3 dias volta para "Aprovado" e avisa.
+const PRAZO_ANALISE_GOOGLE_MS = 3 * 86400000;
 async function conferirPublicadosGoogle(env, k) {
   if (!googleConfigurada(env)) return;
-  const desde = k.agora(env) - 3 * 86400000;
-  const l = (await env.DB.prepare("SELECT * FROM plt_mk_posts WHERE json_extract(publicacao,'$.google.id') IS NOT NULL AND json_extract(publicacao,'$.google.conferido') IS NULL AND CAST(json_extract(publicacao,'$.google.em') AS INTEGER) >= ? LIMIT 10").bind(desde).all().catch(() => null))?.results || [];
+  const agoraMs = k.agora(env), desde = agoraMs - PRAZO_ANALISE_GOOGLE_MS;
+  const l = (await env.DB.prepare(`SELECT * FROM plt_mk_posts WHERE json_extract(publicacao,'$.google.id') IS NOT NULL AND json_extract(publicacao,'$.google.conferido') IS NULL
+    AND (CAST(json_extract(publicacao,'$.google.em') AS INTEGER) >= ? OR json_extract(publicacao,'$.google.estado') = 'PROCESSING') ORDER BY id LIMIT 20`).bind(desde).all().catch(() => null))?.results || [];
+  const voltarAprovado = async (p, pub, erro, oque) => {
+    pub.google = { erro, em: agoraMs, antes: pub.google.id, ...(pub.google.perfil ? { perfil: pub.google.perfil } : {}) };
+    await env.DB.prepare("UPDATE plt_mk_posts SET publicacao=?, status=CASE WHEN status='PUBLICADO' THEN 'APROVADO' ELSE status END, tentativas=?, atualizado_ms=? WHERE id=?").bind(JSON.stringify(pub), MAX_TENTATIVAS, agoraMs, p.id).run();
+    await avisarPost(env, k, p, oque, erro);
+  };
   for (const p of l) {
     let pub = {}; try { pub = JSON.parse(p.publicacao || "{}") || {}; } catch { continue; }
-    const g = pub.google;
-    if (k.agora(env) - Number(g.em || 0) < 2 * 60000) continue; // dá um tempo para o Google processar
+    const g = pub.google, emAnalise = g.estado === "PROCESSING";
+    if (agoraMs - Number(g.em || 0) < 2 * 60000) continue; // dá um tempo para o Google processar
+    const vencido = agoraMs - Number(g.em || 0) > PRAZO_ANALISE_GOOGLE_MS;
     const conta = await contaGoogleDe(env, p.org_id, p.marca_id);
-    if (!conta) continue;
-    let c; try { c = await conferirPostGoogle(env, k, conta, g.id); } catch (e) {
-      if (e.status === 404 || /not found|NOT_FOUND/i.test(String(e.message))) c = { estado: "SUMIU" }; else continue;
-    }
-    if (c.estado === "PROCESSING") continue;
-    if (c.estado === "REJECTED" || c.estado === "SUMIU") {
-      pub.google = { erro: c.estado === "REJECTED" ? "O Google recusou o post depois de analisar (regras de conteúdo do Google: telefone, link, texto ou imagem). Ajuste e use Publicar agora." : "O post não está mais no Google (foi removido no perfil ou pelo Google).", em: k.agora(env), antes: g.id };
-      await env.DB.prepare("UPDATE plt_mk_posts SET publicacao=?, status=CASE WHEN status='PUBLICADO' THEN 'APROVADO' ELSE status END, tentativas=3, atualizado_ms=? WHERE id=?").bind(JSON.stringify(pub), k.agora(env), p.id).run();
-      await avisarPost(env, k, p, "não está no ar no Google", pub.google.erro);
+    if (!conta) {
+      if (emAnalise) await voltarAprovado(p, pub, "O Google foi desconectado antes de confirmar este post. Não dá para saber se ele está no ar: confira no perfil do Google ou conecte de novo e use Publicar agora.", "não foi confirmado no Google");
       continue;
     }
-    pub.google = { ...g, conferido: k.agora(env), estado: c.estado || "LIVE", link: c.link || g.link, fotos_no_google: c.fotos };
+    let c; try { c = await conferirPostGoogle(env, k, conta, g.id); } catch (e) {
+      if (e.status === 404 || /not found|NOT_FOUND/i.test(String(e.message))) c = { estado: "SUMIU" };
+      else { if (emAnalise && vencido) await voltarAprovado(p, pub, "O Google não confirmou este post em 3 dias. Confira no perfil do Google ou use Publicar agora.", "não foi confirmado no Google"); continue; }
+    }
+    if (c.estado !== "LIVE" && c.estado !== "REJECTED" && c.estado !== "SUMIU") {
+      if (vencido) await voltarAprovado(p, pub, "O Google não confirmou este post em 3 dias (continua em análise). Confira no perfil do Google ou use Publicar agora.", "não foi confirmado no Google");
+      continue;
+    }
+    if (c.estado === "REJECTED" || c.estado === "SUMIU") {
+      await voltarAprovado(p, pub, c.estado === "REJECTED" ? "O Google recusou o post depois de analisar (regras de conteúdo do Google: telefone, link, texto ou imagem). Ajuste e use Publicar agora." : "O post não está mais no Google (foi removido no perfil ou pelo Google).", "não está no ar no Google");
+      continue;
+    }
+    pub.google = { ...g, conferido: agoraMs, estado: "LIVE", link: c.link || g.link, fotos_no_google: c.fotos };
     if (g.com_foto && !c.fotos) pub.google.aviso = "O Google publicou o texto, mas sem a foto (a foto não foi aceita). Troque a foto e publique de novo.";
-    await env.DB.prepare("UPDATE plt_mk_posts SET publicacao=? WHERE id=?").bind(JSON.stringify(pub), p.id).run();
+    // Confirmado no Google: se as outras redes do post também já saíram, agora sim é "Publicado".
+    const tudo = redesDo(p).length > 0 && redesDo(p).every(r => confirmado(pub, r));
+    await env.DB.prepare("UPDATE plt_mk_posts SET publicacao=?, status=CASE WHEN ? AND status='APROVADO' THEN 'PUBLICADO' ELSE status END, atualizado_ms=? WHERE id=?").bind(JSON.stringify(pub), tudo ? 1 : 0, agoraMs, p.id).run();
+    if (tudo && emAnalise) await resolverAviso(env, p.org_id, `post_${p.id}`);
     if (pub.google.aviso) await avisarPost(env, k, p, "saiu no Google sem a foto", pub.google.aviso);
   }
 }
@@ -451,7 +532,8 @@ export async function publicarPendentes(env, k) {
   if (googleConfigurada(env)) await contaGoogleDe(env, 0, 0); // garante a tabela do Google
   const r = await env.DB.prepare(`SELECT p.* FROM plt_mk_posts p
     WHERE (EXISTS (SELECT 1 FROM plt_mk_contas c WHERE c.org_id=p.org_id AND c.marca_id=p.marca_id) ${googleConfigurada(env) ? "OR EXISTS (SELECT 1 FROM plt_mk_google g WHERE g.org_id=p.org_id AND g.marca_id=p.marca_id)" : ""})
-    AND p.status='APROVADO' AND p.data IS NOT NULL AND (p.data < ? OR (p.data = ? AND COALESCE(p.hora,'00:00') <= ?)) AND COALESCE(p.tentativas,0) < ? ORDER BY p.data, p.hora LIMIT 10`)
+    AND p.status='APROVADO' AND p.data IS NOT NULL AND (p.data < ? OR (p.data = ? AND COALESCE(p.hora,'00:00') <= ?)) AND COALESCE(p.tentativas,0) < ?
+    AND COALESCE(json_extract(p.publicacao,'$.google.estado'),'') <> 'PROCESSING' ORDER BY p.data, p.hora LIMIT 10`)
     .bind(hoje, hoje, hora, MAX_TENTATIVAS).all();
   let publicados = 0;
   for (const p of r?.results || []) {
@@ -462,7 +544,7 @@ export async function publicarPendentes(env, k) {
     }
     const res = await publicarPost(env, k, p, base).catch(e => ({ ok: false, resumo: e.message }));
     if (res.ok) { publicados++; await resolverAviso(env, p.org_id, `post_${p.id}`); }
-    else await avisarPost(env, k, p, "não foi publicado", res.resumo);
+    else if (!res.pendente) await avisarPost(env, k, p, "não foi publicado", res.resumo);
     try { await env.DB.prepare("INSERT INTO plt_auditoria(org_id,usuario_id,email,acao,detalhe,ip,criado_ms) VALUES(?,?,?,?,?,?,?)").bind(p.org_id, null, "DENIA (publicação automática)", "MARKETING", `Post #${p.id}: ${res.resumo}`.slice(0, 400), null, agoraMs).run(); } catch { /* auditoria opcional */ }
   }
   await conferirPublicadosGoogle(env, k).catch(e => console.error("conferir Google", e?.message));
