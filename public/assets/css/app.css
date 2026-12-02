@@ -1835,3 +1835,7 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .denia-orbe span { width: 36px; height: 36px; animation: none; box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), 0 0 0 4px rgba(79, 140, 255, .55), 0 0 18px rgba(79, 140, 255, .7); }
 .voz-orbe span { width: 128px; height: 128px; animation: none; box-shadow: 0 0 0 3px rgba(255, 255, 255, .9), 0 0 0 7px rgba(79, 140, 255, .45), 0 0 50px rgba(79, 140, 255, .7); }
 .voz-orbe[data-estado="falando"] span { animation: pulsarOrbe 1.4s ease-in-out infinite; }
+
+.rosto-foto { position: absolute; inset: 0; height: 100%; aspect-ratio: auto; filter: none; }
+.rosto-foto svg { width: 100%; height: 100%; display: block; }
+.reuniao-palco:not(.ligada) .rosto-foto { opacity: 1; }
