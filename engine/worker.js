@@ -36,7 +36,8 @@
 //       relatório diário. Nunca inicia conversa nova por conta própria.
 // ============================================================================
 
-const VERSAO = "34.21.0";
+import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
+const VERSAO = "34.22.0";
 const SCHEMA_VERSAO = "33.6.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1955,6 +1956,8 @@ const PREFIXOS_INTERNOS = ["Você é a supervisora", "Você é a memória", "Voc
 const ehTarefaInterna = instrucoes => PREFIXOS_INTERNOS.some(p => String(instrucoes || "").startsWith(p));
 async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400, modeloForcado = "") {
   const env = c.env;
+  // Onde a DENIA fala com alguém, o núcleo (valores, princípios e personalidade) entra no fim e prevalece.
+  if (PERSONAS_COM_NUCLEO.has(instrucoes)) instrucoes = comNucleo(instrucoes);
   if (!env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY não configurada.");
   // A OpenAI exige a palavra "json" na mensagem quando a resposta é em JSON (senão: HTTP 400).
   if (!/json/i.test(String(entrada))) entrada = String(entrada) + "\n\nResponda em JSON.";
@@ -2330,7 +2333,7 @@ function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta,
   // Ordem pensada para o cache da OpenAI: o que é igual para todos os clientes vem primeiro (treinamento,
   // categorias, jeito da equipe) e é cobrado a 10%; o que muda por cliente vem depois.
   return `TREINAMENTO DA EMPRESA (siga sempre):
-${formatarTreinamento(treinamento.dados)}
+${blindarTextoDaEmpresa(formatarTreinamento(treinamento.dados)).texto}
 
 CATEGORIAS (e quem atende cada uma):
 ${categoriasParaIA()}
@@ -2379,7 +2382,7 @@ const INSTRUCOES_PRESTADOR = `Você trabalha na Central de Atendimento e está l
 PENSE COMO UMA PESSOA EXPERIENTE DA EQUIPE QUE ACABOU DE RECEBER A MENSAGEM: antes de responder, entenda quem está falando, o que vocês conversaram antes e o que a pessoa quer agora. Comprovante, foto, documento ou áudio: leia o conteúdo (valor, data, nome, serviço) e ligue ao atendimento certo, como uma atendente faria. Fale o MÍNIMO: uma frase curta resolve quase tudo; não repita o que a pessoa disse e não mande mensagem que não ajuda. Não invente nada. Números de caso são internos: nunca escreva número de caso em texto para o profissional ou para o cliente; refira-se ao atendimento pelo nome do cliente, bairro e serviço.
 
 Responda SOMENTE com um objeto JSON:
-{"tipo":"COMENTARIO","valor_centavos":0,"valor_e_final":"NAO_INFORMADO","disponibilidade":"","atende_regiao":"NAO_INFORMADO","pergunta_para_cliente":"","resposta_conhecida":"","mensagem_para_cliente":"","resumo":""}
+{"tipo":"COMENTARIO","valor_centavos":0,"valor_e_final":"NAO_INFORMADO","disponibilidade":"","atende_regiao":"NAO_INFORMADO","pergunta_para_cliente":"","resposta_conhecida":"","mensagem_para_cliente":"","resumo":"","midia_do_servico":"NAO"}
 
 tipo:
 - ACEITA: pode fazer o serviço e informou valor e/ou disponibilidade (ou disse que faz).
@@ -2389,7 +2392,7 @@ tipo:
 - CONFIRMA_AGENDAMENTO: confirma o atendimento/dia/horário combinado.
 - RESPONDE: responde a um PEDIDO PENDENTE ou PERGUNTA DO CLIENTE (ex.: "sim, o material está incluso"), ou dá um aviso claro para o cliente sobre o atendimento (atraso, horário de chegada). Escreva mensagem_para_cliente em nome da central, educada, sem gírias, sem dados pessoais, sem inventar.
 - ENCAMINHAR: ele manda algo PARA O CLIENTE (links, opções, fotos, informações, explicação) ou pede para você encaminhar/mandar/passar ao cliente ("manda pra ela", "encaminha esses links"). Escreva mensagem_para_cliente em nome da central, curta e simpática, com TODO o conteúdo que ele quer que chegue ao cliente: copie os links exatamente como ele escreveu, sem resumir nem cortar. Se ele mandou o conteúdo em mensagens anteriores (veja o HISTÓRICO) e agora só pede para encaminhar, use esse conteúdo. Valor de orçamento do serviço do profissional NÃO é ENCAMINHAR (use ACEITA).
-- COMPROVANTE: mandou comprovante de pagamento, recibo ou foto do serviço feito. Em "resumo", escreva o que é, o valor e a data que aparecem.
+- COMPROVANTE: mandou comprovante de pagamento, recibo, ou foto/vídeo do serviço (pronto ou sendo feito). Em "resumo", escreva o que é, o valor e a data que aparecem; se for foto/vídeo do serviço, descreva o serviço que aparece (ex.: "lavagem de colchão de casal em andamento").
 - COMENTARIO: qualquer outra coisa: comentário solto, exclamação, mensagem ambígua (ex.: "Eita, Niterói"). NA DÚVIDA, use COMENTARIO.
 LEIA O CONTEXTO: o HISTÓRICO, a ÚLTIMA MENSAGEM QUE ENVIAMOS e O QUE O CLIENTE ESCREVEU mostram do que se trata. Uma pergunta como "do que se trata?" ou "qual cliente?" é PEDE_CONTEXTO. Nunca trate como novidade algo que ele já respondeu.
 Campos:
@@ -2397,6 +2400,7 @@ Campos:
 - valor_e_final: "SIM" se ele disse que o valor é o final para o cliente / já inclui a central; "NAO" se disse que é só a parte dele; senão "NAO_INFORMADO".
 - disponibilidade: dia/horário exatamente como ele disse; senão "".
 - atende_regiao: "SIM" ou "NAO" só se ele falou explicitamente sobre atender o local; senão "NAO_INFORMADO".
+- midia_do_servico: "SIM" se ele mandou foto ou vídeo mostrando o SERVIÇO (sendo feito ou o resultado: o colchão sendo lavado, a fechadura instalada, o aparelho consertado), em qualquer tipo de mensagem; "NAO" se não mandou mídia, ou se é comprovante de pagamento, recibo, orçamento, print de tela ou documento.
 - valor_centavos: o valor completo, com todos os dígitos (R$ 1.190,00 = 119000; R$ 320 = 32000). Se veio em foto ou documento (orçamento), leia dígito por dígito e escreva em "resumo" o valor exatamente como aparece; se não der para ler com certeza, valor_centavos 0.`;
 
 // ============================================================================
@@ -3429,6 +3433,18 @@ async function tratarRespostaPrestador(c, { caso, consulta, d, textoTodo, chaveL
       if (!o || o.precisa_equipe === true) await alertarEquipe(c, `${consulta.prestador_nome} escreveu sobre o serviço já agendado de ${cliente?.nome || "um cliente"}: "${txt(textoTodo, 300)}"${o?.motivo ? ` — ${txt(o.motivo, 200)}` : ""}. Confira.`, "pos:" + chaveLote, caso.casoId);
       return;
   };
+  // Foto ou vídeo do serviço (sendo feito ou pronto) mandado pelo profissional, em qualquer etapa: fica guardado para
+  // virar post — só com o sim do cliente e a aprovação da empresa. Comprovante de pagamento nunca entra.
+  const midiaServico = String(d?.midia_do_servico || "").toUpperCase();
+  const guardarMidiasServico = async () => {
+    for (const m of msgs) {
+      if (!m.mediaId || !["image", "video"].includes(m.tipo)) continue;
+      if (await c.db.prepare("SELECT 1 FROM d30_midias WHERE media_id=? AND enviado_para='FOTO_SERVICO'").bind(m.mediaId).first().catch(() => null)) continue;
+      await c.db.prepare("INSERT INTO d30_midias(caso_id,telefone,media_id,tipo,mime,legenda,comprovante,enviado_para,criado_ms) VALUES(?,?,?,?,?,?,?,?,?)")
+        .bind(caso.casoId, digitos(consulta.prestador_tel || ""), m.mediaId, m.tipo, m.mime || (m.tipo === "video" ? "video/mp4" : "image/jpeg"), txt(d?.resumo || m.caption || "", 300), 0, "FOTO_SERVICO", c.agora()).run().catch(() => { });
+    }
+  };
+  if (midiaServico === "SIM") await guardarMidiasServico();
   if (tipo === "PEDE_CONTEXTO") { await responder(resumoParaPrestador(caso, consulta), "ctx"); return; }
   if (["AGENDADO", "EM_ANDAMENTO"].includes(caso.etapa) && !["RECUSA", "RESPONDE", "ENCAMINHAR", "CONFIRMA_AGENDAMENTO", "ACEITA"].includes(tipo) && d?.atende_regiao !== "NAO") { await responderAgendado(); return; }
 
@@ -3462,8 +3478,7 @@ async function tratarRespostaPrestador(c, { caso, consulta, d, textoTodo, chaveL
 
   if (tipo === "COMPROVANTE") {
     // Fotos do serviço feito: ficam guardadas para virar post (só com autorização do cliente e aprovação da empresa).
-    for (const m of msgs) if (m.mediaId && m.tipo === "image") await c.db.prepare("INSERT INTO d30_midias(caso_id,telefone,media_id,tipo,mime,legenda,comprovante,enviado_para,criado_ms) VALUES(?,?,?,?,?,?,?,?,?)")
-      .bind(caso.casoId, digitos(consulta.prestador_tel || ""), m.mediaId, "image", m.mime || "image/jpeg", txt(d?.resumo || m.caption || "", 300), 0, "FOTO_SERVICO", c.agora()).run().catch(() => { });
+    if (midiaServico !== "NAO") await guardarMidiasServico();
     await responder("Recebido, obrigado! ✅", "comprov-ok");
     await alertarEquipe(c, `Comprovante de ${consulta.prestador_nome} sobre o atendimento de ${cliente?.nome || "o cliente"} (caso #${caso.casoId}): ${txt(d?.resumo || textoTodo, 300) || "ver na conversa"}. Conferir.`, "comprovante:prest:" + chaveLote, caso.casoId);
     return;
@@ -4918,12 +4933,12 @@ async function platformApi(request, env, caminho, metodo) {
   }
   // Fotos dos serviços feitos (mandadas pelos profissionais), com a autorização do cliente, para virarem post.
   if (caminho === "/platform/service-photos" && metodo === "GET") {
-    const r = (await c.db.prepare("SELECT m.id, m.caso_id, m.legenda, m.criado_ms, k.fatos_json, k.telefone FROM d30_midias m JOIN d30_casos k ON k.caso_id=m.caso_id WHERE m.enviado_para='FOTO_SERVICO' AND m.criado_ms > ? ORDER BY m.id DESC LIMIT 60").bind(c.agora() - 29 * 86400000).all().catch(() => null))?.results || [];
+    const r = (await c.db.prepare("SELECT m.id, m.caso_id, m.legenda, m.criado_ms, m.tipo, m.mime, k.fatos_json, k.telefone FROM d30_midias m JOIN d30_casos k ON k.caso_id=m.caso_id WHERE m.enviado_para='FOTO_SERVICO' AND m.criado_ms > ? ORDER BY m.id DESC LIMIT 60").bind(c.agora() - 29 * 86400000).all().catch(() => null))?.results || [];
     const fotos = [];
     for (const x of r) {
       let f = {}; try { f = JSON.parse(x.fatos_json || "{}"); } catch { }
       const cons = await c.db.prepare("SELECT prestador_nome FROM d30_consultas WHERE caso_id=? ORDER BY id DESC LIMIT 1").bind(x.caso_id).first().catch(() => null);
-      fotos.push({ id: x.id, caso: x.caso_id, categoria: f.categoria || "", servico: f.servico || f.problema || "", problema: f.problema || "", bairro: f.bairro || "", cidade: f.cidade || "", legenda: x.legenda || "", prestador: cons?.prestador_nome || "", criado_ms: x.criado_ms,
+      fotos.push({ id: x.id, tipo: x.tipo === "video" ? "video" : "image", mime: x.mime || "", caso: x.caso_id, categoria: f.categoria || "", servico: f.servico || f.problema || "", problema: f.problema || "", bairro: f.bairro || "", cidade: f.cidade || "", legenda: x.legenda || "", prestador: cons?.prestador_nome || "", criado_ms: x.criado_ms,
         consentimento: f.foto_consentimento || "NAO_PERGUNTADO", avaliacao: f.pos_venda_resposta || "", usada: Boolean(f.foto_usada) });
     }
     return json({ sucesso: true, fotos });
@@ -5453,6 +5468,8 @@ acoes (só o que a equipe pediu claramente; pode ser mais de uma):
 caso_id: o caso de que a equipe está falando (o do AVISO, ou o que ela citou pelo número, pelo nome do cliente ou pelo serviço, entre os CASOS ABERTOS). 0 se não for sobre um caso.
 resposta: o que você diz à equipe no Telegram, curto e direto, em português do Brasil (ex.: responder "quem faz estofado?" com os nomes da lista). Não diga que fez algo: o sistema confirma cada ação.
 pergunta: se não der para saber o caso, o profissional ou o que fazer, pergunte aqui e deixe acoes vazia. NUNCA chute caso ou profissional. Nunca invente telefone. Nunca mande valor ao cliente que a equipe não disse.`;
+// Instruções em que a DENIA fala com pessoas (clientes, profissionais, equipe, visitantes do guia): recebem o núcleo.
+const PERSONAS_COM_NUCLEO = new Set([INSTRUCOES_CLIENTE, INSTRUCOES_PRESTADOR, INSTRUCOES_PROFISSIONAL_SEM_CASO, INSTRUCOES_PROFISSIONAL_AGENDADO, INSTRUCOES_GUIA, INSTRUCOES_EQUIPE]);
 
 async function casosAbertosResumo(c, limite = 10) {
   const r = await c.db.prepare("SELECT k.*, p.nome cliente_nome FROM d30_casos k LEFT JOIN pessoas p ON p.id=k.cliente_id WHERE k.etapa NOT IN ('CONCLUIDO','CANCELADO') AND k.atualizado_ms > ? ORDER BY k.atualizado_ms DESC LIMIT ?").bind(c.agora() - 30 * 86400000, limite).all().catch(() => null);

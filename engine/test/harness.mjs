@@ -80,7 +80,7 @@ export async function criarAmbiente({ inicio = "2026-10-07T14:00:00-03:00", env:
     if (url.includes("api.openai.com/v1/responses")) {
       const entrada = corpo.input[0].content[0].text;
       const papel = corpo.instructions.startsWith("Você é a DENIA") ? "cliente" : corpo.instructions.startsWith("Você trabalha") ? "prestador" : "outro";
-      amb.llm.push({ papel, entrada, modelo: corpo.model });
+      amb.llm.push({ papel, entrada, modelo: corpo.model, instrucoes: corpo.instructions });
       const fn = papel === "cliente" ? amb.llmCliente : papel === "prestador" ? amb.llmPrestador : (corpo.instructions.startsWith("Você analisa conversas") && amb.llmAprendizado) || (corpo.instructions.startsWith("Você cuida do acompanhamento") && amb.llmRevisao) || (corpo.instructions.startsWith("Você é a memória") && amb.llmMemoria) || (corpo.instructions.startsWith("Você é da equipe da Central") && amb.llmProfAgendado) || (corpo.instructions.startsWith("Você é a supervisora") && amb.llmEstudo) || (corpo.instructions.startsWith("Você é a atendente virtual do guia") && amb.llmGuia) || (corpo.instructions.startsWith("Você coordena a Central") && amb.llmEquipe) || (corpo.instructions.startsWith("Você identifica de qual atendimento") && amb.llmIdentifica) || (() => ({ analise: "ok", descricao: "ok" }));
       if (!fn) throw new Error("LLM não esperado: " + papel);
       const out = fn(entrada);

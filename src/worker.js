@@ -20,6 +20,7 @@
 //   CONTATO_WHATSAPP, CONTATO_EMAIL  (opcionais) botões de contato do site
 // ============================================================================
 
+import { NUCLEO_VERSAO, impressaoDoNucleo } from "./nucleo.js";
 import { apiMarketing, apiAssistente, analisarAvaliacoesPendentes, relatoriosDaSemana, medirPosicoesDaSemana } from "./marketing.js";
 import { retornoMeta, servirMidiaPublica, publicarPendentes } from "./meta.js";
 import { retornoGoogle, sincronizarGooglePendentes, vigiarPerfis, enviarRelatoriosPdf, geogridAgendados } from "./google.js";
@@ -41,7 +42,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.56.0";
+const VERSAO = "3.57.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -1464,7 +1465,7 @@ async function api(request, env, caminho, ctx) {
     if (!whatsapp) whatsapp = String((await env.DB.prepare("SELECT valor FROM plt_meta WHERE chave='whatsapp_site'").first().catch(() => null))?.valor || "");
     if (!whatsapp) whatsapp = WHATSAPP_CENTRAL;
     const email = String(env.CONTATO_EMAIL || "").trim();
-    return json({ whatsapp: whatsapp.length >= 10 ? whatsapp : "", email: emailValido(email) ? email : "", versao: VERSAO });
+    return json({ whatsapp: whatsapp.length >= 10 ? whatsapp : "", email: emailValido(email) ? email : "", versao: VERSAO, nucleo: `${NUCLEO_VERSAO}-${impressaoDoNucleo()}` });
   }
   if (metodo !== "GET" && !postLegitimo(request)) return json({ erro: "Requisição não autorizada." }, 403);
   if (!["GET", "POST", "PUT", "DELETE"].includes(metodo)) return json({ erro: "Método não permitido." }, 405);

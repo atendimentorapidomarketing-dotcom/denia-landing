@@ -29,7 +29,7 @@
   --fundo-brilho-3: rgba(34, 211, 238, 0.08);
   --grade: rgba(148, 163, 214, 0.05);
   /* Cores dos títulos de seção do menu */
-  --grupo-1: #22d3ee; --grupo-2: #a78bfa; --grupo-3: #f59e0b; --grupo-4: #34d399; --grupo-5: #f472b6; --grupo-6: #60a5fa; --grupo-7: #fb923c;
+  --cor-secao: #22d3ee; --grupo-1: #22d3ee; --grupo-2: #a78bfa; --grupo-3: #f59e0b; --grupo-4: #34d399; --grupo-5: #f472b6; --grupo-6: #60a5fa; --grupo-7: #fb923c;
   color-scheme: dark;
 }
 /* ---------- Tema claro ---------- */
@@ -58,7 +58,7 @@
   --fundo-brilho-2: rgba(139, 92, 246, 0.08);
   --fundo-brilho-3: rgba(34, 211, 238, 0.06);
   --grade: rgba(15, 23, 42, 0.035);
-  --grupo-1: #0e7490; --grupo-2: #6d28d9; --grupo-3: #b45309; --grupo-4: #047857; --grupo-5: #be185d; --grupo-6: #1d4ed8; --grupo-7: #c2410c;
+  --cor-secao: #0e7490; --grupo-1: #0e7490; --grupo-2: #6d28d9; --grupo-3: #b45309; --grupo-4: #047857; --grupo-5: #be185d; --grupo-6: #1d4ed8; --grupo-7: #c2410c;
   /* Textos que eram claros (feitos para fundo escuro) ganham a versão escura legível */
   --cl-4ade80: #15803d; --cl-86efac: #15803d; --cl-bbf7d0: #15803d;
   --cl-53bdeb: #0369a1; --cl-a5f3fc: #0e7490; --cl-bae6fd: #0369a1;
