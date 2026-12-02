@@ -11388,26 +11388,112 @@ Botão só com texto = resposta.` })),
 
   // Rosto da DENIA na reunião: a ilustração oficial (escritório ao fundo), com a boca abrindo no ritmo da voz e
   // o leve movimento de quem está numa chamada. Mesma interface do rosto desenhado (ouvir, modo, alegrar, parar).
+  // Geometria do retrato da DENIA (coordenadas do retrato de 1254 px), gerada a partir da imagem:
+  // contorno de cada olho, íris recortadas (denia-iris.png) e colunas das sobrancelhas [x, topo, base, limite].
+  const GEO_DENIA = {"olhos":{"e":{"c":[554.5,386.0],"r":31.5,"cima":[[481,372],[490,365],[503,360],[518,357],[533,356],[548,356],[563,357],[576,361],[587,368],[595,380],[599,396]],"baixo":[[481,372],[487,388],[497,401],[512,411],[530,418],[550,421],[568,421],[584,417],[594,409],[599,396]],"sx":0,"w":72,"h":72,"x":518,"y":350},"d":{"c":[743.5,390.5],"r":32.5,"cima":[[689,399],[694,386],[703,374],[714,367],[728,364],[744,363],[760,364],[774,367],[786,372],[795,382],[798,398]],"baixo":[[689,399],[697,411],[710,419],[726,424],[744,426],[762,425],[778,420],[790,412],[798,398]],"sx":76,"w":74,"h":74,"x":707,"y":353}},"sobrancelhas":{"e":[[458,255,281,297],[460,254,280,294],[462,252,278,292],[464,250,277,289],[466,276,296,302],[468,274,295,301],[470,272,293,301],[472,270,292,301],[474,268,291,301],[476,266,291,301],[478,264,290,300],[480,263,289,300],[482,262,288,300],[484,260,287,300],[486,259,286,300],[488,258,285,300],[490,256,285,300],[492,255,284,300],[494,253,283,299],[496,252,282,298],[498,251,282,298],[500,250,281,297],[502,249,281,297],[504,248,281,297],[506,247,280,296],[508,246,280,296],[510,245,280,296],[512,244,279,295],[514,243,279,295],[516,243,279,295],[518,242,278,294],[520,241,278,294],[522,241,278,294],[524,240,278,294],[526,239,277,293],[528,239,277,293],[530,238,277,293],[532,238,277,293],[534,238,277,293],[536,237,277,293],[538,237,277,293],[540,237,277,293],[542,236,277,293],[544,236,277,293],[546,236,277,293],[548,236,277,293],[550,236,277,293],[552,236,277,293],[554,235,278,294],[556,235,278,294],[558,235,278,294],[560,236,278,294],[562,236,278,294],[564,236,279,295],[566,236,279,295],[568,236,279,295],[570,237,279,295],[572,237,280,296],[574,237,280,296],[576,237,280,296],[578,238,281,297],[580,238,281,297],[582,238,281,297],[584,239,282,298],[586,239,282,298],[588,239,283,299],[590,240,283,299],[592,240,283,299],[594,241,284,300],[596,241,284,300],[598,242,284,300],[600,243,284,300],[602,243,285,301],[604,244,285,301],[606,245,285,301],[608,247,285,301],[610,248,285,301],[612,251,284,300],[614,254,283,299],[616,258,279,295]],"d":[[693,263,289,305],[695,259,291,307],[697,257,291,307],[699,255,291,307],[701,253,291,307],[703,252,291,307],[705,251,291,307],[707,250,290,306],[709,249,290,306],[711,248,290,306],[713,247,289,305],[715,246,289,305],[717,246,288,304],[719,245,288,304],[721,245,287,303],[723,244,287,303],[725,244,287,303],[727,243,286,302],[729,243,286,302],[731,243,285,301],[733,242,285,301],[735,242,285,301],[737,242,284,300],[739,242,284,300],[741,242,284,300],[743,242,284,300],[745,242,283,299],[747,242,283,299],[749,242,283,299],[751,243,283,299],[753,243,283,299],[755,243,283,299],[757,243,283,299],[759,244,282,298],[761,244,282,298],[763,245,283,299],[765,245,283,299],[767,245,283,299],[769,246,283,299],[771,247,283,299],[773,247,284,300],[775,248,284,300],[777,249,284,300],[779,250,284,300],[781,251,285,301],[783,252,285,301],[785,253,285,301],[787,255,286,302],[789,256,286,302],[791,258,287,303],[793,259,288,304],[795,246,289,305],[797,249,290,306],[799,251,291,307],[801,254,292,308]]}};
   function rostoDeniaFoto() {
-    const NS = "http://www.w3.org/2000/svg";
     const caixa = h("div", { class: "rosto-denia rosto-foto" });
-    // Enquadramento de chamada (16:9) mostrando do cabelo ao blazer; as laterais continuam o escritório, desfocado.
-    caixa.innerHTML = `<svg viewBox="-330 0 1914 1077" preserveAspectRatio="xMidYMid slice" role="img" aria-label="DENIA">
-      <defs><filter id="rf-desfoque" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="28"/></filter>
-        <linearGradient id="rf-borda-g"><stop offset="0" stop-color="#000"/><stop offset=".12" stop-color="#fff"/><stop offset=".88" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
-        <mask id="rf-borda"><rect x="0" y="0" width="1254" height="1254" fill="url(#rf-borda-g)"/></mask></defs>
-      <g filter="url(#rf-desfoque)">
-        <svg x="-360" y="-20" width="460" height="1120" viewBox="0 0 170 1254" preserveAspectRatio="none"><image href="/assets/img/denia-retrato.webp" width="1254" height="1254"/></svg>
-        <svg x="1150" y="-20" width="464" height="1120" viewBox="1140 0 114 1254" preserveAspectRatio="none"><image href="/assets/img/denia-retrato.webp" width="1254" height="1254"/></svg>
-      </g>
-      <g class="rf-corpo"><image href="/assets/img/denia-retrato.webp" x="0" y="0" width="1254" height="1254" mask="url(#rf-borda)"/>
-      <ellipse class="rf-boca" cx="638" cy="555" rx="30" ry="0" fill="#4a1018" stroke="#b8322b" stroke-width="5"/>
-      <ellipse class="rf-dentes" cx="638" cy="550" rx="22" ry="0" fill="#f7efe6"/></g></svg>`;
-    const corpo = caixa.querySelector(".rf-corpo"), boca = caixa.querySelector(".rf-boca"), dentes = caixa.querySelector(".rf-dentes");
-    const r = { nivel: 0, alvo: 0, agudo: 0, modo: "parada", analisador: null, dados: null, freq: null, quadro: 0, ativo: true, alegria: 0, visto: false };
+    // Quadro de chamada 16:9 (1914x1077): o retrato fica 330 px para dentro; as laterais são o escritório desfocado.
+    const DX = 330, tela = document.createElement("canvas");
+    tela.width = 1914; tela.height = 1077; tela.setAttribute("role", "img"); tela.setAttribute("aria-label", "DENIA");
+    caixa.appendChild(tela);
+    const ctx = tela.getContext("2d");
+    const quadro = new Image(), iris = new Image();
+    let pronto = 0;
+    const carregou = () => { if (++pronto === 2) ctx.drawImage(quadro, 0, 0); };
+    quadro.onload = carregou; iris.onload = carregou;
+    quadro.src = "/assets/img/denia-quadro.webp"; iris.src = "/assets/img/denia-iris.png";
+    const r = { nivel: 0, alvo: 0, agudo: 0, modo: "parada", analisador: null, dados: null, freq: null, quadro: 0, ativo: true, alegria: 0, visto: false,
+      olhar: { x: 0, y: 0 }, alvoOlhar: { x: 0, y: 0 }, proxOlhar: 0, piscaIni: 0, proxPisca: performance.now() + 1800, dupla: false,
+      sobr: 0, proxSobr: 0, pulsoSobr: 0, energiaLenta: 0 };
+    const aleat = (a, b) => a + Math.random() * (b - a);
+
+    // Interpola a altura de uma linha do contorno (lista de pontos) num x qualquer.
+    function naLinha(pts, x) {
+      for (let i = 1; i < pts.length; i++) {
+        const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+        if (x <= x1) return y0 + (y1 - y0) * Math.max(0, Math.min(1, (x - x0) / ((x1 - x0) || 1)));
+      }
+      return pts[pts.length - 1][1];
+    }
+    function contorno(o) {
+      ctx.beginPath();
+      o.cima.forEach(([x, y], i) => i ? ctx.lineTo(x + DX, y) : ctx.moveTo(x + DX, y));
+      for (let i = o.baixo.length - 1; i >= 0; i--) ctx.lineTo(o.baixo[i][0] + DX, o.baixo[i][1]);
+      ctx.closePath();
+    }
+
+    function desenharOlho(o, piscar) {
+      ctx.save(); contorno(o); ctx.clip();
+      ctx.drawImage(iris, o.sx, 0, o.w, o.h, o.x + DX + r.olhar.x, o.y + r.olhar.y, o.w, o.h);
+      if (piscar > 0.02) {
+        // A pálpebra desce acompanhando a curva do olho; a linha dos cílios vem junto.
+        const x0 = o.cima[0][0], x1 = o.cima[o.cima.length - 1][0], borda = [];
+        for (let x = x0; x <= x1; x += 3) { const t = naLinha(o.cima, x), b = naLinha(o.baixo, x); borda.push([x, t + (b - t) * piscar + 2]); }
+        const g = ctx.createLinearGradient(0, o.c[1] - 34, 0, o.c[1] + 34);
+        g.addColorStop(0, "rgb(196,116,64)"); g.addColorStop(1, "rgb(232,144,84)");
+        ctx.beginPath(); ctx.moveTo(x0 + DX, 300);
+        borda.forEach(([x, y]) => ctx.lineTo(x + DX, y));
+        ctx.lineTo(x1 + DX, 300); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
+        ctx.beginPath(); borda.forEach(([x, y], i) => i ? ctx.lineTo(x + DX, y) : ctx.moveTo(x + DX, y));
+        ctx.strokeStyle = "rgb(40,28,22)"; ctx.lineWidth = 5 + piscar * 4; ctx.lineCap = "round"; ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function desenharSobrancelhas(sobe) {
+      for (const cols of [GEO_DENIA.sobrancelhas.e, GEO_DENIA.sobrancelhas.d]) {
+        const n = cols.length;
+        cols.forEach(([x, t, b, f], i) => {
+          const d = sobe * Math.pow(Math.sin(Math.PI * (i + 0.5) / n), 0.6);
+          if (d < 0.05) return;
+          ctx.drawImage(quadro, x + DX, t, 2, b - t, x + DX, t, 2, b - t - d);
+          ctx.drawImage(quadro, x + DX, b, 2, f - b, x + DX, b - d, 2, f - b + d);
+        });
+      }
+    }
+
+    // Boca: o lábio de baixo e o queixo descem (como a mandíbula), abrindo o interior da boca entre os lábios.
+    const BOCA = { cx: 638, meia: 64, linha: 559, x0: 574, x1: 702, labio: 612 };
+    function desenharBoca(abre) {
+      if (abre < 0.15) return;
+      const pts = [];
+      for (let x = BOCA.x0; x <= BOCA.x1; x += 2) {
+        const u = (x + 1 - BOCA.cx) / BOCA.meia, w = Math.abs(u) < 1 ? Math.pow(1 - u * u, 0.75) : 0;
+        const s = BOCA.linha + 4 * u * u, d = abre * w, queixo = 661 - 14 * u * u;
+        pts.push([x, s, d]);
+        if (d < 0.05) continue;
+        ctx.drawImage(quadro, x + DX, s, 2, BOCA.labio - s, x + DX, s + d, 2, BOCA.labio - s);
+        ctx.drawImage(quadro, x + DX, BOCA.labio, 2, queixo - BOCA.labio, x + DX, BOCA.labio + d, 2, queixo - BOCA.labio - d);
+      }
+      ctx.save();
+      ctx.beginPath();
+      pts.forEach(([x, s], i) => i ? ctx.lineTo(x + DX + 1, s) : ctx.moveTo(x + DX + 1, s));
+      for (let i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i][0] + DX + 1, pts[i][1] + pts[i][2] + 0.6);
+      ctx.closePath();
+      const g = ctx.createLinearGradient(0, BOCA.linha, 0, BOCA.linha + abre);
+      g.addColorStop(0, "#22070a"); g.addColorStop(1, "#4b1216");
+      ctx.fillStyle = g; ctx.fill(); ctx.clip();
+      if (abre > 4) {
+        // Dentes de cima aparecendo sob o lábio e a língua ao fundo.
+        const dente = Math.min(7, abre * 0.4);
+        const gd = ctx.createLinearGradient(0, BOCA.linha, 0, BOCA.linha + dente + 2);
+        gd.addColorStop(0, "#c9bcb0"); gd.addColorStop(0.35, "#f4ede4"); gd.addColorStop(1, "#ddd2c6");
+        ctx.fillStyle = gd; ctx.beginPath();
+        ctx.ellipse(BOCA.cx + DX, BOCA.linha + 1, 34, dente + 1, 0, 0, Math.PI); ctx.fill();
+        if (abre > 8) {
+          ctx.fillStyle = "rgba(150,52,56,.85)"; ctx.beginPath();
+          ctx.ellipse(BOCA.cx + DX, BOCA.linha + abre + 3, 30, abre * 0.35, 0, Math.PI, 2 * Math.PI); ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
     function passo(agora) {
       if (!r.ativo) return;
       if (caixa.isConnected) r.visto = true; else if (r.visto) { r.ativo = false; return; }
+      r.quadro = requestAnimationFrame(passo);
+      if (pronto < 2) return;
       if (r.analisador) {
         r.analisador.getByteTimeDomainData(r.dados);
         let soma = 0; for (let i = 0; i < r.dados.length; i++) { const v = (r.dados[i] - 128) / 128; soma += v * v; }
@@ -11415,20 +11501,48 @@ Botão só com texto = resposta.` })),
         r.analisador.getByteFrequencyData(r.freq);
         let baixo = 0, alto = 0; for (let i = 2; i < 12; i++) baixo += r.freq[i]; for (let i = 28; i < 90; i++) alto += r.freq[i];
         r.agudo += ((alto / (baixo + alto + 1)) * 2 - r.agudo) * 0.25;
-      } else r.alvo = 0;
-      r.nivel += (r.alvo - r.nivel) * (r.alvo > r.nivel ? 0.55 : 0.3);
-      const a = r.nivel > 0.04 ? r.nivel : 0;
-      boca.setAttribute("ry", (a * 15).toFixed(2)); boca.setAttribute("rx", (24 + a * 10 + Math.min(1, r.agudo) * 6).toFixed(2));
-      boca.setAttribute("stroke-width", a ? "5" : "0");
-      dentes.setAttribute("ry", (a > 0.25 ? 3 + a * 3 : 0).toFixed(2)); dentes.setAttribute("cy", (548 - a * 4).toFixed(2));
+      } else r.alvo = r.alvoFixo || 0;
+      r.nivel += (r.alvo - r.nivel) * (r.alvo > r.nivel ? 0.5 : 0.28);
+      const fala = r.nivel > 0.05 ? r.nivel : 0;
+      r.energiaLenta += (fala - r.energiaLenta) * 0.04;
+
+      // Olhar: pequenas mudanças de foco, como quem conversa olhando para a câmera.
+      if (agora > r.proxOlhar) {
+        const p = Math.random();
+        if (r.modo === "pensando") r.alvoOlhar = { x: aleat(-6, -3), y: aleat(-3, -1.5) };
+        else if (p < 0.65) r.alvoOlhar = { x: aleat(-1.5, 1.5), y: aleat(-0.8, 0.8) };
+        else r.alvoOlhar = { x: aleat(-5.5, 5.5), y: aleat(-2.5, 2) };
+        r.proxOlhar = agora + (r.modo === "falando" ? aleat(700, 2200) : aleat(1100, 3800));
+      }
+      r.olhar.x += (r.alvoOlhar.x - r.olhar.x) * 0.35; r.olhar.y += (r.alvoOlhar.y - r.olhar.y) * 0.35;
+
+      // Piscar a cada 2 a 6 segundos (às vezes duas vezes seguidas).
+      let piscar = 0;
+      if (agora >= r.proxPisca) { r.piscaIni = agora; r.proxPisca = agora + (r.dupla ? aleat(2200, 6000) : (Math.random() < 0.18 ? 260 : aleat(2200, 6000))); r.dupla = !r.dupla && r.proxPisca - agora < 400; }
+      const tp = agora - r.piscaIni;
+      if (tp < 70) piscar = tp / 70; else if (tp < 100) piscar = 1; else if (tp < 210) piscar = 1 - (tp - 100) / 110;
+
+      // Sobrancelhas: sobem nos trechos de ênfase da fala, ao ouvir e quando ela fica contente.
+      if (r.modo === "falando" && agora > r.proxSobr && r.nivel > 0.45) { r.pulsoSobr = agora; r.proxSobr = agora + aleat(1800, 4200); }
+      const pulso = agora - r.pulsoSobr < 650 ? Math.sin(Math.PI * (agora - r.pulsoSobr) / 650) : 0;
+      const alvoSobr = 5.5 * pulso + 2.2 * r.energiaLenta + (r.modo === "ouvindo" ? 1.6 : 0) + (agora < r.alegria ? 5 : 0);
+      r.sobr += (alvoSobr - r.sobr) * 0.2;
+
+      // Repõe só as áreas que mexem e redesenha olhos, sobrancelhas e boca.
+      ctx.drawImage(quadro, 440 + DX, 228, 380, 214, 440 + DX, 228, 380, 214);
+      ctx.drawImage(quadro, 560 + DX, 536, 160, 130, 560 + DX, 536, 160, 130);
+      desenharSobrancelhas(r.sobr);
+      desenharOlho(GEO_DENIA.olhos.e, piscar); desenharOlho(GEO_DENIA.olhos.d, piscar);
+      desenharBoca(Math.pow(fala, 0.8) * (19 + Math.min(1, r.agudo) * 3));
+
+      // Corpo: respiração e um leve ajuste de postura, sem girar a imagem.
       const t = agora / 1000;
-      const inclina = Math.sin(t * 0.6) * 0.5 + (r.modo === "ouvindo" ? 0.7 : r.modo === "pensando" ? -0.5 : 0) + a * Math.sin(t * 4) * 0.5;
-      const sobe = Math.sin(t * 1.3) * 3 - a * 3 + (agora < r.alegria ? Math.sin(t * 9) * 2 : 0);
-      corpo.setAttribute("transform", `translate(${(Math.sin(t * 0.37) * 4).toFixed(2)} ${sobe.toFixed(2)}) rotate(${inclina.toFixed(2)} 627 900) scale(1.01)`);
-      r.quadro = requestAnimationFrame(passo);
+      const y = Math.sin(t * 1.5) * 1.2 + Math.sin(t * 0.23) * 1.5 - fala * 1.2 + (agora < r.alegria ? Math.sin(t * 6) * 0.8 : 0);
+      const x = Math.sin(t * 0.17) * 2 + Math.sin(t * 0.41) * 0.8 + (r.modo === "ouvindo" ? 1.5 : 0);
+      tela.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${(1.03 + Math.sin(t * 1.5) * 0.002).toFixed(4)})`;
     }
     r.quadro = requestAnimationFrame(passo);
-    return {
+    const api = caixa.rosto = {
       el: caixa,
       ouvir(fluxo) {
         try {
@@ -11440,10 +11554,14 @@ Botão só com texto = resposta.` })),
         } catch { /* sem análise de áudio */ }
       },
       soltar() { r.analisador = null; },
-      modo(m) { r.modo = m; },
+      modo(m) { if (m !== r.modo) { r.proxOlhar = 0; if (Math.random() < 0.6) r.proxPisca = performance.now() + 120; } r.modo = m; },
       alegrar(ms = 2200) { r.alegria = performance.now() + ms; },
+      // Para testes: simula a fala sem áudio.
+      simular(nivel) { r.alvoFixo = nivel; },
+      piscar() { r.proxPisca = 0; },
       parar() { r.ativo = false; cancelAnimationFrame(r.quadro); }
     };
+    return api;
   }
 
   const reuniao = {

@@ -1837,5 +1837,6 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .voz-orbe[data-estado="falando"] span { animation: pulsarOrbe 1.4s ease-in-out infinite; }
 
 .rosto-foto { position: absolute; inset: 0; height: 100%; aspect-ratio: auto; filter: none; }
-.rosto-foto svg { width: 100%; height: 100%; display: block; }
+.rosto-foto { overflow: hidden; }
+.rosto-foto canvas { width: 100%; height: 100%; display: block; object-fit: cover; transform-origin: 50% 60%; will-change: transform; }
 .reuniao-palco:not(.ligada) .rosto-foto { opacity: 1; }
