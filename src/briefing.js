@@ -112,7 +112,9 @@ export async function montarBriefing(env, { orgId, usuario, papel, agoraMs, moed
   return {
     desde_ms: desde, agora_ms: agoraMs, hoje, papel,
     situacao: urgente.length ? "URGENTE" : atencao.length ? "ATENCAO" : "OK",
-    frase: urgente.length ? `${urgente.length} ${urgente.length === 1 ? "coisa precisa" : "coisas precisam"} de você agora.` : atencao.length ? `Nada urgente. ${atencao.length} ${atencao.length === 1 ? "ponto" : "pontos"} para conferir quando puder.` : "Tudo em dia. Nada precisa de você agora.",
+    // Frases inteiras (singular e plural separados) para a tradução acertar.
+    frase: urgente.length === 1 ? "1 coisa precisa de você agora." : urgente.length ? `${urgente.length} coisas precisam de você agora.`
+      : atencao.length === 1 ? "Nada urgente. 1 ponto para conferir quando puder." : atencao.length ? `Nada urgente. ${atencao.length} pontos para conferir quando puder.` : "Tudo em dia. Nada precisa de você agora.",
     urgente, atencao, oportunidades, aconteceu, nada,
     agenda, financeiro, os, marketing, clientes
   };

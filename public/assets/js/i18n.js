@@ -42,6 +42,8 @@
   var timer = setTimeout(soltar, 1500);
 
   var T = {}, H = {}, P = [];
+  var MESES_LONGOS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+  var MESES_CURTOS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   var EXCLUIR = ".a-usuario, .a-denia, .mensagens, .aprovacao-legenda, [data-sem-traducao], script, style, textarea, code, pre";
   var ATRIBUTOS = ["placeholder", "title", "aria-label", "alt"];
   var feitos = new WeakMap();
@@ -56,6 +58,18 @@
       for (var i = 0; i < P.length; i++) {
         var m = nucleo.match(P[i][0]);
         if (m) { r = P[i][1].replace(/\{(\d+)\}/g, function (_x, n) { var v = m[Number(n) + 1] || ""; var tv = profundidade < 2 ? traduzir(v, profundidade + 1) : null; return tv != null ? tv : v; }); break; }
+      }
+    }
+    if (r == null) {
+      // Nomes de mês vindos do servidor ("dezembro de 2026", "nov/26"): o próprio navegador escreve no idioma.
+      var mm = nucleo.match(/^(janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?: de (\d{4}))?$/i);
+      var mc = !mm && nucleo.match(/^(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\/(\d{2})$/i);
+      if (mm || mc) {
+        var lista = mm ? MESES_LONGOS : MESES_CURTOS, k = lista.indexOf((mm || mc)[1].toLowerCase());
+        try {
+          if (mm) r = new Intl.DateTimeFormat(LOCALES[idioma] || idioma, mm[2] ? { month: "long", year: "numeric" } : { month: "long" }).format(new Date(Number(mm[2] || 2000), k, 15));
+          else r = new Intl.DateTimeFormat(LOCALES[idioma] || idioma, { month: "short" }).format(new Date(2000, k, 15)).replace(/\.$/, "") + "/" + mc[2];
+        } catch (e) { r = null; }
       }
     }
     if (r == null) {
@@ -162,7 +176,7 @@
     pronto.then(function (d) {
       T = d.t || {}; H = d.h || {};
       P = Object.keys(d.p || {}).sort(function (a, b) { return b.length - a.length; }).map(function (k) {
-        var re = "^" + k.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\d+\}/g, "(.+?)") + "$";
+        var re = "^" + k.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\d+\}/g, function (x, pos, tudoK) { return pos === 0 || pos + x.length === tudoK.length ? "(.*?)" : "(.+?)"; }) + "$";
         return [new RegExp(re), d.p[k]];
       });
       tudo(); observar(); colocarSeletor();

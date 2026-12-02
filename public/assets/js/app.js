@@ -526,6 +526,96 @@
     escolherEmpresa(daNotificacao || manterId || (estado.org && estado.org.id) || armazenamento.ler("denia_empresa"));
   }
 
+  // ----- Busca no menu: acha qualquer tela (de qualquer seção) pelo nome, pelo nome antigo ou por palavras parecidas.
+  const SINONIMOS_MENU = {
+    "#/admin/tarefas": "to-do todo pendencias checklist afazeres concluir", "#/admin/agenda": "calendario compromissos reuniao horario marcar",
+    "#/financeiro": "dinheiro contas pagar receber caixa boletos despesas receitas", "#/admin/fixas": "recorrente mensal luz agua internet aluguel salario",
+    "#/admin/alugueis": "locatarios inquilinos lojas aluguel shopping", "#/admin/avisos": "whatsapp lembretes alarmes iphone celular manha notificacao",
+    "#/admin/contas": "banco saldo extrato caixa", "#/admin/cadastros": "fornecedor prestador centro de custo", "#/dre": "contador contabilidade resultado lucro",
+    "#/admin/relatorio": "relatorio mes assinar pdf", "#/admin/ajustes": "configuracoes importar google agenda", "#/denia": "voz falar microfone", "#/reuniao": "video chamada reuniao",
+  };
+  function iniciarBuscaMenu() {
+    const campo = $("busca-menu"), caixa = $("busca-menu-res"), nav = $("lateral-nav");
+    if (!campo || !caixa || !nav) return;
+    const sem = x => String(x || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+    let itens = [], sel = 0;
+    const indexar = () => {
+      itens = []; const vistos = new Set();
+      let grupo = "";
+      for (const el of nav.children) {
+        if (el.matches("p.lateral-grupo")) { grupo = el.textContent.trim(); continue; }
+        if (!el.matches("a[href]") || el.dataset.voltar || el.classList.contains("oculto")) continue;
+        const nome = el.textContent.replace(/[›\d]+$/, "").trim(), href = el.getAttribute("href");
+        if (!nome || vistos.has(href + nome)) continue; vistos.add(href + nome);
+        const modo = (el.dataset.modoDe || "").split(" ")[0];
+        const secao = modo ? (NOME_MODO[modo] || grupo) : grupo;
+        itens.push({ el, nome, secao, href, chave: sem([nome, el.dataset.busca, secao, SINONIMOS_MENU[href] || ""].join(" ")) });
+      }
+    };
+    const fechar = () => { caixa.classList.add("oculto"); caixa.replaceChildren(); campo.setAttribute("aria-expanded", "false"); };
+    const ir = it => { fechar(); campo.value = ""; campo.blur(); it.el.click(); if (location.hash !== it.href) location.hash = it.href; };
+    const mostrar = () => {
+      const q = sem(campo.value.trim());
+      if (!q) return fechar();
+      indexar();
+      const palavras = q.split(/\s+/);
+      const achados = itens.map(it => { const n = sem(it.nome); let pts = 0; if (n.startsWith(q)) pts += 10; if (n.includes(q)) pts += 5; if (palavras.every(w => it.chave.includes(w))) pts += 3; return { it, pts }; })
+        .filter(x => x.pts > 0).sort((a, b) => b.pts - a.pts).slice(0, 8).map(x => x.it);
+      sel = 0;
+      campo.setAttribute("aria-expanded", "true"); caixa.classList.remove("oculto");
+      if (!achados.length) { caixa.replaceChildren(h("p", { class: "busca-menu-vazio", text: "Nada encontrado" })); return; }
+      caixa.replaceChildren(...achados.map((it, i) => {
+        const ic = it.el.querySelector("svg") ? it.el.querySelector("svg").cloneNode(true) : null;
+        const b = h("button", { type: "button", role: "option", class: "busca-menu-item" + (i === 0 ? " ativo" : ""), "aria-selected": i === 0 ? "true" : "false", onclick: () => ir(it) }, ic, h("span", { text: it.nome }), h("small", { text: it.secao }));
+        b.addEventListener("pointerenter", () => marcar(i));
+        return b;
+      }));
+      caixa._achados = achados;
+    };
+    const marcar = i => { const bs = [...caixa.querySelectorAll(".busca-menu-item")]; if (!bs.length) return; sel = (i + bs.length) % bs.length; bs.forEach((b, k) => { b.classList.toggle("ativo", k === sel); b.setAttribute("aria-selected", k === sel ? "true" : "false"); }); bs[sel].scrollIntoView({ block: "nearest" }); };
+    campo.addEventListener("input", mostrar);
+    campo.addEventListener("focus", mostrar);
+    campo.addEventListener("keydown", e => {
+      if (e.key === "ArrowDown") { e.preventDefault(); marcar(sel + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); marcar(sel - 1); }
+      else if (e.key === "Enter") { e.preventDefault(); const a = caixa._achados && caixa._achados[sel]; if (a && !caixa.classList.contains("oculto")) ir(a); }
+      else if (e.key === "Escape") { campo.value = ""; fechar(); campo.blur(); }
+    });
+    document.addEventListener("pointerdown", e => { if (!e.target.closest(".busca-menu")) fechar(); });
+    // "/" ou Ctrl+K em qualquer tela: vai direto para a busca.
+    document.addEventListener("keydown", e => {
+      const digitando = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "") || document.activeElement?.isContentEditable;
+      if ((e.key === "/" && !digitando) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) {
+        e.preventDefault();
+        if (getComputedStyle($("abrir-menu")).display !== "none" && !$("lateral").classList.contains("aberta")) abrirMenuLateral();
+        campo.focus(); campo.select();
+      }
+    });
+  }
+
+  // ----- Luz azul que acompanha o mouse (e o dedo no celular), como no site; os cartões acendem onde o ponteiro passa.
+  function iniciarLuz() {
+    const luz = $("luz-app");
+    if (!luz || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+    let x = innerWidth / 2, y = innerHeight / 3, lx = x, ly = y, rodando = false, apagar = null;
+    const passo = () => {
+      lx += (x - lx) * 0.18; ly += (y - ly) * 0.18;
+      luz.style.transform = `translate3d(${lx}px, ${ly}px, 0)`;
+      if (Math.abs(x - lx) + Math.abs(y - ly) > 0.5) requestAnimationFrame(passo); else rodando = false;
+    };
+    const mover = (cx, cy, toque) => {
+      x = cx; y = cy; luz.classList.add("ativa"); luz.classList.toggle("toque", Boolean(toque));
+      if (!rodando) { rodando = true; requestAnimationFrame(passo); }
+      clearTimeout(apagar); if (toque) apagar = setTimeout(() => luz.classList.remove("ativa"), 1400);
+      const c = document.elementFromPoint(cx, cy)?.closest(".vidro, .cartao, .metrica");
+      if (c) { const r = c.getBoundingClientRect(); c.style.setProperty("--mx", `${cx - r.left}px`); c.style.setProperty("--my", `${cy - r.top}px`); }
+    };
+    addEventListener("pointermove", e => { if (e.pointerType !== "touch") mover(e.clientX, e.clientY, false); }, { passive: true });
+    addEventListener("touchstart", e => { const t = e.touches[0]; if (t) mover(t.clientX, t.clientY, true); }, { passive: true });
+    addEventListener("touchmove", e => { const t = e.touches[0]; if (t) mover(t.clientX, t.clientY, true); }, { passive: true });
+    document.documentElement.addEventListener("pointerleave", () => luz.classList.remove("ativa"));
+  }
+
   async function iniciar() {
     try { await recarregarEu(); }
     catch (e) { $("conteudo").replaceChildren(h("div", { class: "cartao vidro" }, vazio("Não foi possível abrir o painel", e.message))); return; }
@@ -535,6 +625,8 @@
     $("empresa-select").addEventListener("change", async e => { escolherEmpresa(e.target.value); await verificarIa(); navegar(); });
     window.addEventListener("hashchange", navegar);
     iniciarAssistente();
+    iniciarBuscaMenu();
+    iniciarLuz();
     // Celular e app instalado ficam abertos em segundo plano por dias: ao voltar para a DENIA, ela confere se há
     // versão nova (recarrega sozinha) e redesenha a tela com os dados de agora, igual ao computador.
     const versaoCarregada = estado.eu.versao;
@@ -8020,7 +8112,7 @@ Botão só com texto = resposta.` })),
       { nome: "Saídas", pontos: r.serie12.map(x => ({ rotulo: x.rotulo, curto: x.rotulo, valor: x.saidas / 100 })) }], formato: centavos, formatoEixo: eixo, meia: true }) : graficoBarrasFin(r.serie12, moeda);
     const resultado = G ? G.colunas({ nome: "Resultado", itens: r.serie12.map((x, i) => ({ rotulo: x.rotulo, curto: x.rotulo, valor: x.saldo / 100, destaque: i === 11, extra: i ? (() => { const a = r.serie12[i - 1].saldo; return a ? `${x.saldo >= a ? "▲" : "▼"} ${din(Math.abs(x.saldo - a))} vs. mês anterior` : ""; })() : "" })), formato: centavos }) : null;
     return h("div", { style: "display:grid;gap:12px;margin-top:12px" },
-      alertas.length ? h("p", { class: "prb-urgente", style: "display:block;margin:0", text: "📉 " + alertas.join(" ") }) : null,
+      alertas.length ? h("p", { class: "prb-urgente", style: "display:block;margin:0" }, "📉 ", ...alertas.map(a => h("span", { text: a + " " }))) : null,
       h("div", { class: "grade grade-2" },
         h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 12px", text: "Previsto × realizado do mês" }), prev),
         h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 8px", text: "Comparação com meses anteriores" }), h("div", { style: "overflow-x:auto" }, comp),

@@ -1797,3 +1797,41 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 
 .fin-atalhos { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
 .fixa-pausada td { opacity: .6; }
+
+/* ---------- Busca no menu ---------- */
+.busca-menu { position: relative; margin: 10px 0 4px; }
+.busca-menu > svg { position: absolute; left: 12px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); fill: none; stroke: var(--texto-3); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+.busca-menu input { width: 100%; box-sizing: border-box; height: 38px; padding: 0 34px 0 36px; border-radius: 12px; border: 1px solid var(--borda); background: var(--painel); color: var(--texto); font: inherit; font-size: 14px; transition: border-color .2s, box-shadow .2s; }
+.busca-menu input::placeholder { color: var(--texto-3); }
+.busca-menu input:focus { outline: none; border-color: var(--azul); box-shadow: 0 0 0 3px rgba(79, 140, 255, .18); }
+.busca-menu input::-webkit-search-cancel-button { display: none; }
+.busca-menu-atalho { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font: 600 11px/1 inherit; color: var(--texto-3); border: 1px solid var(--borda); border-radius: 6px; padding: 3px 6px; pointer-events: none; }
+.busca-menu input:focus ~ .busca-menu-atalho, .busca-menu input:not(:placeholder-shown) ~ .busca-menu-atalho { display: none; }
+.busca-menu-res { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 60; max-height: 340px; overflow-y: auto; padding: 6px; border-radius: 14px; border: 1px solid var(--borda-forte); background: var(--superficie); box-shadow: var(--sombra); }
+.busca-menu-item { display: grid; grid-template-columns: 18px 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: none; color: var(--texto); font: inherit; text-align: left; cursor: pointer; }
+.busca-menu-item svg { grid-row: span 2; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+.busca-menu-item span { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.busca-menu-item small { font-size: 11.5px; color: var(--texto-3); }
+.busca-menu-item.ativo { background: rgba(79, 140, 255, .12); }
+.busca-menu-vazio { margin: 6px 8px; font-size: 13px; color: var(--texto-3); }
+@media (hover: none) { .busca-menu-atalho { display: none; } }
+
+/* ---------- Luz que acompanha o mouse / o dedo ---------- */
+/* Fica por cima de tudo, sem bloquear cliques: no claro tinge de azul (multiply), no escuro acende (screen). */
+.luz-app { position: fixed; left: 0; top: 0; width: 560px; height: 560px; margin: -280px 0 0 -280px; border-radius: 50%; pointer-events: none; z-index: 9000; opacity: 0; transition: opacity .6s ease, width .3s, height .3s, margin .3s; will-change: transform;
+  background: radial-gradient(circle, rgba(140, 185, 255, .55) 0%, rgba(150, 140, 255, .28) 34%, transparent 68%); filter: blur(28px); mix-blend-mode: multiply; }
+.luz-app.ativa { opacity: .75; }
+.luz-app.toque { width: 320px; height: 320px; margin: -160px 0 0 -160px; }
+:root[data-theme="dark"] .luz-app { background: radial-gradient(circle, rgba(110, 165, 255, .30) 0%, rgba(120, 100, 255, .14) 34%, transparent 68%); mix-blend-mode: screen; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .luz-app { background: radial-gradient(circle, rgba(110, 165, 255, .30) 0%, rgba(120, 100, 255, .14) 34%, transparent 68%); mix-blend-mode: screen; } }
+.vidro, .metrica { position: relative; }
+.vidro::after, .metrica::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .3s ease;
+  background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 50%), rgba(79, 140, 255, .10), transparent 45%); }
+.vidro:hover::after, .metrica:hover::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .luz-app { display: none; } }
+
+/* ---------- Rosto da DENIA (no lugar da bolinha) ---------- */
+.denia-orbe span, .voz-orbe span { background: url("/assets/img/denia-avatar.webp") center / cover no-repeat, radial-gradient(circle at 35% 35%, #e6faff, #4f8cff 45%, #8b5cf6 80%); }
+.denia-orbe span { width: 36px; height: 36px; animation: none; box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), 0 0 0 4px rgba(79, 140, 255, .55), 0 0 18px rgba(79, 140, 255, .7); }
+.voz-orbe span { width: 128px; height: 128px; animation: none; box-shadow: 0 0 0 3px rgba(255, 255, 255, .9), 0 0 0 7px rgba(79, 140, 255, .45), 0 0 50px rgba(79, 140, 255, .7); }
+.voz-orbe[data-estado="falando"] span { animation: pulsarOrbe 1.4s ease-in-out infinite; }
