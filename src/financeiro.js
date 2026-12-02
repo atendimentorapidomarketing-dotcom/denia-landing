@@ -57,7 +57,7 @@ export async function garantirFinanceiro(env) {
   for (const s of DDL_FINANCEIRO) await env.DB.prepare(s).run();
   // Colunas da Administração: conta (banco/caixa), locatário, competência, valor efetivamente pago e centro de custo.
   for (const c of ["conta_id INTEGER", "locatario_id INTEGER", "competencia TEXT", "valor_pago_cent INTEGER", "centro TEXT", "fora_conta INTEGER", "responsavel_id INTEGER", "prioridade TEXT", "aviso_dias INTEGER", "confirmado_por TEXT", "confirmado_ms INTEGER", "avisado_antes TEXT", "avisado_dia TEXT"]) await env.DB.prepare("ALTER TABLE fin_lanc ADD COLUMN " + c).run().catch(() => { });
-  for (const c of ["freq TEXT", "inicio_mes TEXT", "dia_semana INTEGER", "ate_mes TEXT", "forma TEXT", "contato TEXT", "centro TEXT", "conta_id INTEGER"]) await env.DB.prepare("ALTER TABLE fin_recorrente ADD COLUMN " + c).run().catch(() => { });
+  for (const c of ["freq TEXT", "inicio_mes TEXT", "inicio_data TEXT", "dia_semana INTEGER", "ate_mes TEXT", "forma TEXT", "contato TEXT", "centro TEXT", "conta_id INTEGER"]) await env.DB.prepare("ALTER TABLE fin_recorrente ADD COLUMN " + c).run().catch(() => { });
   for (const s of DDL_FIN_EXTRA) await env.DB.prepare(s).run();
   prontos.add(env.DB);
 }
@@ -68,9 +68,11 @@ export const mesValido = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m || ""));
 // "1.234,56", "1234.56", "R$ -12,30", 1234.5 → centavos (inteiro). Devolve null se não for número.
 export function centavos(v) {
   if (typeof v === "number") return Number.isFinite(v) ? Math.round(v * 100) : null;
-  let s = String(v ?? "").replace(/[^\d,.\-]/g, "");
+  const bruto = String(v ?? "");
+  let s = bruto.replace(/[^\d,.\-]/g, "");
   if (!s || !/\d/.test(s)) return null;
-  const neg = s.includes("-"); s = s.replace(/-/g, "");
+  // Negativo com sinal ou entre parênteses, como muitos extratos e planilhas mostram: (1.234,56).
+  const neg = s.includes("-") || /^\s*\(.*\)\s*$/.test(bruto); s = s.replace(/-/g, "");
   const ul = Math.max(s.lastIndexOf(","), s.lastIndexOf("."));
   // Último separador com 1 ou 2 dígitos depois dele é o decimal; os outros são de milhar.
   if (ul >= 0 && s.length - ul - 1 <= 2) s = s.slice(0, ul).replace(/[.,]/g, "") + "." + s.slice(ul + 1);
@@ -95,6 +97,19 @@ const hojeLocal = agoraMs => new Date(agoraMs - 3 * 3600000).toISOString().slice
 // Extrato do banco
 // ---------------------------------------------------------------------------
 
+// No OFX o valor vem sempre com o separador decimal (ponto ou vírgula), sem milhar: "-50.000" é R$ 50,00, não 50 mil.
+function valorOfx(t) {
+  const s = String(t || "").trim().replace(/\s/g, "");
+  if (/^[+-]?\d+([.,]\d+)?$/.test(s)) { const n = Number(s.replace(",", ".")); return Number.isFinite(n) ? Math.round(n * 100) : null; }
+  return centavos(s);
+}
+// Mesma data, valor e descrição duas vezes no mesmo arquivo (dois Pix iguais no dia) são dois lançamentos:
+// a 2ª ganha ":2" na chave. Importar o mesmo arquivo de novo gera as mesmas chaves, então nada duplica.
+function chavesUnicas(itens) {
+  const vistas = new Map();
+  for (const it of itens) { const n = (vistas.get(it.chave) || 0) + 1; vistas.set(it.chave, n); if (n > 1) it.chave += ":" + n; }
+  return itens;
+}
 // OFX (SGML ou XML): cada <STMTTRN> vira um lançamento; FITID evita duplicar ao importar de novo.
 export function lerOfx(texto) {
   const t = String(texto || "");
@@ -102,7 +117,7 @@ export function lerOfx(texto) {
   for (const bloco of t.split(/<STMTTRN>/i).slice(1)) {
     const corpo = bloco.split(/<\/STMTTRN>/i)[0];
     const campo = n => { const m = corpo.match(new RegExp(`<${n}>([^<\\r\\n]*)`, "i")); return m ? m[1].trim() : ""; };
-    const d = campo("DTPOSTED"), v = centavos(campo("TRNAMT").replace(",", "."));
+    const d = campo("DTPOSTED"), v = valorOfx(campo("TRNAMT"));
     if (!/^\d{8}/.test(d) || v === null || v === 0) continue;
     const data = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
     if (!dataValida(data)) continue;
@@ -110,7 +125,7 @@ export function lerOfx(texto) {
     const id = campo("FITID");
     itens.push({ data, valor_cent: v, descricao: desc, chave: id ? "ofx:" + id : `ofx:${data}:${v}:${desc}` });
   }
-  return itens;
+  return chavesUnicas(itens);
 }
 // CSV de banco/planilha: acha as colunas de data, descrição e valor (ou crédito/débito) pelo cabeçalho.
 export function lerCsv(texto) {
@@ -128,16 +143,20 @@ export function lerCsv(texto) {
     const c = partir(l);
     let data = c[iData] || "";
     let m;
-    if ((m = data.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/))) data = `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+    if ((m = data.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/))) data = `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
     else data = data.slice(0, 10);
     if (!dataValida(data)) continue;
     let v = iValor >= 0 ? centavos(c[iValor]) : null;
+    // Bancos que marcam a saída com "D" no fim do valor (ex.: 150,00 D).
+    if (v > 0 && /\d\s*D\s*$/i.test(c[iValor] || "")) v = -v;
     if (v === null || v === 0) { const cr = iCred >= 0 ? centavos(c[iCred]) || 0 : 0, db = iDeb >= 0 ? centavos(c[iDeb]) || 0 : 0; v = cr ? Math.abs(cr) : db ? -Math.abs(db) : null; }
     if (!v) continue;
     const descricao = re(iDesc >= 0 ? c[iDesc] : "Lançamento do extrato", 160) || "Lançamento do extrato";
+    // Linhas de saldo ("SALDO ANTERIOR", "S A L D O", "Saldo do dia") não são entradas nem saídas.
+    if (/^s\s*a\s*l\s*d\s*o\b/i.test(descricao.normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) continue;
     itens.push({ data, valor_cent: v, descricao, chave: `csv:${data}:${v}:${descricao}` });
   }
-  return itens;
+  return chavesUnicas(itens);
 }
 // Categoria provável pela descrição (o dono pode trocar depois).
 export function categoriaProvavel(descricao, tipo) {
@@ -157,22 +176,29 @@ export function categoriaProvavel(descricao, tipo) {
 export async function resumoDoMes(env, orgId, mes, agoraMs) {
   await garantirFinanceiro(env);
   const de = mes + "-01", ate = mes + "-" + String(ultimoDia(mes)).padStart(2, "0");
-  const lanc = (await env.DB.prepare("SELECT * FROM fin_lanc WHERE org_id=? AND data BETWEEN ? AND ? ORDER BY data, id").bind(orgId, de, ate).all()).results || [];
+  // Regime de caixa, igual à lista de lançamentos e ao extrato: o que foi pago/recebido conta no mês em que o dinheiro
+  // entrou ou saiu (pago_em), pelo valor efetivamente pago; o que está em aberto conta no mês do vencimento.
+  const lanc = (await env.DB.prepare("SELECT * FROM fin_lanc WHERE org_id=? AND ((data BETWEEN ? AND ?) OR (pago=1 AND pago_em BETWEEN ? AND ?)) ORDER BY data, id").bind(orgId, de, ate, de, ate).all()).results || [];
   const hoje = hojeLocal(agoraMs);
+  const noMes = d => d >= de && d <= ate;
   const t = { entradas: 0, saidas: 0, a_receber: 0, a_pagar: 0, vencidas_pagar: 0, vencidas_receber: 0 };
   const cats = {};
   for (const l of lanc) {
     if (l.fora_conta) continue; // pago fora da conta da empresa: não entra nos números
     const ent = l.tipo === "ENTRADA";
-    if (l.pago) { t[ent ? "entradas" : "saidas"] += l.valor_cent; const k = (ent ? "E|" : "S|") + (l.categoria || (ent ? "Outras receitas" : "Outras despesas")); cats[k] = (cats[k] || 0) + l.valor_cent; }
-    else { t[ent ? "a_receber" : "a_pagar"] += l.valor_cent; if (l.data < hoje) t[ent ? "vencidas_receber" : "vencidas_pagar"] += l.valor_cent; }
+    if (l.pago) {
+      if (!noMes(l.pago_em || l.data)) continue; // vencia neste mês, mas foi pago em outro: conta lá
+      const v = l.valor_pago_cent ?? l.valor_cent;
+      t[ent ? "entradas" : "saidas"] += v; const k = (ent ? "E|" : "S|") + (l.categoria || (ent ? "Outras receitas" : "Outras despesas")); cats[k] = (cats[k] || 0) + v;
+    } else {
+      if (!noMes(l.data)) continue; t[ent ? "a_receber" : "a_pagar"] += l.valor_cent; if (l.data < hoje) t[ent ? "vencidas_receber" : "vencidas_pagar"] += l.valor_cent; }
   }
   t.saldo = t.entradas - t.saidas;
   t.margem = t.entradas ? Math.round(1000 * t.saldo / t.entradas) / 10 : null;
   const categorias = Object.entries(cats).map(([k, v]) => ({ tipo: k[0] === "E" ? "ENTRADA" : "SAIDA", categoria: k.slice(2), valor_cent: v })).sort((a, b) => b.valor_cent - a.valor_cent);
   // Últimos 6 meses (só o que foi pago/recebido), para o gráfico e a comparação.
   const ini = somarMes(mes, -5) + "-01";
-  const serieR = (await env.DB.prepare("SELECT substr(data,1,7) AS mes, tipo, SUM(valor_cent) AS v FROM fin_lanc WHERE org_id=? AND pago=1 AND COALESCE(fora_conta,0)=0 AND data BETWEEN ? AND ? GROUP BY 1,2").bind(orgId, ini, ate).all()).results || [];
+  const serieR = (await env.DB.prepare("SELECT substr(COALESCE(pago_em,data),1,7) AS mes, tipo, SUM(COALESCE(valor_pago_cent,valor_cent)) AS v FROM fin_lanc WHERE org_id=? AND pago=1 AND COALESCE(fora_conta,0)=0 AND COALESCE(pago_em,data) BETWEEN ? AND ? GROUP BY 1,2").bind(orgId, ini, ate).all()).results || [];
   const serie = [];
   for (let i = -5; i <= 0; i++) {
     const m = somarMes(mes, i);
@@ -182,7 +208,7 @@ export async function resumoDoMes(env, orgId, mes, agoraMs) {
   const ant = serie[4];
   const variacao = (a, b) => b ? Math.round(1000 * (a - b) / Math.abs(b)) / 10 : null;
   const comparativo = { entradas: variacao(t.entradas, ant.entradas), saidas: variacao(t.saidas, ant.saidas), saldo: variacao(t.saldo, ant.saldo) };
-  const proximas = (await env.DB.prepare("SELECT * FROM fin_lanc WHERE org_id=? AND pago=0 AND data <= date(?, '+15 day') ORDER BY data LIMIT 30").bind(orgId, hoje).all()).results || [];
+  const proximas = (await env.DB.prepare("SELECT * FROM fin_lanc WHERE org_id=? AND pago=0 AND COALESCE(fora_conta,0)=0 AND data <= date(?, '+15 day') ORDER BY data LIMIT 30").bind(orgId, hoje).all()).results || [];
   return { mes, nome: nomeMes(mes), totais: t, categorias, serie, comparativo, lancamentos: lanc.length, proximas, hoje };
 }
 
@@ -196,7 +222,7 @@ export function ocorrencias(r, mes) {
   if (mes < inicio || (r.ate_mes && mes > r.ate_mes)) return [];
   if (freq === "semanal") {
     const ds = [], alvo = Number.isInteger(r.dia_semana) ? r.dia_semana : 1;
-    for (let d = 1; d <= ultimoDia(mes); d++) { const x = `${mes}-${String(d).padStart(2, "0")}`; if (new Date(x + "T12:00:00Z").getUTCDay() === alvo) ds.push(x); }
+    for (let d = 1; d <= ultimoDia(mes); d++) { const x = `${mes}-${String(d).padStart(2, "0")}`; if (new Date(x + "T12:00:00Z").getUTCDay() === alvo && !(r.inicio_data && x < r.inicio_data)) ds.push(x); }
     return ds;
   }
   if (mesesEntre(inicio, mes) % PASSO[freq]) return [];
@@ -208,7 +234,11 @@ export async function gerarRecorrentes(env, orgId, mes, agoraMs) {
   const rs = (await env.DB.prepare("SELECT * FROM fin_recorrente WHERE org_id=? AND ativo=1 AND (ultimo_mes IS NULL OR ultimo_mes < ?)").bind(orgId, mes).all()).results || [];
   let n = 0;
   for (const r of rs) {
-    for (const data of ocorrencias(r, mes)) {
+    // Se algum mês ficou para trás (servidor parado, mês aberto fora de ordem), cria os que faltam — até 12 meses.
+    const meses = [];
+    if (r.ultimo_mes && mesValido(r.ultimo_mes)) for (let m = somarMes(r.ultimo_mes, 1); m < mes && meses.length < 12; m = somarMes(m, 1)) meses.push(m);
+    meses.push(mes);
+    for (const data of meses.flatMap(m => ocorrencias(r, m))) {
       const x = await env.DB.prepare(`INSERT OR IGNORE INTO fin_lanc(org_id,tipo,descricao,valor_cent,categoria,data,pago,recorrente_id,origem,chave_externa,criado_por,criado_ms,forma,contato,centro,conta_id)
         VALUES(?,?,?,?,?,?,0,?,'recorrente',?,'DENIA',?,?,?,?,?)`).bind(orgId, r.tipo, r.descricao, r.valor_cent, r.categoria, data, r.id, chaveRec(r, data), agoraMs, r.forma || null, r.contato || null, r.centro || null, r.conta_id || null).run();
       if (x.meta?.changes) n++;
@@ -492,8 +522,9 @@ export async function rotasFinanceiro(request, env, k, orgId, papel, resto) {
       }
       const freq = FREQUENCIAS[corpo.frequencia] ? corpo.frequencia : corpo.repetir_todo_mes ? "mensal" : null;
       if (freq && parcelas === 1) {
-        const rr = await env.DB.prepare("INSERT INTO fin_recorrente(org_id,tipo,descricao,valor_cent,categoria,dia,ativo,ultimo_mes,criado_ms,freq,inicio_mes,dia_semana,ate_mes,forma,contato,centro,conta_id) VALUES(?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?)")
-          .bind(orgId, v.tipo, v.descricao, v.valor_cent, v.categoria, Number(v.data.slice(8)), mesDe(v.data), ms, freq, mesDe(v.data), new Date(v.data + "T12:00:00Z").getUTCDay(), mesValido(corpo.ate_mes) ? corpo.ate_mes : null, v.forma, v.contato, v.centro, v.conta_id).run();
+        // Semanal: as próximas semanas do mês também precisam nascer (o mês fica "a gerar"), a partir do dia escolhido.
+        const rr = await env.DB.prepare("INSERT INTO fin_recorrente(org_id,tipo,descricao,valor_cent,categoria,dia,ativo,ultimo_mes,criado_ms,freq,inicio_mes,dia_semana,ate_mes,forma,contato,centro,conta_id,inicio_data) VALUES(?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(orgId, v.tipo, v.descricao, v.valor_cent, v.categoria, Number(v.data.slice(8)), freq === "semanal" ? null : mesDe(v.data), ms, freq, mesDe(v.data), new Date(v.data + "T12:00:00Z").getUTCDay(), mesValido(corpo.ate_mes) ? corpo.ate_mes : null, v.forma, v.contato, v.centro, v.conta_id, v.data).run();
         // O lançamento de hoje já é a primeira ocorrência: liga ao recorrente para não duplicar.
         const prim = { id: rr.meta?.last_row_id, freq };
         await env.DB.prepare("UPDATE fin_lanc SET recorrente_id=?, chave_externa=? WHERE id=?").bind(prim.id, chaveRec(prim, v.data), ids[0]).run().catch(() => { });
@@ -526,7 +557,7 @@ export async function rotasFinanceiro(request, env, k, orgId, papel, resto) {
       return json({ ok: true });
     }
     if (partes[2] === "historico" && metodo === "GET") return json({ historico: (await env.DB.prepare("SELECT * FROM fin_log WHERE org_id=? AND lanc_id=? ORDER BY ms DESC LIMIT 100").bind(orgId, id).all()).results || [] });
-    if (metodo === "PUT") {
+    if (metodo === "PUT" && !partes[2]) {
       const { corpo, erro } = await lerCorpo(request); if (erro) return erro;
       const v = validar({ ...atual, valor: atual.valor_cent / 100, ...corpo, forma: corpo.forma !== undefined ? corpo.forma : atual.forma }); if (typeof v === "string") return json({ erro: v }, 400);
       const t = travado(atual.data, atual.pago_em, v.data, v.pago_em); if (t) return t;
@@ -541,7 +572,7 @@ export async function rotasFinanceiro(request, env, k, orgId, papel, resto) {
       await registrar("editou", id, mudou);
       return json({ ok: true });
     }
-    if (metodo === "DELETE") {
+    if (metodo === "DELETE" && !partes[2]) {
       const t = travado(atual.data, atual.pago_em); if (t) return t;
       await env.DB.prepare("DELETE FROM fin_lanc WHERE id=? AND org_id=?").bind(id, orgId).run();
       await env.DB.prepare("DELETE FROM fin_anexos WHERE org_id=? AND lanc_id=?").bind(orgId, id).run();
@@ -736,9 +767,12 @@ export async function rotasFinanceiro(request, env, k, orgId, papel, resto) {
       const v = validar({ ...corpo, data: hoje }); if (typeof v === "string") return json({ erro: v }, 400);
       const dia = Math.min(Math.max(1, Number(corpo.dia) || 5), 31);
       const freq = FREQUENCIAS[corpo.frequencia] ? corpo.frequencia : "mensal";
-      const r = await env.DB.prepare("INSERT INTO fin_recorrente(org_id,tipo,descricao,valor_cent,categoria,dia,ativo,criado_ms,freq,inicio_mes,dia_semana,ate_mes,forma,contato,centro) VALUES(?,?,?,?,?,?,1,?,?,?,?,?,?,?,?)")
-        .bind(orgId, v.tipo, v.descricao, v.valor_cent, v.categoria, dia, ms, freq, mesValido(corpo.inicio_mes) ? corpo.inicio_mes : hoje.slice(0, 7), Number.isInteger(Number(corpo.dia_semana)) && corpo.dia_semana !== "" ? Math.min(6, Math.max(0, Number(corpo.dia_semana))) : 1,
-          mesValido(corpo.ate_mes) ? corpo.ate_mes : null, v.forma, v.contato, v.centro).run();
+      const inicioMes = mesValido(corpo.inicio_mes) ? corpo.inicio_mes : hoje.slice(0, 7);
+      // Semanal começando neste mês: só de hoje em diante (não cria semanas que já passaram como contas vencidas).
+      const inicioData = inicioMes <= hoje.slice(0, 7) ? hoje : inicioMes + "-01";
+      const r = await env.DB.prepare("INSERT INTO fin_recorrente(org_id,tipo,descricao,valor_cent,categoria,dia,ativo,criado_ms,freq,inicio_mes,dia_semana,ate_mes,forma,contato,centro,inicio_data) VALUES(?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?)")
+        .bind(orgId, v.tipo, v.descricao, v.valor_cent, v.categoria, dia, ms, freq, inicioMes, Number.isInteger(Number(corpo.dia_semana)) && corpo.dia_semana !== "" ? Math.min(6, Math.max(0, Number(corpo.dia_semana))) : 1,
+          mesValido(corpo.ate_mes) ? corpo.ate_mes : null, v.forma, v.contato, v.centro, inicioData).run();
       await gerarRecorrentes(env, orgId, hoje.slice(0, 7), ms);
       return json({ ok: true, id: r.meta?.last_row_id }, 201);
     }
@@ -747,17 +781,21 @@ export async function rotasFinanceiro(request, env, k, orgId, papel, resto) {
       const atual = await env.DB.prepare("SELECT * FROM fin_recorrente WHERE id=? AND org_id=?").bind(id, orgId).first();
       if (!atual) return json({ erro: "Não encontrado." }, 404);
       const corpo = metodo === "PUT" ? (await lerCorpo(request)).corpo || {} : {};
+      // Voltou a valer depois de pausado: segue do mês atual; os meses em que ficou pausado não viram contas.
+      const pularPausa = async rid => { const ant = somarMes(hoje.slice(0, 7), -1); await env.DB.prepare("UPDATE fin_recorrente SET ultimo_mes=CASE WHEN ultimo_mes IS NULL OR ultimo_mes < ? THEN ? ELSE ultimo_mes END WHERE id=?").bind(ant, ant, rid).run(); };
       // Editar o ganho ou gasto fixo (vale para os próximos meses; o que já foi lançado não muda).
       if (metodo === "PUT" && corpo.descricao !== undefined) {
         const v = validar({ tipo: atual.tipo, descricao: corpo.descricao, valor: corpo.valor, data: hoje, categoria: corpo.categoria ?? atual.categoria, contato: corpo.contato ?? atual.contato });
         if (typeof v === "string") return json({ erro: v }, 400);
         const dia = Math.min(Math.max(1, Number(corpo.dia) || atual.dia || 5), 31);
         await env.DB.prepare("UPDATE fin_recorrente SET descricao=?, valor_cent=?, categoria=?, contato=?, dia=?, ate_mes=?, ativo=1 WHERE id=?").bind(v.descricao, v.valor_cent, v.categoria, v.contato, dia, mesValido(corpo.ate_mes) ? corpo.ate_mes : null, id).run();
+        if (!atual.ativo) await pularPausa(id);
         await registrar("editou ganho/gasto fixo", null, { de: { descricao: atual.descricao, valor: atual.valor_cent, dia: atual.dia }, para: { descricao: v.descricao, valor: v.valor_cent, dia } });
         return json({ ok: true });
       }
       const ativo = metodo === "PUT" ? (corpo.ativo ? 1 : 0) : 0;
       await env.DB.prepare("UPDATE fin_recorrente SET ativo=? WHERE id=? AND org_id=?").bind(ativo, id, orgId).run();
+      if (ativo && !atual.ativo) await pularPausa(id);
       return json({ ok: true });
     }
   }
