@@ -28,18 +28,18 @@ test("Tradução: a IA completa o que falta, guarda no banco e serve por idioma"
   const r = await traduzirPendentes(env, { openai, lotes: 2 });
   assert.equal(pedidos.length, 2);
   assert.match(pedidos[0].instructions, /English/, "inglês primeiro");
-  assert.equal(r.traduzidos, 98, "o texto com marcador errado não entra");
+  assert.equal(r.traduzidos, 118, "o texto com marcador errado não entra (2 lotes de 60, 1 recusado em cada)");
   const en = await traducoesDoIdioma(env, "en");
   const primeiro = FONTE.itens[FONTE.faltam.en[0]];
   assert.equal(en[primeiro[0]][primeiro[1]], "[EN] " + primeiro[2]);
-  assert.equal(Object.keys(en.t).length + Object.keys(en.h).length + Object.keys(en.p).length, 98);
+  assert.equal(Object.keys(en.t).length + Object.keys(en.h).length + Object.keys(en.p).length, 118);
   assert.equal(await traducoesDoIdioma(env, "xx"), null, "idioma fora da lista");
   // Na rodada seguinte não repete o que já foi traduzido.
   await traduzirPendentes(env, { openai, lotes: 1 });
   const segunda = JSON.parse(pedidos[2].input[0].content[0].text.split("\n").slice(1).join("\n"));
   assert.ok(!Object.values(segunda).includes(primeiro[2]));
   const prog = await progressoDaTraducao(env);
-  assert.equal(prog.en.traduzidos, 147);
+  assert.equal(prog.en.traduzidos, 177);
   assert.equal(prog.en.faltavam, FONTE.faltam.en.length);
 });
 

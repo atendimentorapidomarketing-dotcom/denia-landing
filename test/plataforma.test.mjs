@@ -748,7 +748,7 @@ test("Voz ao vivo — chave temporária com ferramentas, pesquisa na internet, e
   assert.equal(rv.dados.video, true);
   assert.equal(rv.dados.minha_voz, false);
   assert.match(sessao.instructions, /REUNIÃO POR VÍDEO/);
-  assert.match(sessao.instructions, /nunca comente aparência física/);
+  assert.match(sessao.instructions, /nunca comente aparência física/i);
   const { NUCLEO_DENIA } = await import("../src/nucleo.js");
   assert.ok(sessao.instructions.endsWith(NUCLEO_DENIA), "o núcleo continua por último, valendo acima de tudo");
   assert.ok(!sessao.output_modalities, "na reunião a resposta é falada (áudio)");

@@ -10,8 +10,8 @@ import FONTE from "./i18n-fonte.js";
 export const IDIOMAS_AUTO = ["en", "es", "fr", "de", "it", "ja", "hi"];
 const NOMES = { en: "English (US)", es: "Spanish (Latin America)", fr: "French (France)", de: "German", it: "Italian", ja: "Japanese", hi: "Hindi" };
 const MODELO = "gpt-5-mini";
-const LOTE = 50;          // textos por chamada
-const PARALELO = 10;      // chamadas ao mesmo tempo, por rodada do cron
+const LOTE = 60;          // textos por chamada
+const PARALELO = 24;      // chamadas ao mesmo tempo, por rodada do cron
 const MAX_ERROS = 3;      // depois disso o texto fica em português (não gasta mais)
 
 const DDL = "CREATE TABLE IF NOT EXISTS plt_i18n (idioma TEXT NOT NULL, tipo TEXT NOT NULL, chave TEXT NOT NULL, traducao TEXT, erros INTEGER NOT NULL DEFAULT 0, criado_ms INTEGER NOT NULL, PRIMARY KEY (idioma, tipo, chave))";
@@ -40,7 +40,7 @@ Rules:
 - Return a JSON object with exactly the same keys as the input, each value being the translation of that text.
 - Keep it short and natural, as in a modern app UI. Keep the same tone and capitalization style, and the same punctuation at the end.
 - Keep placeholders like {0}, {1} exactly as they are. Keep HTML tags and their attributes exactly as they are; translate only the visible text.
-- Do not translate: DENIA, WhatsApp, Instagram, Facebook, Google, Meta, Telegram, Pix, CPF, CNPJ, LGPD, OpenAI, URLs, e-mails, code.
+- DENIA is the product's name: always write it exactly DENIA (uppercase, no accents), never translate it. Do not translate: DENIA, WhatsApp, Instagram, Facebook, Google, Meta, Telegram, Pix, CPF, CNPJ, LGPD, OpenAI, URLs, e-mails, code.
 - Brazilian money stays as R$. Do not add explanations.`;
 
 // Escolhe os próximos textos sem tradução (inglês e espanhol primeiro) e traduz alguns lotes.
@@ -73,7 +73,7 @@ function indice() {
   }
   return porCatalogo;
 }
-export async function traduzirAgora(env, { openai, idioma, textos, maximo = 60 } = {}) {
+export async function traduzirAgora(env, { openai, idioma, textos, maximo = 160 } = {}) {
   if (!IDIOMAS_AUTO.includes(idioma)) return null;
   const cat = indice()[idioma];
   const pedidos = [...new Set((Array.isArray(textos) ? textos : []).slice(0, 400).map(t => String(t || "").replace(/\s+/g, " ").trim()))].filter(t => cat.has(t));
@@ -88,15 +88,17 @@ export async function traduzirAgora(env, { openai, idioma, textos, maximo = 60 }
   }
   for (const [k, r] of ja) if (r.traducao) resposta.t[k] = r.traducao;
   const faltam = pedidos.filter(k => !ja.get(k)?.traducao && (ja.get(k)?.erros || 0) < MAX_ERROS).slice(0, maximo).map(k => cat.get(k));
-  if (!faltam.length || !String(env.OPENAI_API_KEY || "").trim() || typeof openai !== "function" || emAndamento >= 3) return resposta;
+  resposta.pendentes = faltam.length;
+  if (!faltam.length || !String(env.OPENAI_API_KEY || "").trim() || typeof openai !== "function" || emAndamento >= 4) return resposta;
   emAndamento++;
   try {
-    const metade = Math.ceil(faltam.length / 2);
-    await Promise.all([faltam.slice(0, metade), faltam.slice(metade)].filter(l => l.length).map(l => traduzirLote(env, openai, idioma, l).catch(e => console.error("tradução na hora", e?.message))));
+    const lotes = []; for (let i = 0; i < faltam.length; i += 40) lotes.push(faltam.slice(i, i + 40));
+    await Promise.all(lotes.map(l => traduzirLote(env, openai, idioma, l).catch(e => console.error("tradução na hora", e?.message))));
   } finally { emAndamento--; }
   const chaves = faltam.map(x => x[1]);
   const novas = (await env.DB.prepare(`SELECT chave, traducao FROM plt_i18n WHERE idioma=? AND tipo='t' AND traducao IS NOT NULL AND chave IN (${chaves.map(() => "?").join(",")})`).bind(idioma, ...chaves).all())?.results || [];
   for (const r of novas) resposta.t[r.chave] = r.traducao;
+  resposta.pendentes = chaves.filter(k => !resposta.t[k]).length;
   return resposta;
 }
 
