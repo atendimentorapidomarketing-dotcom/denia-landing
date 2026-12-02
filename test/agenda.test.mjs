@@ -194,3 +194,29 @@ test("Financeiro: a importação da Central cria as contas fixas (série) sem du
   assert.equal(n2.fixas, 0);
   assert.equal((await env.DB.prepare("SELECT COUNT(*) n FROM fin_recorrente WHERE org_id=1").first()).n, 2);
 });
+
+test("Financeiro: cadastro das contas fixas edita (com as abertas), pausa e exclui sem apagar o que já foi pago", async () => {
+  const { rotasFinanceiro, gerarRecorrentes } = await import("../src/financeiro.js");
+  const env = { DB: new BancoD1(":memory:"), AGORA_MS: AGORA };
+  await garantirAdmin(env);
+  const k = { json: (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json" } }), pode: () => true, agora: () => AGORA,
+    lerCorpo: async r => { try { return { corpo: await r.json() }; } catch { return { corpo: {} }; } }, sessao: { usuario: { id: 1, nome: "Dono" } } };
+  const chamar = async (metodo, caminho, corpo) => (await rotasFinanceiro(new Request("http://x/api/orgs/1/fin" + caminho, { method: metodo, headers: { "content-type": "application/json" }, body: corpo ? JSON.stringify(corpo) : undefined }), env, k, 1, "OWNER", caminho.split("?")[0])).json();
+  const novo = await chamar("POST", "/recorrentes", { tipo: "SAIDA", descricao: "Internet", valor: "120,00", dia: 20, frequencia: "mensal", inicio_mes: "2026-11" });
+  assert.ok(novo.id);
+  await env.DB.prepare("UPDATE fin_lanc SET pago=1, pago_em='2026-12-01' WHERE recorrente_id=? AND data < '2027-01-01'").bind(novo.id).run();
+  await gerarRecorrentes(env, 1, "2027-01", AGORA); await gerarRecorrentes(env, 1, "2027-02", AGORA);
+  const lista = await chamar("GET", "/recorrentes");
+  const r0 = lista.recorrentes.find(x => x.id === novo.id);
+  assert.ok(r0.lancados >= 2 && r0.proximo_aberto);
+  // Editar com "atualizar as abertas": as futuras mudam, a paga não.
+  await chamar("PUT", `/recorrentes/${novo.id}`, { descricao: "Internet fibra", valor: "150,00", dia: 20, frequencia: "mensal", atualizar_abertas: true });
+  const ls = (await env.DB.prepare("SELECT valor_cent, pago FROM fin_lanc WHERE recorrente_id=? ORDER BY data").bind(novo.id).all()).results;
+  assert.ok(ls.filter(x => x.pago).every(x => x.valor_cent === 12000));
+  assert.ok(ls.filter(x => !x.pago).every(x => x.valor_cent === 15000));
+  // Excluir: some do cadastro e das futuras em aberto; a paga fica no histórico.
+  const ex = await chamar("DELETE", `/recorrentes/${novo.id}?excluir=1`);
+  assert.ok(ex.ok, JSON.stringify(ex)); assert.ok(ex.removidas >= 1, JSON.stringify(ex));
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) n FROM fin_recorrente WHERE id=?").bind(novo.id).first()).n, 0);
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) n FROM fin_lanc WHERE descricao LIKE 'Internet%' AND pago=1").first()).n, 1);
+});

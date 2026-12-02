@@ -1414,6 +1414,16 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
         return json({ ok: true });
       }
       // Encerrar: deixa de gerar cobranças (o histórico continua).
+      // Excluir de vez (cadastro errado ou duplicado): apaga o lojista e as cobranças em aberto; o que já foi recebido fica no financeiro.
+      if (metodo === "DELETE" && url.searchParams.get("excluir") === "1") {
+        const ab = await env.DB.prepare("DELETE FROM fin_lanc WHERE org_id=? AND pago=0 AND (locatario_id=? OR chave_externa LIKE ?)").bind(orgId, id1, `alug:${id1}:%`).run().catch(() => null);
+        await env.DB.prepare("UPDATE fin_lanc SET locatario_id=NULL WHERE org_id=? AND locatario_id=?").bind(orgId, id1).run().catch(() => { });
+        await env.DB.prepare("DELETE FROM adm_isencoes WHERE org_id=? AND locatario_id=?").bind(orgId, id1).run().catch(() => { });
+        await env.DB.prepare("DELETE FROM adm_locatarios WHERE id=? AND org_id=?").bind(id1, orgId).run();
+        return json({ ok: true, removidas: ab?.meta?.changes || 0 });
+      }
+      // Reativar um contrato encerrado.
+      if (metodo === "POST" && partes[2] === "reativar") { await env.DB.prepare("UPDATE adm_locatarios SET ativo=1, fim=NULL WHERE id=? AND org_id=?").bind(id1, orgId).run(); return json({ ok: true }); }
       if (metodo === "DELETE") { await env.DB.prepare("UPDATE adm_locatarios SET ativo=0, fim=COALESCE(fim, ?) WHERE id=?").bind(hoje, id1).run(); return json({ ok: true }); }
     }
   }

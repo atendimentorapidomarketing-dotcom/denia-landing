@@ -1794,3 +1794,6 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .checklist-sec li { display: flex; gap: 10px; align-items: flex-start; }
 .checklist-bola { flex: 0 0 22px; height: 22px; border-radius: 50%; border: 2px solid var(--borda-forte); display: grid; place-items: center; font-size: 13px; font-weight: 700; margin-top: 1px; }
 .checklist-sec li.ok .checklist-bola { background: var(--verde); border-color: var(--verde); color: #fff; }
+
+.fin-atalhos { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+.fixa-pausada td { opacity: .6; }

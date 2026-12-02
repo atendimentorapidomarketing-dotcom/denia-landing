@@ -8227,6 +8227,9 @@ Botão só com texto = resposta.` })),
       botao("Gasto rápido", () => gastoRapido(op, recarregar), "btn-secundario"),
       botao("Importar extrato", () => importar.click(), "btn-secundario"),
       botao("Ler foto do extrato", () => foto.click(), "btn-secundario")), importar, foto);
+    if (!ehContador()) el.append(h("nav", { class: "fin-atalhos", "aria-label": "Cadastros do financeiro" }, h("span", { class: "sub", text: "Cadastros:" }),
+      h("a", { class: "btn btn-secundario btn-pequeno", href: "#/admin/fixas" }, "Contas fixas"), h("a", { class: "btn btn-secundario btn-pequeno", href: "#/admin/alugueis" }, "Lojistas e aluguéis"),
+      h("a", { class: "btn btn-secundario btn-pequeno", href: "#/admin/cadastros" }, "Fornecedores"), h("a", { class: "btn btn-secundario btn-pequeno", href: "#/admin/contas" }, "Banco e caixa")));
     const trocarMes = n => { finEstado.mes = somarMesUi(mes, n); navegar(); };
     const seletorMes = h("input", { class: "entrada", type: "month", value: mes, "aria-label": "Escolher mês", style: "max-width:170px", onchange: e => { if (/^\d{4}-\d{2}$/.test(e.target.value)) { finEstado.mes = e.target.value; navegar(); } } });
     const fechado = (op.fechados || []).includes(mes);
@@ -8381,7 +8384,7 @@ Botão só com texto = resposta.` })),
           h("div", { class: "grade grade-2" }, h("div", {}, h("h4", { style: "margin:0 0 6px", text: "Ganhos fixos" }), lista("ENTRADA")), h("div", {}, h("h4", { style: "margin:0 0 6px", text: "Gastos fixos" }), lista("SAIDA"))));
       }).catch(e => trocar(caixa, h("p", { class: "sub", text: e.message })));
       return h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 6px", text: "Ganhos e gastos fixos" }), h("p", { class: "sub", text: "O que entra e sai todo mês (ou toda semana, todo ano). Dê o nome que quiser: a DENIA lança sozinha em cada vencimento e os meses futuros já aparecem como previstos." }), caixa,
-        ehContador() ? null : h("div", { class: "acoes" }, botao("+ Ganho fixo", () => novaRecorrente("ENTRADA"), "btn-secundario"), botao("+ Gasto fixo", () => novaRecorrente("SAIDA"), "btn-secundario")));
+        ehContador() ? null : h("div", { class: "acoes" }, botao("+ Ganho fixo", () => novaRecorrente("ENTRADA"), "btn-secundario"), botao("+ Gasto fixo", () => novaRecorrente("SAIDA"), "btn-secundario"), h("a", { class: "btn btn-secundario", href: "#/admin/fixas" }, "Ver todas, editar ou excluir")));
     }
     // Gestão: categorias, orçamento, fechamento do mês e histórico de alterações.
     function blocoGestao() {
@@ -8442,7 +8445,7 @@ Botão só com texto = resposta.` })),
   const admEstado = { mes: null, moeda: "BRL" };
   const dinA = c => dinheiroFin(c, admEstado.moeda);
   const hojeUi = () => isoLocal(new Date());
-  const ABAS_ADMIN = { hoje: "O dia", agenda: "Agenda e compromissos", contas: "Banco e caixa", alugueis: "Aluguéis (detalhes)", manutencao: "Manutenção e obrigações", documentos: "Documentos e validades", relatorio: "Relatório do mês", cadastros: "Cadastros", empresas: "Todas as empresas", tarefas: "Tarefas e compromissos", geral: "Agenda de todas as empresas", ajustes: "Ajustes e importação", avisos: "WhatsApp e celular", equipe: "Relatório da equipe" };
+  const ABAS_ADMIN = { hoje: "O dia", agenda: "Agenda e compromissos", contas: "Banco e caixa", alugueis: "Lojistas e aluguéis", fixas: "Contas fixas", manutencao: "Manutenção e obrigações", documentos: "Documentos e validades", relatorio: "Relatório do mês", cadastros: "Fornecedores e centros de custo", empresas: "Todas as empresas", tarefas: "Tarefas e compromissos", geral: "Agenda de todas as empresas", ajustes: "Ajustes e importação", avisos: "WhatsApp e celular", equipe: "Relatório da equipe" };
   const ABAS_EQUIPE = ["hoje", "agenda", "manutencao", "tarefas", "geral", "avisos", "equipe"];
   const entradaTxt = (valor, ph, extra = {}) => h("input", { class: "entrada", type: "text", value: valor ?? "", placeholder: ph || "", ...extra });
   const entradaData = valor => h("input", { class: "entrada", type: "date", value: valor || "" });
@@ -8462,7 +8465,7 @@ Botão só com texto = resposta.` })),
     if (!pode("ADMIN") && !ABAS_EQUIPE.includes(aba)) aba = "hoje";
     const corpo = h("div", {}, carregando());
     el.append(corpo);
-    const fn = { hoje: admHoje, agenda: admAgenda, contas: admContas, alugueis: admAlugueis, manutencao: admManutencao, documentos: admDocumentos, relatorio: admRelatorio, cadastros: admCadastros, empresas: admEmpresas, tarefas: admTarefas, geral: admAgendaGeral, ajustes: admAjustes, avisos: admAvisos, equipe: admEquipeRel }[aba];
+    const fn = { hoje: admHoje, agenda: admAgenda, contas: admContas, alugueis: admAlugueis, fixas: admFixas, manutencao: admManutencao, documentos: admDocumentos, relatorio: admRelatorio, cadastros: admCadastros, empresas: admEmpresas, tarefas: admTarefas, geral: admAgendaGeral, ajustes: admAjustes, avisos: admAvisos, equipe: admEquipeRel }[aba];
     try { await fn(corpo, vivo); } catch (e) { if (vivo()) falha(corpo, e); }
   }
   const recarregarAdm = () => navegar();
@@ -9336,18 +9339,20 @@ Botão só com texto = resposta.` })),
         h("td", {}, l.em_aberto.length ? h("div", {}, l.em_aberto.map(a => h("div", { class: "prb-meta" }, `${dataCurtaFin(a.data)}: ${dinA(a.valor_cent)}${a.dias > 0 ? ` · ${a.dias} dias de atraso${a.total > a.valor_cent ? ` · com multa e juros ${dinA(a.total)}` : ""}` : ""} `,
           botao("Recebi", () => darBaixa({ ...a, tipo: "ENTRADA" }), "btn-primario btn-pequeno")))) : selo("Em dia", "ok")),
         h("td", { text: [l.fim ? `contrato até ${dataCurtaFin(l.fim)}${l.contrato_vence_dias !== null && l.contrato_vence_dias <= 60 ? " (vencendo)" : ""}` : "", l.reajuste_proximo ? `reajuste ${l.indice || ""} em ${l.reajuste_proximo.split("-").reverse().join("/")}` : ""].filter(Boolean).join(" · ") || "—" }),
-        h("td", {}, h("div", { class: "acoes", style: "flex-wrap:nowrap" }, botao("Editar", () => editarLocatario(l), "btn-secundario btn-pequeno"),
+        h("td", {}, h("div", { class: "acoes", style: "flex-wrap:wrap;min-width:220px" }, botao("Editar", () => editarLocatario(l), "btn-secundario btn-pequeno"),
           l.ativo ? botao("Reajuste", () => reajustar(l), "btn-secundario btn-pequeno") : null,
           l.ativo ? botao("Isentar mês", async () => {
             const mesI = h("input", { class: "entrada", type: "month", value: mesAtualLocal() }), motivo = entradaTxt("", "Ex.: obra na loja, acordo");
             await formulario(`Isentar ${l.nome}`, [h("p", { class: "sub", text: "A cobrança daquele mês sai do a receber e não volta." }), campo("Mês", mesI), campo("Motivo", motivo)], "Isentar",
               async () => { await adm(`locatarios/${l.id}/isentar`, { metodo: "POST", corpo: { mes: mesI.value, motivo: motivo.value } }); aviso("Mês isento.", "ok"); recarregarAdm(); });
           }, "btn-secundario btn-pequeno") : null,
-          l.ativo ? botao("Encerrar", async () => { if (!(await modal({ titulo: "Encerrar contrato?", conteudo: `${l.nome}: a DENIA para de gerar a cobrança mensal. O histórico continua.`, confirmar: "Encerrar", perigo: true }))) return; try { await adm(`locatarios/${l.id}`, { metodo: "DELETE" }); recarregarAdm(); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario btn-pequeno") : null)));
+          l.ativo ? botao("Encerrar", async () => { if (!(await modal({ titulo: "Encerrar contrato?", conteudo: `${l.nome}: a DENIA para de gerar a cobrança mensal. O histórico continua.`, confirmar: "Encerrar", perigo: true }))) return; try { await adm(`locatarios/${l.id}`, { metodo: "DELETE" }); recarregarAdm(); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario btn-pequeno") : null,
+          l.ativo ? null : botao("Reativar", async () => { try { await adm(`locatarios/${l.id}/reativar`, { metodo: "POST", corpo: {} }); aviso("Contrato reativado.", "ok"); recarregarAdm(); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario btn-pequeno"),
+          botao("Excluir", async () => { if (!(await modal({ titulo: `Excluir ${l.nome}?`, conteudo: "Apaga o cadastro e as cobranças em aberto deste lojista. O que já foi recebido continua no financeiro. Se o contrato só terminou, use Encerrar.", confirmar: "Excluir de vez", perigo: true }))) return; try { const x = await adm(`locatarios/${l.id}?excluir=1`, { metodo: "DELETE" }); aviso(`Excluído${x.removidas ? ` (${x.removidas} cobrança(s) em aberto removida(s))` : ""}.`, "ok"); recarregarAdm(); } catch (e) { aviso(e.message, "erro"); } }, "btn-perigo btn-pequeno"))));
     };
     const tabela = ls => h("div", { class: "tabela-rolagem" }, h("table", { class: "tabela fin-tabela" }, h("thead", {}, h("tr", {}, ["Locatário", "Valor mensal", "Vencimento", "Em aberto", "Contrato", ""].map(c => h("th", { text: c })))), h("tbody", {}, ls.map(linha))));
-    trocar(el, cabeca("Aluguéis e locatários", "Cada locatário gera a cobrança do mês sozinho em A receber. Atraso, multa e juros são calculados; nada é cobrado sem você.",
-      botao("+ Locatário", () => editarLocatario(null), "btn-primario"), h("a", { class: "btn btn-secundario", href: "#/financeiro" }, "Ver no financeiro")),
+    trocar(el, cabeca("Lojistas e aluguéis", "Cada lojista ou locatário gera a cobrança do mês sozinho em A receber. Atraso, multa e juros são calculados; nada é cobrado sem você.",
+      botao("+ Lojista / locatário", () => editarLocatario(null), "btn-primario"), h("a", { class: "btn btn-secundario", href: "#/financeiro" }, "Ver no financeiro")),
       h("section", { class: "grade grade-4" }, metrica("Locatários ativos", String(ativos.length), inativos.length ? `${inativos.length} encerrados` : ""), metrica("Aluguel do mês (total)", dinA(total), "Aluguel + condomínio + outras"),
         metrica("Em aberto", dinA(aberto), "Cobranças ainda não recebidas"), metrica("Vencido", dinA(vencido), "Já passou do vencimento")),
       h("section", { class: "cartao vidro", style: "margin-top:12px" }, ativos.length ? tabela(ativos) : vazio("Nenhum locatário", "Cadastre lojas, salas ou inquilinos com o valor e o dia do vencimento.")),
@@ -9408,6 +9413,100 @@ Botão só com texto = resposta.` })),
   }
 
   // ----- Cadastros: fornecedores/prestadores e centros de custo (imóveis, pessoas, veículos…)
+  // ----- Contas fixas: o cadastro de tudo que se repete (a pagar e a receber), com editar, pausar e excluir.
+  async function formContaFixa(op, x, tipoInicial, depois) {
+    const tipo = h("select", { class: "entrada", disabled: Boolean(x) }, h("option", { value: "SAIDA", text: "Conta fixa a pagar" }), h("option", { value: "ENTRADA", text: "Ganho fixo a receber" }));
+    tipo.value = x ? x.tipo : tipoInicial;
+    const desc = h("input", { class: "entrada", type: "text", maxlength: "160", value: x ? x.descricao : "", placeholder: "Ex.: Light, internet, salário da Ana, condomínio" });
+    const valor = h("input", { class: "entrada", type: "text", inputmode: "decimal", value: x ? (x.valor_cent / 100).toFixed(2).replace(".", ",") : "", placeholder: "0,00" });
+    const freq = h("select", { class: "entrada" }, Object.entries(op.frequencias || { mensal: "Todo mês" }).map(([k, v]) => h("option", { value: k, text: v })));
+    freq.value = (x && x.freq) || "mensal";
+    const dia = h("input", { class: "entrada", type: "number", min: "1", max: "31", value: String((x && x.dia) || 5) });
+    const diaSem = h("select", { class: "entrada" }, ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"].map((n, i) => h("option", { value: i, text: n })));
+    diaSem.value = String(x && x.dia_semana != null ? x.dia_semana : 1);
+    const inicio = h("input", { class: "entrada", type: "month", value: (x && x.inicio_mes) || mesAtualLocal(), disabled: Boolean(x) }), ate = h("input", { class: "entrada", type: "month", value: (x && x.ate_mes) || "" });
+    const categoria = campoCategoria(op, tipo, x ? x.categoria || "" : "");
+    const contato = h("input", { class: "entrada", type: "text", value: (x && x.contato) || "", placeholder: "Fornecedor ou quem paga (opcional)" });
+    const forma = h("select", { class: "entrada" }, h("option", { value: "", text: "—" }), (op.formas || []).map(f => h("option", { value: f, text: f })));
+    forma.value = (x && x.forma) || "";
+    const abertas = h("input", { type: "checkbox", checked: true });
+    const campoDia = campo("Dia do vencimento", dia), campoSem = campo("Dia da semana", diaSem);
+    const ajustar = () => { campoDia.classList.toggle("oculto", freq.value === "semanal"); campoSem.classList.toggle("oculto", freq.value !== "semanal"); };
+    freq.addEventListener("change", ajustar); ajustar();
+    for (;;) {
+      if (!(await modal({ titulo: x ? `Editar: ${x.descricao}` : tipo.value === "ENTRADA" ? "Novo ganho fixo" : "Nova conta fixa", confirmar: "Salvar", conteudo: h("div", { class: "fin-form" },
+        h("p", { class: "sub", text: x ? "Vale para os próximos vencimentos. O que já foi pago não muda." : "A DENIA lança sozinha em cada vencimento e os meses futuros já aparecem como previstos." }),
+        campo("Tipo", tipo), campo("Nome", desc),
+        h("div", { class: "fin-duas" }, campo("Valor", valor), campo("Repete", freq)), h("div", { class: "fin-duas" }, campoDia, campoSem),
+        h("div", { class: "fin-duas" }, campo("Começa em", inicio), campo("Termina em (opcional)", ate)),
+        h("div", { class: "fin-duas" }, campo("Categoria", categoria), campo(tipo.value === "ENTRADA" ? "Quem paga" : "Fornecedor", contato)),
+        campo("Forma de pagamento", forma),
+        x ? h("label", { class: "fin-check" }, abertas, " Atualizar também as contas em aberto que ainda vão vencer") : null) }))) return false;
+      const cat = categoria.value === "__nova" ? "" : categoria.value;
+      try {
+        if (x) await fin(`recorrentes/${x.id}`, { metodo: "PUT", corpo: { descricao: desc.value, valor: valor.value, dia: Number(dia.value), dia_semana: Number(diaSem.value), frequencia: freq.value, ate_mes: ate.value, categoria: cat, contato: contato.value, forma: forma.value, atualizar_abertas: abertas.checked } });
+        else await fin("recorrentes", { metodo: "POST", corpo: { tipo: tipo.value, descricao: desc.value, valor: valor.value, dia: Number(dia.value), dia_semana: Number(diaSem.value), frequencia: freq.value, inicio_mes: inicio.value, ate_mes: ate.value, categoria: cat, contato: contato.value, forma: forma.value } });
+        aviso("Salvo.", "ok"); if (depois) depois(); return true;
+      } catch (e) { aviso(e.message, "erro"); }
+    }
+  }
+  async function admFixas(el, vivo) {
+    const [op, r, locs] = await Promise.all([fin("opcoes"), fin("recorrentes"), adm("locatarios").catch(() => ({ locatarios: [] }))]);
+    if (!vivo()) return;
+    const moeda = (op.config && op.config.moeda) || "BRL", din = c => dinheiroFin(c, moeda);
+    const FREQ = r.frequencias || op.frequencias || {};
+    const SEM = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+    const mensal = i => { const f = i.freq || "mensal", v = i.valor_cent; return f === "semanal" ? v * 52 / 12 : f === "bimestral" ? v / 2 : f === "trimestral" ? v / 3 : f === "semestral" ? v / 6 : f === "anual" ? v / 12 : v; };
+    const ativos = r.recorrentes.filter(i => i.ativo);
+    const lojistas = (locs.locatarios || []).filter(l => l.ativo);
+    const aluguelMes = lojistas.reduce((a, l) => a + (l.periodicidade === "semanal" ? (l.aluguel_cent + l.condominio_cent + l.outras_cent) * 52 / 12 : l.aluguel_cent + l.condominio_cent + l.outras_cent), 0);
+    const pagarMes = Math.round(ativos.filter(i => i.tipo === "SAIDA").reduce((a, i) => a + mensal(i), 0));
+    const receberMes = Math.round(ativos.filter(i => i.tipo === "ENTRADA").reduce((a, i) => a + mensal(i), 0) + aluguelMes);
+    const ver = admEstado.verFixas = ["todas", "pagar", "receber", "pausadas"].includes(admEstado.verFixas) ? admEstado.verFixas : "pagar";
+    const chip = (v, n, qt) => h("button", { type: "button", class: "aba" + (ver === v ? " ativo" : ""), "aria-pressed": ver === v ? "true" : "false", onclick: () => { admEstado.verFixas = v; navegar(); } }, `${n} (${qt})`);
+    const semAcentoUi = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const busca = h("input", { class: "entrada fin-busca", type: "search", placeholder: "Buscar nome, categoria ou fornecedor", "aria-label": "Buscar conta fixa", value: admEstado.buscaFixas || "" });
+    const recarregar = () => navegar();
+    const quando = i => (i.freq === "semanal" ? `toda ${SEM[i.dia_semana ?? 1]}` : `${FREQ[i.freq || "mensal"] || "Todo mês"}, dia ${i.dia}`) + (i.ate_mes ? ` · até ${i.ate_mes.split("-").reverse().join("/")}` : "");
+    const pausar = async i => { try { await fin(`recorrentes/${i.id}`, i.ativo ? { metodo: "DELETE" } : { metodo: "PUT", corpo: { ativo: true } }); aviso(i.ativo ? "Pausada: não gera os próximos vencimentos." : "Reativada.", "ok"); recarregar(); } catch (e) { aviso(e.message, "erro"); } };
+    const excluir = async i => {
+      if (!(await modal({ titulo: `Excluir “${i.descricao}”?`, perigo: true, confirmar: "Excluir de vez", conteudo: "Sai do cadastro e as contas dela que ainda vão vencer (em aberto) são apagadas. O que já foi pago continua no financeiro. Se for só por um tempo, use Pausar." }))) return;
+      try { const x = await fin(`recorrentes/${i.id}?excluir=1`, { metodo: "DELETE" }); aviso(`Excluída${x.removidas ? ` (${x.removidas} conta(s) futura(s) removida(s))` : ""}.`, "ok"); recarregar(); } catch (e) { aviso(e.message, "erro"); }
+    };
+    const linha = i => h("tr", { class: i.ativo ? "" : "fixa-pausada" },
+      h("td", {}, h("strong", { text: i.descricao }), h("div", { class: "prb-meta", text: [i.contato, i.forma].filter(Boolean).join(" · ") })),
+      h("td", {}, h("span", { class: i.tipo === "ENTRADA" ? "fin-mais" : "fin-menos", text: `${i.tipo === "ENTRADA" ? "+" : "−"} ${din(i.valor_cent)}` })),
+      h("td", { text: quando(i) }),
+      h("td", { text: i.categoria || "—" }),
+      h("td", {}, i.ativo ? selo("Ativa", "ok") : selo("Pausada", "aviso"),
+        h("div", { class: "prb-meta", text: [i.proximo_aberto ? `próxima: ${dataCurtaFin(i.proximo_aberto)}` : "", i.ultimo_pago ? `última paga: ${dataCurtaFin(i.ultimo_pago)}` : "", `${i.lancados || 0} lançada(s)`].filter(Boolean).join(" · ") })),
+      h("td", {}, ehContador() ? null : h("div", { class: "acoes", style: "flex-wrap:nowrap" },
+        botao("Editar", () => formContaFixa(op, i, i.tipo, recarregar), "btn-secundario btn-pequeno"),
+        botao(i.ativo ? "Pausar" : "Reativar", () => pausar(i), "btn-secundario btn-pequeno"),
+        botao("Excluir", () => excluir(i), "btn-perigo btn-pequeno"))));
+    const corpo = h("tbody", {});
+    const filtrar = () => {
+      const q = semAcentoUi(busca.value.trim().toLowerCase()); admEstado.buscaFixas = busca.value;
+      const ls = r.recorrentes.filter(i => ({ todas: true, pagar: i.ativo && i.tipo === "SAIDA", receber: i.ativo && i.tipo === "ENTRADA", pausadas: !i.ativo })[ver])
+        .filter(i => !q || semAcentoUi([i.descricao, i.categoria, i.contato].join(" ").toLowerCase()).includes(q));
+      trocar(corpo, ls.length ? ls.map(linha) : h("tr", {}, h("td", { colspan: "6" }, h("p", { class: "sub", style: "margin:8px 0", text: q ? "Nada encontrado com essa busca." : "Nenhuma conta fixa aqui." }))));
+    };
+    busca.addEventListener("input", filtrar); filtrar();
+    const conta = v => r.recorrentes.filter(i => ({ todas: true, pagar: i.ativo && i.tipo === "SAIDA", receber: i.ativo && i.tipo === "ENTRADA", pausadas: !i.ativo })[v]).length;
+    trocar(el, cabeca("Contas fixas", "Tudo o que se repete: contas a pagar (luz, internet, salários, impostos) e ganhos fixos. A DENIA lança sozinha em cada vencimento. Aqui você confere, edita, pausa ou exclui.",
+        ehContador() ? null : botao("+ Conta fixa a pagar", () => formContaFixa(op, null, "SAIDA", recarregar), "btn-primario"),
+        ehContador() ? null : botao("+ Ganho fixo", () => formContaFixa(op, null, "ENTRADA", recarregar), "btn-secundario"),
+        h("a", { class: "btn btn-secundario", href: "#/financeiro" }, "Ver no financeiro")),
+      h("section", { class: "grade grade-4" },
+        metrica("A pagar por mês", din(pagarMes), `${ativos.filter(i => i.tipo === "SAIDA").length} conta(s) fixa(s)`),
+        metrica("A receber por mês", din(receberMes), lojistas.length ? `inclui ${din(Math.round(aluguelMes))} de ${lojistas.length} lojista(s)` : `${ativos.filter(i => i.tipo === "ENTRADA").length} ganho(s) fixo(s)`),
+        metrica("Sobra fixa por mês", din(receberMes - pagarMes), receberMes - pagarMes < 0 ? "os fixos não se pagam sozinhos" : "antes dos variáveis"),
+        h("a", { class: "metrica vidro", href: "#/admin/alugueis", style: "text-decoration:none;color:inherit" }, h("span", { text: "Lojistas e locatários" }), h("strong", { text: String(lojistas.length) }), h("small", { text: "Abrir cadastro dos lojistas →" }))),
+      h("section", { class: "cartao vidro", style: "margin-top:12px" },
+        h("div", { class: "fin-mes", style: "flex-wrap:wrap" }, h("div", { class: "abas abas-chips", role: "group" }, chip("pagar", "A pagar", conta("pagar")), chip("receber", "A receber", conta("receber")), chip("pausadas", "Pausadas", conta("pausadas")), chip("todas", "Todas", conta("todas"))), h("span", { style: "flex:1" }), busca),
+        h("div", { class: "tabela-rolagem" }, h("table", { class: "tabela fin-tabela" }, h("thead", {}, h("tr", {}, ["Nome", "Valor", "Repete", "Categoria", "Situação", ""].map(c => h("th", { text: c })))), corpo))),
+      h("p", { class: "sub", style: "margin-top:10px", text: "Aluguéis dos lojistas são cadastrados em Lojistas e aluguéis (com multa, juros, reajuste e recibo). Fornecedores e centros de custo ficam em Fornecedores." }));
+  }
   async function admCadastros(el, vivo) {
     const r = await adm("cadastros");
     if (!vivo()) return;
