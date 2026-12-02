@@ -17,7 +17,7 @@ function pareceCodigo(s) {
   if (/^[a-z0-9_\-:.\/#?=&%[\]*>+~ ]+$/.test(s) && !/ [a-zà-ú]{3,} /.test(" " + s + " ")) return true; // classes, seletores, rotas
   if (/^[A-Z0-9_]+$/.test(s)) return true; // CONSTANTES
   if (/[{};]/.test(s) && /:/.test(s) && !/[.!?]$/.test(s)) return true; // CSS
-  if (/^(https?:|mailto:|data:|\/|#|\.)/.test(s)) return true;
+  if (/^(https?:|mailto:|data:|\/|#|\.)/.test(s) && !/^[.,;:] [A-Za-zÀ-ú]/.test(s)) return true;
   if (/^[a-z]+(-[a-z]+)+$/.test(s)) return true; // ids
   if (/^(application|image|audio|text)\//.test(s)) return true;
   if (/^(GET|POST|PUT|DELETE|Bearer|sk-|ek_)/.test(s)) return true;
@@ -49,34 +49,78 @@ function html(arquivo) {
   }
 }
 
+// ----- Templates `...${...}...` com aninhamento: lê o código de verdade (strings, comentários, regex e templates
+// dentro de templates), para um template aninhado não desalinhar todos os seguintes.
+function templatesDe(src) {
+  const saida = [];
+  const n = src.length;
+  const antesDeRegex = i => { let j = i - 1; while (j >= 0 && /\s/.test(src[j])) j--; if (j < 0) return true; const c = src[j]; if ("(,=:[!&|?{};+-*%<>~^".includes(c)) return true; const pal = src.slice(Math.max(0, j - 6), j + 1); return /(?:^|[^\w$])(return|typeof|case|in|of|void|delete|throw)$/.test(pal); };
+  function pularString(i) { const q = src[i]; i++; while (i < n && src[i] !== q) { if (src[i] === "\\") i++; else if (src[i] === "\n") break; i++; } return i + 1; }
+  function pularRegex(i) { i++; let classe = false; while (i < n) { const c = src[i]; if (c === "\\") { i += 2; continue; } if (c === "\n") return i; if (classe) { if (c === "]") classe = false; } else if (c === "[") classe = true; else if (c === "/") { i++; while (/[a-z]/i.test(src[i] || "")) i++; return i; } i++; } return i; }
+  // Lê código até o "}" que fecha (fim = n no nível de cima); devolve a posição depois do fecho.
+  function codigo(i, fechar) {
+    let prof = 0;
+    while (i < n) {
+      const c = src[i], d = src[i + 1];
+      if (c === "/" && d === "/") { const k = src.indexOf("\n", i); i = k < 0 ? n : k; continue; }
+      if (c === "/" && d === "*") { const k = src.indexOf("*/", i + 2); i = k < 0 ? n : k + 2; continue; }
+      if (c === "'" || c === '"') { i = pularString(i); continue; }
+      if (c === "`") { i = template(i); continue; }
+      if (c === "/" && antesDeRegex(i)) { i = pularRegex(i); continue; }
+      if (c === "{") prof++;
+      else if (c === "}") { if (fechar && prof === 0) return i + 1; prof--; }
+      i++;
+    }
+    return i;
+  }
+  function template(i) {
+    const inicio = i; i++;
+    const partes = [""];
+    while (i < n) {
+      const c = src[i];
+      if (c === "\\") { partes[partes.length - 1] += src.slice(i, i + 2); i += 2; continue; }
+      if (c === "`") { i++; break; }
+      if (c === "$" && src[i + 1] === "{") { i = codigo(i + 2, true); partes.push(""); continue; }
+      partes[partes.length - 1] += c; i++;
+    }
+    saida.push({ inicio, partes });
+    return i;
+  }
+  codigo(0, false);
+  return saida;
+}
+
 // ----- JavaScript: literais com texto para pessoas; templates com ${...} viram padrões {0}, {1}…
 function js(arquivo, soMensagens) {
   const s = readFileSync(arquivo, "utf8");
-  const contexto = /(erro|resumo|resposta|mensagem|motivo|texto|titulo|aviso|detalhe)\s*:\s*$|new Error\(\s*$|aviso\(\s*$|json\(\{\s*erro:\s*$/;
+  const contexto = /(erro|resumo|resposta|mensagem|motivo|texto|titulo|aviso|detalhe|rotulo|explica|nota|dica|acao|sub)\s*:\s*$|new Error\(\s*$|aviso\(\s*$|json\(\{\s*erro:\s*$/;
   for (const m of s.matchAll(/(["'])((?:\\.|(?!\1)[^\\\n])*)\1/g)) {
     const v = m[2].replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\'/g, "'");
     if (soMensagens && !contexto.test(s.slice(Math.max(0, m.index - 40), m.index))) continue;
     v.split("\n").map(limpo).forEach(x => { if (x && ehTextoUI(x) && x.length < 600) t.add(x); });
   }
-  for (const m of s.matchAll(/`((?:\\.|[^`\\])*)`/g)) {
-    const corpo = m[1];
-    if (soMensagens && !contexto.test(s.slice(Math.max(0, m.index - 40), m.index))) continue;
+  for (const tpl of templatesDe(s)) {
+    if (soMensagens && !contexto.test(s.slice(Math.max(0, tpl.inicio - 40), tpl.inicio))) continue;
+    const corpo = tpl.partes.join("${}");
     if (/^(SELECT|INSERT|UPDATE|CREATE|DELETE|ALTER)\b/.test(corpo.trim()) || corpo.length > 400) continue;
-    let n = 0, aninhado = false;
-    const padrao = limpo(corpo.replace(/\$\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_x, dentro) => { if (/[`"']/.test(dentro) && /[A-Za-zÀ-ú]{3,} [A-Za-zÀ-ú]{3,}/.test(dentro)) aninhado = true; return "{" + (n++) + "}"; }));
+    let n = 0;
+    const padrao = limpo(tpl.partes.map((x, i) => (i ? "{" + (n++) + "}" : "") + x.replace(/\\n/g, " ").replace(/\\`/g, "`").replace(/\\\$/g, "$")).join(""));
     if (!padrao || !temLetra(padrao.replace(/\{\d+\}/g, ""))) continue;
     if (pareceCodigo(padrao.replace(/\{\d+\}/g, "x"))) continue;
     if (!/[A-Za-zÀ-ú]{3,}/.test(padrao.replace(/\{\d+\}/g, ""))) continue;
     if (n === 0) { if (ehTextoUI(padrao)) t.add(padrao); }
     else if (/[a-zà-ú]{3,}/i.test(padrao.replace(/\{\d+\}/g, "")) && !/^[{}\d\s·:/.,-]+$/.test(padrao)) p.add(padrao);
-    if (aninhado) { /* os textos de dentro já entram como literais */ }
   }
 }
 
 const modo = process.argv[2] || "extrair";
 for (const f of readdirSync("public").filter(f => f.endsWith(".html"))) html("public/" + f);
 for (const f of ["app.js", "site.js", "auth.js", "contato.js", "tema.js", "graficos.js"].filter(f => existsSync("public/assets/js/" + f))) js("public/assets/js/" + f, false);
-for (const f of ["src/worker.js", "src/marketing.js", "src/meta.js"]) js(f, true);
+for (const f of ["src/worker.js", "src/marketing.js", "src/meta.js", "src/impacto.js", "src/financeiro.js", "src/administracao.js", "src/agendaequipe.js", "src/zap.js", "src/problemas.js", "src/ordens.js", "src/temporada.js", "src/gagenda.js", "src/google.js", "src/push.js", "src/relatorio.js", "src/planos.js", "src/voz.js", "src/social.js"].filter(existsSync)) js(f, true);
+for (const f of ["src/briefing.js"]) js(f, false); // textos do resumo do painel: quase tudo é frase para pessoas
+// Categorias padrão do financeiro (aparecem nas telas como dados, mas são textos da DENIA).
+{ const fin = readFileSync("src/financeiro.js", "utf8"); const ini = fin.indexOf("export const CATEGORIAS"), fim = fin.indexOf("\n};", fin.indexOf("export const CATEGORIAS_PERFIL"));
+  if (ini >= 0 && fim > ini) for (const m of fin.slice(ini, fim).matchAll(/"([^"\n]{3,80})"/g)) if (temLetra(m[1]) && !/^[A-Z_]+$/.test(m[1])) t.add(m[1]); }
 for (const k of h.keys()) t.delete(k);
 const fonte = { t: Object.fromEntries([...t].sort().map(k => [k, ""])), h: Object.fromEntries([...h].sort()), p: Object.fromEntries([...p].sort().map(k => [k, ""])) };
 
