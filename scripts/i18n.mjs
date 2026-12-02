@@ -80,8 +80,25 @@ for (const f of ["src/worker.js", "src/marketing.js", "src/meta.js"]) js(f, true
 for (const k of h.keys()) t.delete(k);
 const fonte = { t: Object.fromEntries([...t].sort().map(k => [k, ""])), h: Object.fromEntries([...h].sort()), p: Object.fromEntries([...p].sort().map(k => [k, ""])) };
 
+// Catálogo para o servidor (src/i18n-fonte.js): só estes textos podem ser traduzidos pela IA e servidos em
+// /api/i18n/<idioma>. "faltam" lista, por idioma, o que os dicionários fixos ainda não cobrem.
+function catalogo() {
+  const itens = [];
+  for (const k of Object.keys(fonte.t)) itens.push(["t", k, k]);
+  for (const [k, v] of Object.entries(fonte.h)) itens.push(["h", k, v]);
+  for (const k of Object.keys(fonte.p)) itens.push(["p", k, k]);
+  const faltam = {};
+  for (const l of IDIOMAS) {
+    const arq = `public/assets/i18n/${l}.json`;
+    const d = existsSync(arq) ? JSON.parse(readFileSync(arq, "utf8")) : {};
+    faltam[l] = itens.map((x, i) => ((d[x[0]] || {})[x[1]] ? -1 : i)).filter(i => i >= 0);
+  }
+  return `// Gerado por: node scripts/i18n.mjs extrair — não edite à mão.\nexport default ${JSON.stringify({ itens, faltam })};\n`;
+}
+
 if (modo === "extrair") {
   writeFileSync("i18n-fonte.json", JSON.stringify(fonte, null, 1));
+  writeFileSync("src/i18n-fonte.js", catalogo());
   console.log(`textos: ${Object.keys(fonte.t).length} · blocos: ${Object.keys(fonte.h).length} · padrões: ${Object.keys(fonte.p).length} → i18n-fonte.json`);
 } else {
   let falta = 0;
@@ -90,8 +107,10 @@ if (modo === "extrair") {
     const d = existsSync(arq) ? JSON.parse(readFileSync(arq, "utf8")) : {};
     const sem = ["t", "h", "p"].reduce((n, k) => n + Object.keys(fonte[k]).filter(x => !(d[k] || {})[x]).length, 0);
     falta += sem;
-    console.log(`${l}: ${sem ? sem + " texto(s) sem tradução" : "completo"}`);
+    console.log(`${l}: ${sem ? sem + " texto(s) sem tradução fixa (a IA completa no servidor)" : "completo"}`);
   }
+  if (!existsSync("src/i18n-fonte.js") || readFileSync("src/i18n-fonte.js", "utf8") !== catalogo())
+    console.log("Aviso: src/i18n-fonte.js está desatualizado. Rode: node scripts/i18n.mjs extrair");
   if (process.argv.includes("--listar")) {
     const d = JSON.parse(readFileSync("public/assets/i18n/en.json", "utf8"));
     for (const k of ["t", "h", "p"]) for (const x of Object.keys(fonte[k])) if (!(d[k] || {})[x]) console.log(k, "|", x);

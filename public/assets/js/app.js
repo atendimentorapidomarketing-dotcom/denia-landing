@@ -6000,7 +6000,7 @@ Botão só com texto = resposta.` })),
     };
     todos.addEventListener("change", () => { for (const m of lista) { const id = String(m.id); if (todos.checked) marcados.add(id); else marcados.delete(id); const cx = caixas.get(id); if (cx) cx.checked = todos.checked; } atualizarSel(); });
     if (pode("ADMIN") && lista.length > 1) {
-      area.before(h("div", { class: "cartao vidro barra-selecao" }, h("label", { class: "fin-check" }, todos, h("strong", { text: " Selecionar todos" })), contador, h("span", { style: "flex:1" }), removerSel));
+      area.before(h("div", { class: "cartao barra-selecao" }, h("label", { class: "fin-check" }, todos, h("strong", { text: " Selecionar todos" })), contador, h("span", { style: "flex:1" }), removerSel));
       atualizarSel();
     }
     area.replaceChildren(...lista.map(m => {
