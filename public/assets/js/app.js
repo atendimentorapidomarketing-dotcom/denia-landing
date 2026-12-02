@@ -3844,6 +3844,7 @@ Botão só com texto = resposta.` })),
       const atual = p.id === a.plano && ["ATIVO", "CORTESIA"].includes(a.status);
       const preco = f.ciclo === "ANUAL" ? p.anual : p.mensal;
       return h("article", { class: "cartao vidro plano-app" + (p.id === "growth" ? " plano-app-destaque" : "") },
+        p.porte ? h("span", { class: "plano-porte", text: p.porte }) : null,
         h("h3", { style: "margin:0", text: p.nome }), h("p", { class: "sub", style: "margin:0", text: p.desc }),
         h("p", { class: "plano-app-preco" }, h("strong", { text: real(preco) }), h("small", { text: f.ciclo === "ANUAL" ? "/ano" : "/mês" })),
         f.ciclo === "ANUAL" ? h("p", { class: "sub", style: "margin:0", text: `equivale a ${real(p.anual / 12)}/mês` }) : null,

@@ -599,6 +599,7 @@ details > summary { cursor: pointer; font-weight: 700; }
 .plano-app { display: grid; gap: 10px; align-content: start; min-width: 0; }
 .plano-app .btn, .plano-app .selo { justify-self: start; }
 .plano-app-destaque { border-color: rgba(79, 140, 255, 0.55); }
+.plano-porte { align-self: flex-start; font-size: 11px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: var(--cor-secao, #22d3ee); }
 .plano-app-preco { margin: 4px 0 0; display: flex; align-items: baseline; gap: 4px; }
 .plano-app-preco strong { font-size: 28px; }
 .plano-app .lista-simples { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14px; color: var(--texto-2); }
