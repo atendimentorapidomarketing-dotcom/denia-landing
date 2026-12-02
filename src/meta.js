@@ -8,7 +8,7 @@ import { registrarUso, lerLimitesMeta, orgDoUso, recursoDo, comOrgUso } from "./
 // O cookie de sessão da plataforma é SameSite=Strict, então a volta da Meta não traz a sessão:
 // ela é validada por um "state" assinado e de uso único.
 
-import { contaGoogleDe, publicarGoogle, googleConfigurada, conferirPostGoogle, apagarPostGoogle, descartarPerfilVazio, limparConexoesOrfas } from "./google.js";
+import { contaGoogleDe, publicarGoogle, googleConfigurada, conferirPostGoogle, apagarPostGoogle, descartarPerfilVazio, limparConexoesOrfas, tirarDaListaSemConexao } from "./google.js";
 
 const GRAPH_PADRAO = "v25.0";
 // Publicar, ler os números (insights), responder e moderar comentários do Instagram e da página.
@@ -227,7 +227,8 @@ export async function rotasMeta(request, env, k, orgId, papel, resto) {
     await env.DB.prepare("DELETE FROM plt_mk_contas WHERE id=?").bind(conta.id).run();
     if (await env.DB.prepare("SELECT 1 FROM plt_mk_contas WHERE id=?").bind(conta.id).first()) return json({ erro: "Não foi possível desconectar agora. Tente de novo." }, 500);
     await auditar(env, request, sessao, orgId, "INTEGRACAO", `Meta desconectada da marca #${Number(corpo.marca_id)}: página ${conta.pagina_nome || ""}${conta.ig_usuario ? " · @" + conta.ig_usuario : ""}`);
-    return json({ ok: true, pagina: conta.pagina_nome || "", instagram: conta.ig_usuario || null });
+    const saiuDaLista = corpo.tirar_da_lista === true && await tirarDaListaSemConexao(env, orgId, Number(corpo.marca_id));
+    return json({ ok: true, pagina: conta.pagina_nome || "", instagram: conta.ig_usuario || null, saiu_da_lista: saiuDaLista });
   }
   if (resto === "meta/verificar" && metodo === "POST") {
     await verificarContasMeta(env, k, orgId, { forcar: true });

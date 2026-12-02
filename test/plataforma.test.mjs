@@ -3899,6 +3899,14 @@ test("Financeiro — valores em centavos, OFX e CSV do banco sem duplicar, parce
   delete p.env.__agora;
 });
 
+test("Fotos e vídeos do serviço: o nome do arquivo sempre leva o serviço e o bairro", async () => {
+  const { nomeComServicoEBairro } = await import("../src/marketing.js");
+  assert.equal(nomeComServicoEBairro("lavagem-colchao-casal", { servico: "Lavagem de colchão", bairro: "Copacabana" }), "lavagem-colchao-casal-copacabana", "a IA esqueceu o bairro: entra");
+  assert.equal(nomeComServicoEBairro("", { servico: "Lavagem de colchão", bairro: "Copacabana" }), "lavagem-de-colchao-copacabana", "sem nome da IA: serviço + bairro");
+  assert.equal(nomeComServicoEBairro("lavagem-colchao-copacabana-rj", { servico: "x", bairro: "Copacabana" }), "lavagem-colchao-copacabana-rj", "já tinha o bairro: fica como a IA fez");
+  assert.equal(nomeComServicoEBairro("conserto-tv", { cidade: "Niterói" }), "conserto-tv-niteroi", "sem bairro, vale a cidade");
+});
+
 test("Financeiro sem erros — extrato do banco (OFX/CSV), resumo pelo caixa, contas fixas sem buracos e sem semanas passadas", async () => {
   const f = await import("../src/financeiro.js");
   assert.equal(f.centavos("(1.234,56)"), -123456, "negativo entre parênteses");
@@ -5026,6 +5034,15 @@ test("Contas conectadas: o mesmo perfil do Google nunca entra duas vezes, remove
   assert.deepEqual(conexoes(), [], "remover o perfil desconecta o Google dele");
   const loc2 = (await p.req(`/api/orgs/1/mk/google/locais?n=${await voltaGoogle(p, await novaMarca(p, "Nova"))}`, { quem: "admin" })).dados.locais;
   assert.ok(loc2.every(l => !l.conectado_em), "perfil removido não conta como já conectado");
+  // Desconectar com "tirar da lista": o perfil sem nenhuma outra conta some da lista de Contas conectadas.
+  const c3 = await novaMarca(p, "Lavagem Leblon");
+  await p.req("/api/orgs/1/mk/google/escolher", { metodo: "POST", quem: "admin", corpo: { n: await voltaGoogle(p, c3), local_id: "locations/1" } });
+  const nomesAtivos = async () => ((await p.req("/api/orgs/1/mk/marcas", { quem: "admin" })).dados.marcas || []).map(m => m.id);
+  assert.ok((await nomesAtivos()).includes(c3));
+  const d3 = await p.req("/api/orgs/1/mk/google/desconectar", { metodo: "POST", quem: "admin", corpo: { marca_id: c3, tirar_da_lista: true } });
+  assert.equal(d3.dados.saiu_da_lista, true);
+  assert.ok(!(await nomesAtivos()).includes(c3), "saiu da lista de verdade");
+  assert.equal((await p.req("/api/orgs/1/mk/google/estado", { quem: "admin" })).dados.contas.filter(x => x.marca_id === c3).length, 0);
 });
 
 test("Contas conectadas: a mesma página/Instagram nunca entra duas vezes, desconectar apaga e acesso cortado aparece", async () => {

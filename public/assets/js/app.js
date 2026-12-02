@@ -55,16 +55,12 @@
 
   // Cada seção do menu (Início, Dia a dia, Administrativo e financeiro…) com a sua cor: o título e os ícones
   // dos itens dela. As cores seguem a ordem das seções que aparecem e se ajustam sozinhas ao tema claro/escuro.
+  // Títulos das seções do menu (Início, Dia a dia, Administrativo e financeiro…): todos na mesma cor de destaque,
+  // diferente do texto dos itens, só para marcar onde começa cada seção. Os itens seguem a cor normal.
   function colorirGruposDoMenu() {
-    let n = 0, cor = "";
     for (const el of document.querySelectorAll("#lateral-nav > *")) {
-      if (el.classList.contains("lateral-grupo")) {
-        if (el.classList.contains("oculto") || getComputedStyle(el).display === "none") { cor = ""; continue; }
-        cor = `var(--grupo-${(n++ % 7) + 1})`;
-        el.style.setProperty("--cor-grupo", cor);
-      } else if (el.tagName === "A") {
-        if (cor) el.style.setProperty("--cor-grupo", cor); else el.style.removeProperty("--cor-grupo");
-      }
+      if (el.classList.contains("lateral-grupo")) el.style.setProperty("--cor-grupo", "var(--cor-secao)");
+      else if (el.tagName === "A") el.style.removeProperty("--cor-grupo");
     }
   }
   function aviso(texto, tipo) {
@@ -5415,23 +5411,41 @@ Botão só com texto = resposta.` })),
       const marcaDe = f => String((mapaAv?.mapa?.categorias || {})[f.categoria] || marca.value);
       const nomeMarca = id => (lista.find(m => String(m.id) === String(id)) || {}).nome || "";
       const fotos = d.fotos || [];
-      if (!fotos.length) { trocar(grade, h("p", { class: "sub", text: "Quando um profissional mandar a foto do serviço terminado pelo WhatsApp, ela aparece aqui. No pós-venda, a DENIA pergunta ao cliente se pode mostrar a foto." })); return; }
+      if (!fotos.length) { trocar(grade, h("p", { class: "sub", text: "Quando um profissional mandar a foto ou o vídeo do serviço pelo WhatsApp (sendo feito ou pronto), aparece aqui. No pós-venda, a DENIA pergunta ao cliente se pode mostrar a foto." })); return; }
       trocar(grade, ...fotos.map(f => {
-        const img = h("div", { class: "foto-servico-img" }, h("span", { class: "sub", text: "Foto" }));
-        const ver = botao("Ver foto", async (_e, b) => { b.disabled = true; try { const r = await eng(`service-photos/${f.id}/file`); img.replaceChildren(h("img", { src: `data:${r.mime};base64,${r.base64}`, alt: f.servico })); b.remove(); } catch (e) { aviso(e.message, "erro"); b.disabled = false; } }, "btn-secundario btn-pequeno");
-        const criar = botao(f.usada ? "Criar outro post" : "Criar post com esta foto", async (_e, b) => {
-          if (f.consentimento !== "AUTORIZADO" && !(await modal({ titulo: "O cliente ainda não autorizou", conteudo: [h("p", { text: f.consentimento === "NEGADO" ? "O cliente disse que NÃO quer a foto nas redes. Respeite a escolha dele." : "A DENIA ainda não tem o sim do cliente. Só continue se a foto não mostrar nada pessoal (rosto, casa reconhecível, endereço, placa) ou se ele autorizou por outro meio." })], confirmar: "Continuar mesmo assim", perigo: true }))) return;
+        const video = f.tipo === "video";
+        const img = h("div", { class: "foto-servico-img" }, h("span", { class: "sub", text: video ? "Vídeo" : "Foto" }));
+        const baixar = async () => { const r = await eng(`service-photos/${f.id}/file`); return new Blob([Uint8Array.from(atob(r.base64), ch => ch.charCodeAt(0))], { type: r.mime || (video ? "video/mp4" : "image/jpeg") }); };
+        const ver = botao(video ? "Ver vídeo" : "Ver foto", async (_e, b) => {
+          b.disabled = true;
+          try { const blob = await baixar(), url = URL.createObjectURL(blob); img.replaceChildren(video ? h("video", { src: url, controls: true, playsinline: true, style: "width:100%;max-height:260px" }) : h("img", { src: url, alt: f.servico })); b.remove(); }
+          catch (e) { aviso(e.message, "erro"); b.disabled = false; }
+        }, "btn-secundario btn-pequeno");
+        // O nome do arquivo sai sempre com o serviço e o bairro (o que o cliente digita no Google), ex.: lavagem-colchao-copacabana.
+        const nomeBase = { servico: f.servico || f.problema || "", bairro: f.bairro || "", cidade: f.cidade || "" };
+        const rotulo = f.usada ? "Criar outro post" : video ? "Criar post com este vídeo" : "Criar post com esta foto";
+        const criar = botao(rotulo, async (_e, b) => {
+          if (f.consentimento !== "AUTORIZADO" && !(await modal({ titulo: "O cliente ainda não autorizou", conteudo: [h("p", { text: f.consentimento === "NEGADO" ? `O cliente disse que NÃO quer ${video ? "o vídeo" : "a foto"} nas redes. Respeite a escolha dele.` : `A DENIA ainda não tem o sim do cliente. Só continue se ${video ? "o vídeo" : "a foto"} não mostrar nada pessoal (rosto, casa reconhecível, endereço, placa) ou se ele autorizou por outro meio.` })], confirmar: "Continuar mesmo assim", perigo: true }))) return;
           b.disabled = true; b.textContent = "Escrevendo o post…";
           try {
-            const r = await eng(`service-photos/${f.id}/file`);
-            const foto = await proporcaoInstagram(await reduzirFoto(new Blob([Uint8Array.from(atob(r.base64), ch => ch.charCodeAt(0))], { type: r.mime }), 1600));
-            const pedido = `Foto real de um serviço que acabamos de fazer: ${f.servico || "serviço"}${f.problema && f.problema !== f.servico ? " (" + f.problema + ")" : ""}${f.bairro ? ", no bairro " + f.bairro : ""}${f.cidade ? ", " + f.cidade : ""}. ${f.avaliacao === "SATISFEITO" ? "O cliente disse que ficou ótimo." : ""} Post de trabalho realizado, mostrando o resultado, sem nome nem endereço do cliente.`;
-            const p = await mk("ia/post-foto", { metodo: "POST", corpo: { marca_id: marcaDe(f), foto, foto_google: await proporcaoGoogle(foto), pedido, canais: ["google", "instagram", "facebook"], texto_na_foto: "nao", tipo_google: "NOVIDADE", data: isoLocal(somarDias(new Date(), 1)), hora: "18:00" } });
+            const blob = await baixar();
+            const pedido = `${video ? "Vídeo" : "Foto"} real de um serviço nosso${video ? " sendo feito" : ""}: ${f.servico || "serviço"}${f.problema && f.problema !== f.servico ? " (" + f.problema + ")" : ""}${f.bairro ? ", no bairro " + f.bairro : ""}${f.cidade ? ", " + f.cidade : ""}. ${f.legenda ? "O profissional descreveu: " + f.legenda + ". " : ""}${f.avaliacao === "SATISFEITO" ? "O cliente disse que ficou ótimo." : ""} Post de trabalho realizado, mostrando o serviço, sem nome nem endereço do cliente.`;
+            let p;
+            if (video) {
+              const q = await quadrosDoVideo(blob).catch(() => ({ quadros: [], duracao: null }));
+              const arquivo = new File([blob], `${nomeBase.servico || "servico"} ${nomeBase.bairro}`.trim() + ".mp4", { type: blob.type });
+              const env0 = await enviarVideo(arquivo, marcaDe(f), q.duracao, pct => { b.textContent = `Enviando o vídeo: ${pct}%`; });
+              b.textContent = "Escrevendo o post…";
+              p = await mk("ia/post-video", { metodo: "POST", corpo: { marca_id: marcaDe(f), midia_id: env0.id, quadros: q.quadros, pedido, nome_base: nomeBase, canais: ["instagram", "facebook"], data: isoLocal(somarDias(new Date(), 1)), hora: "18:00" } });
+            } else {
+              const foto = await proporcaoInstagram(await reduzirFoto(blob, 1600));
+              p = await mk("ia/post-foto", { metodo: "POST", corpo: { marca_id: marcaDe(f), foto, foto_google: await proporcaoGoogle(foto), pedido, nome_base: nomeBase, canais: ["google", "instagram", "facebook"], texto_na_foto: "nao", tipo_google: "NOVIDADE", data: isoLocal(somarDias(new Date(), 1)), hora: "18:00" } });
+            }
             await eng(`service-photos/${f.id}/used`, { metodo: "POST", corpo: {} }).catch(() => { });
             aviso("Post criado. Confira e aprove.", "ok"); atualizarAprovacoes();
             editorPost(p.post, lista, () => navegar());
           } catch (e) { aviso(e.message, "erro"); }
-          finally { b.disabled = false; b.textContent = "Criar post com esta foto"; }
+          finally { b.disabled = false; b.textContent = rotulo; }
         }, f.consentimento === "AUTORIZADO" ? "btn-primario btn-pequeno" : "btn-secundario btn-pequeno");
         const [nc, cc] = NOME_CONS[f.consentimento] || NOME_CONS.NAO_PERGUNTADO;
         return h("div", { class: "cartao foto-servico" }, img,
@@ -5443,7 +5457,7 @@ Botão só com texto = resposta.` })),
     };
     setTimeout(carregar);
     return h("section", { class: "cartao vidro formulario" }, h("h3", { style: "margin:0", text: "Do serviço ao marketing" }),
-      h("p", { style: "margin:0;color:var(--texto-2);font-size:14px", text: "Fotos que os profissionais mandaram do serviço terminado. A DENIA pergunta ao cliente se pode usar a foto; com o sim, um toque vira post no Google, Instagram e Facebook, com legenda e palavras-chave do bairro, e vai para a sua aprovação." }),
+      h("p", { style: "margin:0;color:var(--texto-2);font-size:14px", text: "Fotos e vídeos que os profissionais mandaram do serviço (sendo feito ou pronto). A DENIA pergunta ao cliente se pode usar; com o sim, um toque vira post no Google, Instagram e Facebook, com legenda e palavras-chave do bairro, e vai para a sua aprovação." }),
       campo("Perfil padrão (quando o tipo de serviço não tem perfil próprio)", marca), grade);
   }
 
@@ -5869,20 +5883,29 @@ Botão só com texto = resposta.` })),
   const contaGoogleDa = (g, marcaId) => (g.contas || []).find(c => String(c.marca_id) === String(marcaId)) || null;
   // Desconectar sem apagar nada: tira só o acesso da DENIA a esta conta. O perfil, os posts e as avaliações
   // já trazidas continuam aqui, e o perfil no Google/Instagram/Facebook não é mexido.
-  async function desconectarGoogle(marca, conta) {
-    if (!(await modal({ titulo: `Desconectar o Google de ${marca.nome}?`, conteudo: [
-      `A DENIA para de publicar, de responder avaliações e de ler os números do perfil ${conta && conta.local_titulo ? "“" + conta.local_titulo + "” " : ""}no Google.`,
-      "Nada é apagado: o seu perfil no Google continua igual, e o que já está na DENIA (posts, avaliações, relatórios) fica guardado. Você pode conectar de novo quando quiser."], confirmar: "Desconectar", perigo: true }))) return;
-    try { await mk("google/desconectar", { metodo: "POST", corpo: { marca_id: marca.id } }); cacheGoogle = null; aviso(`Google desconectado de ${marca.nome}. Nada foi apagado.`, "ok"); navegar(); }
-    catch (e) { aviso(e.message, "erro"); }
+  // Desconectar sem apagar nada: tira o acesso da DENIA. Se o perfil ficar sem nenhuma conta conectada, ele sai
+  // da lista também (marcado por padrão); os posts e o histórico ficam guardados.
+  async function desconectar(marca, qual) {
+    const google = qual === "google";
+    let outra = false;
+    try { outra = google ? Boolean(contaDa(await estadoMeta(), marca.id)) : Boolean(contaGoogleDa(await estadoGoogle(), marca.id)); } catch { outra = false; }
+    const tirar = h("input", { type: "checkbox", checked: !outra, disabled: outra });
+    const ok = await modal({ titulo: google ? `Desconectar o Google de ${marca.nome}?` : `Desconectar o Instagram e o Facebook de ${marca.nome}?`, conteudo: [
+      google ? "A DENIA para de publicar, de responder avaliações e de ler os números deste perfil no Google." : "A DENIA para de publicar e de responder no Instagram e no Facebook deste perfil (as duas redes saem juntas: é a mesma autorização da Meta).",
+      "Nada é apagado: a sua conta continua igual, e o que já está na DENIA (posts, avaliações, relatórios) fica guardado. Você pode conectar de novo quando quiser.",
+      h("label", { class: "fin-check", style: "display:flex;gap:8px;align-items:flex-start;margin-top:8px" }, tirar,
+        h("span", { text: outra ? `Este perfil continua na lista porque ainda tem ${google ? "o Instagram/Facebook" : "o Google"} conectado.` : "Tirar este perfil da lista de Contas conectadas" }))],
+      confirmar: "Desconectar", perigo: true });
+    if (!ok) return;
+    try {
+      const r = await mk(google ? "google/desconectar" : "meta/desconectar", { metodo: "POST", corpo: { marca_id: marca.id, tirar_da_lista: tirar.checked && !outra } });
+      cacheGoogle = null; cacheMeta = null; cacheMarcas = null;
+      aviso(`${google ? "Google" : "Instagram e Facebook"} desconectado${google ? "" : "s"} de ${marca.nome}${r.saiu_da_lista ? " e o perfil saiu da lista" : ""}. Nada foi apagado.`, "ok");
+      if (r.saiu_da_lista && !/#\/marcas/.test(location.hash)) irPara("#/marcas"); else navegar();
+    } catch (e) { aviso(e.message, "erro"); }
   }
-  async function desconectarMeta(marca) {
-    if (!(await modal({ titulo: `Desconectar o Instagram e o Facebook de ${marca.nome}?`, conteudo: [
-      "A DENIA para de publicar e de responder no Instagram e no Facebook deste perfil (as duas redes saem juntas: é a mesma autorização da Meta).",
-      "Nada é apagado: as suas contas continuam iguais, e o que já está na DENIA fica guardado. Você pode conectar de novo quando quiser."], confirmar: "Desconectar", perigo: true }))) return;
-    try { await mk("meta/desconectar", { metodo: "POST", corpo: { marca_id: marca.id } }); cacheMeta = null; aviso(`Instagram e Facebook desconectados de ${marca.nome}. Nada foi apagado.`, "ok"); navegar(); }
-    catch (e) { aviso(e.message, "erro"); }
-  }
+  const desconectarGoogle = marca => desconectar(marca, "google");
+  const desconectarMeta = marca => desconectar(marca, "meta");
   async function conectarGoogle(marca, extra) {
     const g = await estadoGoogle(true);
     if (g.erro) { aviso(g.erro, "erro"); return; }

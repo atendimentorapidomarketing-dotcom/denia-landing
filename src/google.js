@@ -189,6 +189,15 @@ export async function limparConexoesOrfas(env, orgId) {
   for (const t of ["plt_mk_google", "plt_mk_contas"])
     await env.DB.prepare(`DELETE FROM ${t} WHERE org_id=? AND marca_id NOT IN (SELECT id FROM plt_mk_marcas WHERE org_id=? AND ativa=1)`).bind(orgId, orgId).run().catch(() => { });
 }
+// Desconectou e pediu para tirar da lista: o perfil some da lista se não sobrou nenhuma conta conectada nele
+// (os posts e o histórico ficam guardados; conectar de novo traz o perfil de volta, sem duplicar).
+export async function tirarDaListaSemConexao(env, orgId, marcaId) {
+  const g = await env.DB.prepare("SELECT 1 FROM plt_mk_google WHERE org_id=? AND marca_id=?").bind(orgId, marcaId).first();
+  const m = await env.DB.prepare("SELECT 1 FROM plt_mk_contas WHERE org_id=? AND marca_id=?").bind(orgId, marcaId).first().catch(() => null);
+  if (g || m) return false;
+  const r = await env.DB.prepare("UPDATE plt_mk_marcas SET ativa=0 WHERE id=? AND org_id=? AND ativa=1").bind(marcaId, orgId).run();
+  return Boolean(r.meta?.changes);
+}
 export async function contaGoogleDe(env, orgId, marcaId) {
   await garantir(env);
   return env.DB.prepare("SELECT * FROM plt_mk_google WHERE org_id=? AND marca_id=?").bind(orgId, marcaId).first();
@@ -301,7 +310,8 @@ export async function rotasGoogle(request, env, k, orgId, papel, resto) {
     cacheTokens.delete(conta.id);
     if (await contaGoogleDe(env, orgId, Number(corpo.marca_id))) return json({ erro: "Não foi possível desconectar agora. Tente de novo." }, 500);
     await auditar(env, request, sessao, orgId, "INTEGRACAO", `Google desconectado da marca #${Number(corpo.marca_id)}: perfil ${conta.local_titulo || conta.local_nome}`);
-    return json({ ok: true, perfil: conta.local_titulo || "" });
+    const saiuDaLista = corpo.tirar_da_lista === true && await tirarDaListaSemConexao(env, orgId, Number(corpo.marca_id));
+    return json({ ok: true, perfil: conta.local_titulo || "", saiu_da_lista: saiuDaLista });
   }
   if (resto === "google/verificar" && metodo === "POST") {
     await verificarContasGoogle(env, k, orgId, { forcar: true });

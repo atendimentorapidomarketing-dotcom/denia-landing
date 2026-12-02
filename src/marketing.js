@@ -1,3 +1,4 @@
+import { comNucleo } from "./nucleo.js";
 import { rotasMeta, aoAprovar, tirarDoAr } from "./meta.js";
 import { rotasSocial } from "./social.js";
 import { rotasVoz, falarComVoz, configVoz } from "./voz.js";
@@ -275,6 +276,16 @@ export const extDoMime = m => m === "video/quicktime" ? "mov" : /^video\//.test(
 // Nome de arquivo pensado para busca: serviço + bairro/cidade + marca, sem acentos, com hífens (ex.: conserto-tv-botafogo).
 export function slugSeo(t, max = 70) {
   return String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max).replace(/-+[^-]*$/, m => m.length > 1 && String(t).length > max ? "" : m).replace(/-+$/, "") || "foto";
+}
+// Nome do arquivo para foto/vídeo de um serviço feito: sempre com o serviço e o bairro (ou a cidade), na ordem que o
+// cliente digita no Google. Se o nome da IA não trouxer o bairro, ele é acrescentado; sem nome da IA, monta um.
+export function nomeComServicoEBairro(nomeIA, base) {
+  const servico = slugSeo(base?.servico || "", 40), lugar = slugSeo(base?.bairro || base?.cidade || "", 30);
+  const temServ = servico && servico !== "foto", temLugar = lugar && lugar !== "foto";
+  let nome = nomeIA ? slugSeo(nomeIA) : "";
+  if (!nome || nome === "foto") nome = [temServ ? servico : "", temLugar ? lugar : ""].filter(Boolean).join("-") || slugSeo(nomeIA || "servico");
+  if (temLugar && !`-${nome}-`.includes(`-${lugar}-`)) nome = slugSeo(`${nome} ${lugar}`, 90);
+  return nome;
 }
 export async function nomeUnico(env, orgId, base) {
   const usados = new Set(((await env.DB.prepare("SELECT nome_arquivo FROM plt_mk_midias WHERE org_id=? AND (nome_arquivo=? OR nome_arquivo LIKE ?)").bind(orgId, base, base + "-%").all())?.results || []).map(r => r.nome_arquivo));
@@ -1147,7 +1158,7 @@ Responda em JSON: {"titulo":"","legenda":"","hashtags":"","chamada":"","texto_ar
         const palavrasMarca = ((await env.DB.prepare("SELECT palavra FROM plt_mk_palavras WHERE org_id=? AND marca_id=? LIMIT 8").bind(orgId, marca.id).all().catch(() => null))?.results || []).map(x => x.palavra);
         const r = await legendaDeMidia(env, marca, { imagens: [{ mime, b64: dados }], pedido, canais, formato, tipo: "foto", modoTexto, palavras: palavrasMarca, tipoGoogle: TIPOS_GOOGLE.includes(c.tipo_google) ? c.tipo_google : "auto", hoje: new Date(agora(env) - 3 * 3600000).toISOString().slice(0, 10) });
         if (!r) return json({ erro: "A IA respondeu num formato inesperado. Tente de novo." }, 502);
-        const nomeArq = await nomeUnico(env, orgId, slugSeo(r.nome_arquivo || `${r.titulo || ""} ${marca.cidade || ""}`));
+        const nomeArq = await nomeUnico(env, orgId, c.nome_base && typeof c.nome_base === "object" ? nomeComServicoEBairro(r.nome_arquivo, { servico: txt(c.nome_base.servico, 80), bairro: txt(c.nome_base.bairro, 60), cidade: txt(c.nome_base.cidade, 60) }) : slugSeo(r.nome_arquivo || `${r.titulo || ""} ${marca.cidade || ""}`));
         const md = await env.DB.prepare("INSERT INTO plt_mk_midias(org_id,mime,dados,prompt,criado_ms,marca_id,nome_arquivo,origem,enviado_por,descricao) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id")
           .bind(orgId, mime, dados, "foto enviada", agora(env), marca.id, nomeArq, "foto", autor, txt(r.descricao_foto, 400)).first();
         const textoArte = modoTexto === "nao" ? "" : txt(r.texto_arte, 80);
@@ -1194,7 +1205,7 @@ Responda em JSON: {"titulo":"","legenda":"","hashtags":"","chamada":"","texto_ar
         const r = await legendaDeMidia(env, marca, { imagens: quadros.map(q => ({ mime: "image/jpeg", b64: q })), pedido, canais, formato, tipo: "video", modoTexto: "nao", palavras: palavrasMarca, tipoGoogle: TIPOS_GOOGLE.includes(c.tipo_google) ? c.tipo_google : "auto", hoje: new Date(agora(env) - 3 * 3600000).toISOString().slice(0, 10) });
         if (r) r.descricao = r.descricao_foto;
         if (!r) return json({ erro: "A IA respondeu num formato inesperado. Tente de novo." }, 502);
-        const nomeArq = await nomeUnico(env, orgId, slugSeo(r.nome_arquivo || `${r.titulo || ""} ${marca.cidade || ""}`));
+        const nomeArq = await nomeUnico(env, orgId, c.nome_base && typeof c.nome_base === "object" ? nomeComServicoEBairro(r.nome_arquivo, { servico: txt(c.nome_base.servico, 80), bairro: txt(c.nome_base.bairro, 60), cidade: txt(c.nome_base.cidade, 60) }) : slugSeo(r.nome_arquivo || `${r.titulo || ""} ${marca.cidade || ""}`));
         let capaId = null;
         const q = quadros[Math.min(quadros.length, Math.max(1, Number(r.capa) || 1)) - 1];
         if (q) capaId = (await env.DB.prepare("INSERT INTO plt_mk_midias(org_id,mime,dados,prompt,criado_ms,marca_id,nome_arquivo,origem,enviado_por) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id").bind(orgId, tipoDaImagem(q), q, "capa do vídeo", agora(env), marca.id, nomeArq + "-capa", "capa", autor).first()).id;
@@ -1888,7 +1899,7 @@ export async function apiAssistente(request, env, k, orgId, papel, resto, contex
       if (!msgs.length) return json({ erro: "Escreva ou fale alguma coisa." }, 400);
       await garantir(env);
       const marcasOrg = (await env.DB.prepare("SELECT id, nome FROM plt_mk_marcas WHERE org_id=? AND ativa=1 ORDER BY nome").bind(orgId).all())?.results || [];
-      const r = await iaJSONConversa(env, `Você é a DENIA, a superinteligência da plataforma DENIA, conversando com a equipe da empresa "${contexto.empresa}" dentro do painel (não com clientes). O perfil de quem fala é ${papel}.
+      const r = await iaJSONConversa(env, comNucleo(`Você é a DENIA, a superinteligência da plataforma DENIA, conversando com a equipe da empresa "${contexto.empresa}" dentro do painel (não com clientes). O perfil de quem fala é ${papel}.
 Seja uma colega brilhante: direta, calorosa, prática, com linguagem impecável. ${falaEm} A resposta normalmente é falada em voz: frases curtas e naturais (até 5), sem listas longas, sem símbolos, sem markdown.
 Você responde sobre tudo do painel usando os DADOS DO PAINEL: WhatsApp (conversas, atendimentos, profissionais), treinamento da IA, aprendizados, marcas e perfis de Instagram, Facebook e Google, posts e aprovações. Nunca invente números, conversas, clientes ou resultados que não estão nos dados.
 ${ESPECIALISTA_DIGITAL}
@@ -1920,7 +1931,7 @@ LOCAÇÃO POR TEMPORADA (imóveis no Airbnb, Booking e Vrbo) — use o nome do i
 Regras: só inclua uma ação quando o pedido for claro; se faltar algo essencial (por exemplo a marca, havendo mais de uma), pergunte em vez de agir. Marcas existentes: ${marcasOrg.map(m => m.nome).join(", ") || "nenhuma cadastrada"}. Na "resposta", diga em poucas palavras o que você está fazendo (no futuro imediato: "Vou criar..."), porque o resultado aparece logo depois.
 Responda SEMPRE em JSON: {"resposta":"texto para falar","acoes":[]}
 DADOS DO PAINEL (agora):
-${contexto.dados}`, msgs, 1600);
+${contexto.dados}`), msgs, 1600);
       const acoes = (Array.isArray(r?.acoes) ? r.acoes : []).slice(0, 4);
       // Modo assistido: a tela executa cada ação à vista (menus abrindo, campos sendo preenchidos), com pausa e parada.
       if (l.corpo.assistido) {
@@ -1945,7 +1956,7 @@ ${contexto.dados}`, msgs, 1600);
       await garantir(env);
       const marcasOrg = (await env.DB.prepare("SELECT id, nome FROM plt_mk_marcas WHERE org_id=? AND ativa=1 ORDER BY nome").bind(orgId).all())?.results || [];
       const modelo = String(env.OPENAI_REALTIME_MODEL || "gpt-realtime").trim();
-      const instructions = `Você é a DENIA, a superinteligência da plataforma DENIA, numa conversa de VOZ AO VIVO com a equipe da empresa "${contexto.empresa}" (não com clientes). O perfil de quem fala é ${papel}.
+      const instructions = comNucleo(`Você é a DENIA, a superinteligência da plataforma DENIA, numa conversa de VOZ AO VIVO com a equipe da empresa "${contexto.empresa}" (não com clientes). O perfil de quem fala é ${papel}.
 Fale como uma colega brilhante ao telefone: natural, calorosa e direta. ${falaEm} frases curtas; nada de listas, símbolos ou markdown. Se for interrompida, pare e escute.
 Use os DADOS DO PAINEL para responder sobre conversas do WhatsApp, atendimentos, profissionais, treinamento, aprendizados, marcas e perfis de Instagram, Facebook e Google, posts e aprovações. Nunca invente números ou fatos que não estão nos dados; se precisar de dados mais novos, use a ferramenta dados_do_painel.
 ${ESPECIALISTA_DIGITAL}
@@ -1957,7 +1968,7 @@ Treinamento: prefira acrescentar; substituir só se pedirem para trocar tudo daq
 Publicar: com a marca conectada (Contas conectadas → Conectar Instagram e Facebook), os posts aprovados saem sozinhos no horário marcado e publicar_post publica na hora. Sem conexão, o post fica aprovado. No Google Meu Negócio é igual: com a marca conectada (Contas conectadas → Conectar Google) os posts saem no perfil e as respostas às avaliações são publicadas direto no Google. Diga isso com honestidade.
 Marcas existentes: ${marcasOrg.map(m => m.nome).join(", ") || "nenhuma cadastrada"}.
 DADOS DO PAINEL (no início da conversa):
-${contexto.dados}`;
+${contexto.dados}`);
       const marca = { type: "string", description: "Nome da marca" };
       const imovelP = { type: "string", description: "Nome do imóvel de temporada" }, dataP = { type: "string", description: "AAAA-MM-DD" };
       const canais = { type: "array", items: { type: "string", enum: ["instagram", "facebook", "google"] } };

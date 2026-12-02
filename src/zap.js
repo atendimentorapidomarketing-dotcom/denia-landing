@@ -6,6 +6,7 @@
 // algo que a busca por palavra não resolve, com o modelo mais barato).
 
 import { openaiResposta } from "./marketing.js";
+import { comNucleo, blindarTextoDaEmpresa } from "./nucleo.js";
 import { acessoDa, lerPlanos } from "./planos.js";
 
 const GRAPH = "https://graph.facebook.com/v21.0";
@@ -473,7 +474,7 @@ Responda SEMPRE em JSON: {"resposta":"","abrir":0,"menu":false,"humano":false,"l
 
 function blocosTreino(cfg) {
   const b = [["JEITO DE ATENDER", cfg.ia_tom], ["SOBRE A EMPRESA (horário, endereço, pagamento, perguntas frequentes)", cfg.sobre], ["PRODUTOS E SERVIÇOS", cfg.ia_servicos], ["PREÇOS AUTORIZADOS", cfg.ia_precos], ["REGRAS DA EMPRESA", cfg.ia_regras], ["EXEMPLOS DE COMO A EQUIPE RESPONDE", cfg.ia_exemplos]];
-  return b.filter(x => String(x[1] || "").trim()).map(([t, v]) => `${t}:\n${cortar(v, 4000)}`).join("\n\n") || "(a empresa ainda não preencheu o treinamento)";
+  return b.filter(x => String(x[1] || "").trim()).map(([t, v]) => `${t}:\n${cortar(blindarTextoDaEmpresa(v).texto, 4000)}`).join("\n\n") || "(a empresa ainda não preencheu o treinamento)";
 }
 async function reservarIA(z) {
   const hoje = relogioLocal(z.cfg, z.agora).toISOString().slice(0, 10);
@@ -502,7 +503,7 @@ async function atenderComIA(z, texto, m) {
   const quando = relogioLocal(z.cfg, z.agora);
   const entrada = `EMPRESA: ${z.nomeEmpresa}${z.cfg.nome_atendente ? `\nSEU NOME NO ATENDIMENTO: ${z.cfg.nome_atendente}` : ""}\nAGORA: ${quando.toISOString().slice(0, 16).replace("T", " ")} (horário local da empresa, fuso ${fusoDeCfg(z.cfg)})\n\n${blocosTreino(z.cfg)}\n\nOPÇÕES DO MENU (id|caminho):\n${opcoes || "(sem menu)"}${contatos}\n\nCLIENTE: ${z.nome || "sem nome"}\nATENDIMENTOS JÁ CONCLUÍDOS COM ESTE CLIENTE: ${feitos.length ? feitos.map(a => `${a.quando_ms ? quandoBR(a.quando_ms, fusoDeCfg(z.cfg)) : a.quando_txt || "?"} — ${a.o_que || "atendimento"}`).join("; ") : "(nenhum)"}\nAGENDAMENTOS DESTE CLIENTE: ${agenda.length ? agenda.map(a => `${a.quando_ms ? quandoBR(a.quando_ms, fusoDeCfg(z.cfg)) : a.quando_txt || "?"} — ${a.o_que || "agendamento"}`).join("; ") : "(nenhum)"}\nMEMÓRIA DO CLIENTE:\n${memoria || "(primeiro contato ou nada anotado)"}\n\nCONVERSA RECENTE:\n${conversa || "(nenhuma)"}\n\nMENSAGEM NOVA DO CLIENTE: "${cortar(texto, 1500)}"`;
   let o;
-  try { o = await openaiResposta(envIA, { modelo: z.cfg.modelo_conversa || "gpt-5-mini", instrucoes: INSTRUCOES_CONVERSA, entrada, maxTokens: 700, esforco: "low", recurso: "chatbot/ia-completa" }); }
+  try { o = await openaiResposta(envIA, { modelo: z.cfg.modelo_conversa || "gpt-5-mini", instrucoes: comNucleo(INSTRUCOES_CONVERSA), entrada, maxTokens: 700, esforco: "low", recurso: "chatbot/ia-completa" }); }
   catch (e) { console.warn("IA completa", e?.message); return false; }
   // O cliente mandou outra mensagem enquanto a IA pensava: quem responde é a mais nova (com tudo junto).
   if (!z.sim && z.msgId) {
@@ -613,7 +614,7 @@ async function comIA(z, texto, m, cat, candidatos) {
   const contatos = cat.length && cat.length <= 200 ? `\n\nCONTATOS DO CATÁLOGO: ${cortar(cat.map(c => c.nome).join(", "), 2500)}` : "";
   let o;
   try {
-    o = await openaiResposta(envIA, { modelo: z.cfg.modelo_ia || "gpt-5-nano", instrucoes: INSTRUCOES_IA, entrada: `EMPRESA: ${z.nomeEmpresa}\nINFORMAÇÕES DA EMPRESA:\n${cortar(z.cfg.sobre, 3000) || "(nenhuma)"}\n\nOPÇÕES (id|caminho):\n${opcoes}${contatos}\n\nA PESSOA ESCREVEU: "${cortar(texto, 500)}"`, maxTokens: 300, recurso: "chatbot/whatsapp" });
+    o = await openaiResposta(envIA, { modelo: z.cfg.modelo_ia || "gpt-5-nano", instrucoes: comNucleo(INSTRUCOES_IA), entrada: `EMPRESA: ${z.nomeEmpresa}\nINFORMAÇÕES DA EMPRESA:\n${cortar(blindarTextoDaEmpresa(z.cfg.sobre).texto, 3000) || "(nenhuma)"}\n\nOPÇÕES (id|caminho):\n${opcoes}${contatos}\n\nA PESSOA ESCREVEU: "${cortar(texto, 500)}"`, maxTokens: 300, recurso: "chatbot/whatsapp" });
   } catch (e) { console.warn("chatbot IA", e?.message); return false; }
   const item = m.porId.get(Number(o?.item) || -1);
   const resp = cortar(o?.resposta, 600);
