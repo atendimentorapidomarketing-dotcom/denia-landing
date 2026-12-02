@@ -1681,3 +1681,41 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .marca-cartao .lista-saude li { flex-wrap: wrap; align-items: flex-start; }
 .marca-cartao .lista-saude li > span:first-child { flex: 1 1 170px; min-width: 0; }
 .marca-cartao .lista-saude li > .acoes { flex: 0 1 auto; justify-content: flex-start; }
+
+/* Reunião por vídeo com a DENIA */
+.reuniao-palco { position: relative; aspect-ratio: 16 / 9; max-height: calc(100vh - 230px); min-height: 340px; width: 100%; border-radius: 24px; overflow: hidden; background: #0b1020; box-shadow: 0 30px 70px -30px rgba(15, 23, 42, .6); display: grid; place-items: end center; }
+.reuniao-fundo { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 30%, rgba(99, 102, 241, .35), transparent 60%), radial-gradient(ellipse at 15% 90%, rgba(34, 211, 238, .22), transparent 55%), linear-gradient(160deg, #1e1b4b, #0b1020 60%, #062a35); }
+.reuniao-fundo::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, rgba(255,255,255,.025) 0 1px, transparent 1px 90px); }
+.rosto-denia { position: relative; height: 94%; aspect-ratio: 400 / 460; filter: drop-shadow(0 24px 40px rgba(0, 0, 0, .45)); }
+.rosto-svg { width: 100%; height: 100%; display: block; }
+.reuniao-nome { position: absolute; left: 18px; bottom: 16px; display: flex; flex-direction: column; padding: 8px 14px; border-radius: 12px; background: rgba(2, 6, 23, .62); color: #f8fafc; backdrop-filter: blur(6px); }
+.reuniao-nome strong { font-size: 15px; letter-spacing: .04em; }
+.reuniao-nome span { font-size: 12px; color: #a5f3fc; }
+.reuniao-tempo { position: absolute; left: 18px; top: 16px; padding: 4px 10px; border-radius: 999px; background: rgba(2, 6, 23, .55); color: #e2e8f0; font: 600 13px/1.4 Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.reuniao-palco.ligada .reuniao-tempo::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .25); vertical-align: 1px; }
+.reuniao-estado { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 14px; border-radius: 999px; background: rgba(2, 6, 23, .55); color: #e2e8f0; font-size: 13px; }
+.reuniao-legenda { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); width: min(70%, 720px); margin: 0; padding: 10px 16px; border-radius: 14px; background: rgba(2, 6, 23, .72); color: #fff; font-size: 16px; line-height: 1.45; text-align: center; }
+.reuniao-eu { position: absolute; right: 16px; bottom: 16px; width: clamp(120px, 22%, 240px); aspect-ratio: 4 / 3; border-radius: 14px; overflow: hidden; background: #111827; border: 2px solid rgba(255, 255, 255, .18); display: grid; place-items: center; }
+.reuniao-eu video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.reuniao-sem-camera { color: #94a3b8; font-size: 14px; }
+.reuniao-iniciar { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 14px 28px; font-size: 16px; }
+.reuniao-palco:not(.ligada) .rosto-denia { opacity: .82; }
+.reuniao-controles { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin: 14px 0 18px; }
+.reuniao-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px; border: 1px solid var(--borda-forte); background: var(--superficie); color: inherit; font: 600 14px/1 Inter, system-ui, sans-serif; cursor: pointer; }
+.reuniao-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.reuniao-btn.desligado { background: #7f1d1d; color: #fff; border-color: #7f1d1d; }
+.reuniao-btn.perigo { background: #dc2626; color: #fff; border-color: #dc2626; }
+.reuniao-info ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }
+@media (max-width: 700px) {
+  .reuniao-palco { aspect-ratio: 3 / 4; max-height: none; }
+  .reuniao-eu { width: 34%; bottom: 84px; }
+  .reuniao-legenda { width: 92%; font-size: 14px; }
+  .reuniao-btn span { display: none; }
+}
+.app .rosto-svg { fill: none; stroke: none; }
+.reuniao-controles[hidden], .reuniao-iniciar[hidden], .reuniao-legenda[hidden], .reuniao-estado[hidden] { display: none; }
+.reuniao-iniciar { top: auto; bottom: 26px; transform: translateX(-50%); }
+@media (max-width: 700px) {
+  .reuniao-eu { top: 14px; right: 14px; bottom: auto; width: 30%; }
+  .reuniao-iniciar { bottom: 78px; }
+}

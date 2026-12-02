@@ -27,7 +27,7 @@ import { retornoGoogle, sincronizarGooglePendentes, vigiarPerfis, enviarRelatori
 import { comOrgUso, comRecurso, descarregarUso } from "./uso.js";
 import { DDL_TEMPORADA, ALTERS_TEMPORADA, rotasTemporada, icalPublico, webhookChannex, sincronizarTemporada, desligarInadimplentes, lembrarEstoque, limpezaPublica, avaliacoesDoCron } from "./temporada.js";
 import { openaiBruto } from "./marketing.js";
-import { traduzirPendentes, traducoesDoIdioma, progressoDaTraducao } from "./traducao.js";
+import { traduzirPendentes, traducoesDoIdioma, progressoDaTraducao, traduzirAgora } from "./traducao.js";
 import { rotasFinanceiro, financeiroDoCron } from "./financeiro.js";
 import { rotasApresentacao } from "./apresentacao.js";
 import { rotasAdmin, adminDoCron, icalAdmin, consolidadoAdmin, agendaGeral, agendaEmTexto } from "./administracao.js";
@@ -43,7 +43,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.58.0";
+const VERSAO = "3.59.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -1462,6 +1462,11 @@ async function apiAdminOrgs(request, env, sessao, resto) {
 async function api(request, env, caminho, ctx) {
   const metodo = request.method;
   // Traduções da interface feitas pela IA (completam os dicionários fixos). Só textos do catálogo.
+  if (caminho.startsWith("/api/i18n/") && metodo === "POST") {
+    const { corpo } = await lerCorpo(request, 80000);
+    const d = await traduzirAgora(env, { openai: openaiBruto, idioma: caminho.slice("/api/i18n/".length), textos: corpo?.textos });
+    return d ? json(d) : json({ erro: "Idioma não encontrado." }, 404);
+  }
   if (caminho.startsWith("/api/i18n/") && metodo === "GET") {
     const idioma = caminho.slice("/api/i18n/".length);
     if (idioma === "progresso") return json(await progressoDaTraducao(env));
@@ -1713,7 +1718,7 @@ function comSeguranca(resposta, request) {
   h.set("x-content-type-options", "nosniff");
   h.set("x-frame-options", "DENY");
   h.set("referrer-policy", "strict-origin-when-cross-origin");
-  h.set("permissions-policy", "camera=(), microphone=(self), geolocation=(), payment=()");
+  h.set("permissions-policy", "camera=(self), microphone=(self), geolocation=(), payment=()");
   h.set("cross-origin-opener-policy", "same-origin-allow-popups"); // a janela do Facebook (cadastro do WhatsApp) precisa responder à página
   const caminho = new URL(request.url).pathname;
   // Páginas, scripts, estilos e dicionários: o navegador sempre confere se há versão nova (resposta rápida 304 quando não há).

@@ -742,6 +742,16 @@ test("Voz ao vivo — chave temporária com ferramentas, pesquisa na internet, e
   assert.deepEqual(sessao.tools.map(t => t.name), ["criar_semana", "criar_post", "aprovar_posts", "publicar_post", "treinar", "pausar_ia", "google_resumo", "atualizar_google", "responder_avaliacoes", "relatorio_google", "pesquisar_web", "tp_resumo", "tp_precos", "tp_disponibilidade", "tp_config", "tp_estoque", "tp_nota", "tp_cotacao", "tp_mercado", "adm_compromisso", "adm_tarefa", "adm_agenda", "dados_do_painel"]);
   assert.match(sessao.instructions, /Clínica Sol/);
   assert.match(sessao.instructions, /IA do WhatsApp/);
+  assert.doesNotMatch(sessao.instructions, /REUNIÃO POR VÍDEO/, "a voz comum não vira reunião");
+  // Reunião por vídeo: mesma sessão, com o modo reunião, a voz da OpenAI (o rosto mexe a boca com ela) e ainda IA.
+  const rv = await p.req("/api/orgs/1/assistente/ao-vivo", { metodo: "POST", quem: "admin", corpo: { video: true } });
+  assert.equal(rv.dados.video, true);
+  assert.equal(rv.dados.minha_voz, false);
+  assert.match(sessao.instructions, /REUNIÃO POR VÍDEO/);
+  assert.match(sessao.instructions, /nunca comente aparência física/);
+  const { NUCLEO_DENIA } = await import("../src/nucleo.js");
+  assert.ok(sessao.instructions.endsWith(NUCLEO_DENIA), "o núcleo continua por último, valendo acima de tudo");
+  assert.ok(!sessao.output_modalities, "na reunião a resposta é falada (áudio)");
   const busca = await p.req("/api/orgs/1/assistente/pesquisar", { metodo: "POST", quem: "admin", corpo: { pergunta: "tendências" } });
   assert.match(busca.dados.resultado, /vídeos curtos/);
   const prep = await p.req("/api/orgs/1/assistente/preparar", { metodo: "POST", quem: "admin", corpo: { acao: { tipo: "criar_post", marca: "clinica", tema: "clareamento" } } });

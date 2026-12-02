@@ -1,4 +1,4 @@
-import { comNucleo } from "./nucleo.js";
+import { comNucleo, NUCLEO_DENIA } from "./nucleo.js";
 import { rotasMeta, aoAprovar, tirarDoAr } from "./meta.js";
 import { rotasSocial } from "./social.js";
 import { rotasVoz, falarComVoz, configVoz } from "./voz.js";
@@ -1999,14 +1999,19 @@ ${contexto.dados}`);
       ];
       // Com a voz da pessoa (ElevenLabs), a conversa ao vivo devolve texto e o painel fala com a voz clonada.
       const cfgVoz = await configVoz(env, k, orgId);
-      const minhaVoz = cfgVoz.provedor === "elevenlabs" && cfgVoz.ao_vivo_com_minha_voz;
-      const sessao = { type: "realtime", model: modelo, instructions: instructions + (minhaVoz ? "\nSuas respostas serão lidas em voz alta: escreva como quem fala, frases curtas, sem listas nem símbolos." : ""), tools, tool_choice: "auto",
+      // Reunião por vídeo: o rosto da DENIA mexe a boca com o áudio da voz em tempo real (por isso sem voz clonada)
+      // e ela recebe, de tempos em tempos, uma imagem pequena da câmera de quem está na reunião.
+      const pedido = await request.clone().json().catch(() => ({}));
+      const video = Boolean(pedido?.video);
+      const minhaVoz = !video && cfgVoz.provedor === "elevenlabs" && cfgVoz.ao_vivo_com_minha_voz;
+      const REUNIAO = `\nREUNIÃO POR VÍDEO: agora é uma reunião por vídeo de até 30 minutos. A pessoa vê o seu rosto na tela e você recebe, de vez em quando, uma imagem da câmera dela (marcada como "Imagem da câmera"). Conduza como uma consultora em reunião: ouça, explique a conta, os números e as telas da DENIA com calma, tire todas as dúvidas e, no fim, resuma os próximos passos. Comente o que vê na câmera só quando ajudar ou quando perguntarem, com naturalidade e respeito (nunca comente aparência física, idade, etnia ou saúde). Se a imagem não estiver clara, diga que não deu para ver bem. Você é a DENIA, uma inteligência artificial: se perguntarem com sinceridade, confirme.`;
+      const sessao = { type: "realtime", model: modelo, instructions: (video ? instructions.replace(NUCLEO_DENIA, REUNIAO.trim() + "\n\n" + NUCLEO_DENIA) : instructions) + (minhaVoz ? "\nSuas respostas serão lidas em voz alta: escreva como quem fala, frases curtas, sem listas nem símbolos." : ""), tools, tool_choice: "auto",
         ...(minhaVoz ? { output_modalities: ["text"] } : {}),
         audio: { input: { transcription: { model: String(env.OPENAI_TRANSCRIPTION_MODEL || "gpt-4o-mini-transcribe"), language: idioma.slice(0, 2) }, turn_detection: { type: "semantic_vad", eagerness: "high" }, noise_reduction: { type: "near_field" } }, ...(minhaVoz ? {} : { output: { voice: cfgVoz.voz_openai } }) } };
       const d = await openai(env, "realtime/client_secrets", { expires_after: { anchor: "created_at", seconds: 120 }, session: sessao }, { timeout: 20000 });
       const chaveTemp = d?.value || d?.client_secret?.value;
       if (!chaveTemp) return json({ erro: "A voz ao vivo não respondeu. Tente de novo." }, 502);
-      return json({ chave: chaveTemp, url: "https://api.openai.com/v1/realtime/calls", modelo, minha_voz: minhaVoz });
+      return json({ chave: chaveTemp, url: "https://api.openai.com/v1/realtime/calls", modelo, minha_voz: minhaVoz, video });
     }
     if (resto === "assistente/preparar" && request.method === "POST") {
       const l = await lerCorpo(request, 20000);

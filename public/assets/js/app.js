@@ -267,6 +267,7 @@
   const ROTAS = {
     painel: { titulo: "Painel", render: paginaPainel },
     denia: { titulo: "DENIA por voz", render: paginaDenia },
+    reuniao: { titulo: "Reunião por vídeo com a DENIA", render: paginaReuniao },
     problemas: { titulo: "Avisos e problemas", render: paginaProblemas },
     impacto: { titulo: "DENIA Impact", render: paginaImpacto },
     relatorios: { titulo: "Relatórios", render: paginaRelatorios },
@@ -3791,7 +3792,7 @@ Botão só com texto = resposta.` })),
   // ----- Plano e pagamento: teste grátis, planos (mensal/anual), assinatura (Pix, boleto, cartão) e histórico.
   const RECURSO_DA_ROTA = {
     rotina: null, ajuda: null, financeiro: null, admin: null, apresentacao: null, conversas: "ia_completa", atendimentos: "ia_completa", profissionais: "ia_completa", treinamento: "ia_completa", aprendizados: "ia_completa", clientes: "ia_completa", whatsapp: "ia_completa", guia: "ia_completa",
-    chatbot: "chatbot", temporada: "temporada", estudio: "marketing", midias: "marketing", calendario: "marketing", aprovacoes: "marketing", marcas: "marketing", instagram: "marketing", facebook: "marketing", google: "marketing", social: "marketing", denia: "voz"
+    chatbot: "chatbot", temporada: "temporada", estudio: "marketing", midias: "marketing", calendario: "marketing", aprovacoes: "marketing", marcas: "marketing", instagram: "marketing", facebook: "marketing", google: "marketing", social: "marketing", denia: "voz", reuniao: "voz"
   };
   window.DENIA_RECURSOS = window.DENIA_RECURSOS || { chatbot: "Chatbot do WhatsApp com botões e listas", chatbot_ia: "IA no chatbot", ia_completa: "IA completa de atendimento (atende como uma pessoa, com memória)", marketing: "Instagram, Facebook e Google: posts, artes, comentários e avaliações", voz: "DENIA por voz, ao vivo", multiempresa: "Várias empresas, marcas e unidades", temporada: "Locação por temporada" };
   const ROTAS_LIVRES = ["impacto", "plano", "conta", "equipe", "auditoria", "empresas", "contatos", "painel", "integracoes", "consumo", "problemas", "relatorios", "rotina", "ajuda", "financeiro", "admin", "apresentacao", "os", "dre"];
@@ -10098,7 +10099,7 @@ Botão só com texto = resposta.` })),
     assistente.msgs.push({ papel: "usuario", texto });
     mostrarMsg("usuario", texto);
     estadoAssistente("Pensando…");
-    const naPaginaVoz = Boolean($("voz-pagina"));
+    const naPaginaVoz = Boolean($("voz-pagina")), paginaVozAntes = location.hash;
     let plano = [];
     try {
       const r = await api(`/api/orgs/${estado.org.id}/assistente/conversa`, { metodo: "POST", corpo: { mensagens: assistente.msgs.filter(m => m.papel === "usuario" || m.papel === "denia").slice(-20), assistido: true } });
@@ -10112,7 +10113,7 @@ Botão só com texto = resposta.` })),
         const feitos = resultados.filter(x => x.ok).map(x => x.resumo), falhas = resultados.filter(x => !x.ok).map(x => x.resumo);
         const final = [feitos.length ? "Pronto. " + feitos.join(" ") : "", falhas.length ? "Não consegui: " + falhas.join(" ") : ""].filter(Boolean).join(" ");
         if (final) { assistente.msgs.push({ papel: "denia", texto: final }); if (querVoz() || origemVoz) await falar(final); }
-        if (naPaginaVoz && !$("voz-pagina")) location.hash = "#/denia";
+        if (naPaginaVoz && !$("voz-pagina")) location.hash = paginaVozAntes;
       } else await fala;
     } catch (e) { mostrarErro(e); assistente.continua = false; marcarContinua(); }
     finally { estadoAssistente(); }
@@ -10221,8 +10222,9 @@ Botão só com texto = resposta.` })),
     const topo = $("falar-denia");
     if (topo) { topo.classList.toggle("ativo", ligado); const sp = topo.querySelector("span"); if (sp) sp.textContent = ligado ? "Encerrar conversa" : "Falar com a DENIA"; }
   }
-  async function alternarAoVivo() {
+  async function alternarAoVivo(op) {
     if (aoVivo.ativo || aoVivo.conectando || assistente.continua) { pararAoVivo(); return; }
+    aoVivo.video = Boolean(op && op.video);
     if (!estado.org) return;
     if (!window.RTCPeerConnection || !navigator.mediaDevices) { iniciarMaosLivres(); return; }
     pararFala();
@@ -10231,21 +10233,22 @@ Botão só com texto = resposta.` })),
       const fluxo = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
         .catch(() => { throw new Error("Permita o uso do microfone para conversar com a DENIA (no cadeado ao lado do endereço do site)."); });
       aoVivo.fluxo = fluxo;
-      const s = await api(`/api/orgs/${estado.org.id}/assistente/ao-vivo`, { metodo: "POST", corpo: {} });
+      const s = await api(`/api/orgs/${estado.org.id}/assistente/ao-vivo`, { metodo: "POST", corpo: aoVivo.video ? { video: true } : {} });
       aoVivo.modelo = s.modelo || "";
       aoVivo.minhaVoz = Boolean(s.minha_voz); // a conversa ao vivo devolve texto e o painel fala com a voz da pessoa
       if (!aoVivo.conectando) { fluxo.getTracks().forEach(t => t.stop()); return; }
       const pc = new RTCPeerConnection();
       aoVivo.pc = pc;
       const audio = new Audio(); audio.autoplay = true; aoVivo.audio = audio;
-      pc.ontrack = e => { audio.srcObject = e.streams[0]; };
+      pc.ontrack = e => { audio.srcObject = e.streams[0]; if (aoVivo.video) reuniao.ouvirDenia(e.streams[0]); };
       pc.addTrack(fluxo.getTracks()[0], fluxo);
       const dc = pc.createDataChannel("oai-events");
       aoVivo.dc = dc;
       dc.onmessage = e => { try { eventoAoVivo(JSON.parse(e.data)); } catch { /* evento desconhecido */ } };
       dc.onopen = () => {
         // A DENIA começa cumprimentando, como numa ligação.
-        enviarAoVivo({ type: "response.create", response: { instructions: "Cumprimente em uma frase curta e pergunte como pode ajudar." } });
+        enviarAoVivo({ type: "response.create", response: { instructions: aoVivo.video ? "Você acabou de entrar na reunião por vídeo. Cumprimente com naturalidade, em uma ou duas frases curtas, e pergunte sobre o que a pessoa quer conversar hoje." : "Cumprimente em uma frase curta e pergunte como pode ajudar." } });
+        if (aoVivo.video) setTimeout(() => reuniao.enviarQuadro(false), 400);
       };
       pc.onconnectionstatechange = () => { if (["failed", "closed", "disconnected"].includes(pc.connectionState) && aoVivo.ativo) { mostrarMsg("erro", "A conversa ao vivo caiu. Toque no microfone para voltar."); pararAoVivo(); } };
       const oferta = await pc.createOffer();
@@ -10259,6 +10262,7 @@ Botão só com texto = resposta.` })),
       const semChave = e && e.dados && e.dados.codigo === "SEM_OPENAI";
       pararAoVivo();
       if (semChave) { mostrarErro(e); return; }
+      if (op && op.video) { reuniao.falhou(e && e.message ? e.message : "Não consegui entrar na reunião."); return; }
       // Sem a voz em tempo real, conversa mãos livres: ouve, envia sozinho no silêncio e responde falando.
       mostrarMsg("erro", (e && e.message ? e.message + " " : "") + "Vou conversar no modo mãos livres: fale normalmente, eu envio sozinha quando você parar de falar.");
       iniciarMaosLivres();
@@ -10272,6 +10276,8 @@ Botão só com texto = resposta.` })),
     if (aoVivo.audio) { aoVivo.audio.srcObject = null; }
     aoVivo.pc = aoVivo.dc = aoVivo.fluxo = aoVivo.audio = null;
     if (assistente.continua) { assistente.continua = false; if (assistente.gravador && assistente.gravador.state === "recording") assistente.gravador.stop(); }
+    if (aoVivo.video) reuniao.encerrou();
+    aoVivo.video = false;
     marcarAoVivo(); estadoAssistente();
   }
   function iniciarMaosLivres() {
@@ -10292,6 +10298,7 @@ Botão só com texto = resposta.` })),
     if (aoVivo.minhaVoz && (t === "response.output_text.done" || t === "response.text.done") && ev.text) {
       assistente.msgs.push({ papel: "denia", texto: ev.text }); mostrarMsg("denia", ev.text); falar(ev.text, true); return;
     }
+    if (aoVivo.video) reuniao.evento(ev);
     if (t === "input_audio_buffer.speech_stopped") { estadoAssistente("Pensando…"); return; }
     if (t === "output_audio_buffer.started") { estadoAssistente("Falando… (pode interromper)"); return; }
     if (t === "response.done" && ev.response && ev.response.usage) mk("uso/realtime", { metodo: "POST", corpo: { usage: ev.response.usage, modelo: aoVivo.modelo || "" } }).catch(() => {});
@@ -10319,10 +10326,10 @@ Botão só com texto = resposta.` })),
         saida = await api(`/api/orgs/${estado.org.id}/assistente/contexto`, { metodo: "POST", corpo: {} });
       } else {
         const prep = await api(`/api/orgs/${estado.org.id}/assistente/preparar`, { metodo: "POST", corpo: { acao: { tipo: ev.name, ...args } } });
-        const naPaginaVoz = Boolean($("voz-pagina"));
+        const naPaginaVoz = Boolean($("voz-pagina")), paginaVozAntes = location.hash;
         const [r] = await executarPlano([prep]);
         saida = r || { ok: false, resumo: "Não consegui." };
-        if (naPaginaVoz && !$("voz-pagina")) setTimeout(() => { location.hash = "#/denia"; }, 1800);
+        if (naPaginaVoz && !$("voz-pagina")) setTimeout(() => { location.hash = paginaVozAntes; }, 1800);
       }
     } catch (e) { saida = { ok: false, erro: e.message }; }
     enviarAoVivo({ type: "conversation.item.create", item: { type: "function_call_output", call_id: ev.call_id, output: JSON.stringify(saida).slice(0, 12000) } });
@@ -10707,6 +10714,245 @@ Botão só com texto = resposta.` })),
     estadoAssistente(aoVivo.ativo ? "Ao vivo — pode falar" : "");
     cartaoVoz().then(c => { if (vivo()) el.appendChild(c); });
     // A conversa ao vivo continua em qualquer tela: o painel flutuante mostra o que é dito.
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reunião por vídeo com a DENIA: o rosto dela é desenhado e animado no próprio aparelho (sem custo), mexe a
+  // boca com o som da voz em tempo real, pisca, olha e reage. Ela recebe de vez em quando uma imagem pequena
+  // da câmera de quem está na reunião (só depois de a pessoa falar, no máximo a cada 10 s, para gastar pouco).
+  // ---------------------------------------------------------------------------
+
+  const ROSTO_DENIA = `<svg class="rosto-svg" viewBox="0 0 400 460" role="img" aria-label="DENIA">
+  <defs>
+    <radialGradient id="rd-pele" cx="50%" cy="40%" r="62%"><stop offset="0" stop-color="#f6d3b8"/><stop offset=".7" stop-color="#e8b593"/><stop offset="1" stop-color="#cf9272"/></radialGradient>
+    <linearGradient id="rd-cabelo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b2418"/><stop offset="1" stop-color="#20130c"/></linearGradient>
+    <linearGradient id="rd-blazer" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#312e81"/><stop offset="1" stop-color="#0f172a"/></linearGradient>
+    <radialGradient id="rd-iris" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#8a5a3c"/><stop offset=".75" stop-color="#4a2c1c"/><stop offset="1" stop-color="#2a170d"/></radialGradient>
+    <linearGradient id="rd-labio" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c8687a"/><stop offset="1" stop-color="#a94c5f"/></linearGradient>
+    <clipPath id="rd-olho-e"><ellipse cx="155" cy="222" rx="24" ry="14"/></clipPath>
+    <clipPath id="rd-olho-d"><ellipse cx="245" cy="222" rx="24" ry="14"/></clipPath>
+    <clipPath id="rd-boca"><path class="rd-boca-abertura"/></clipPath>
+  </defs>
+  <g class="rd-corpo">
+    <path d="M70 460c8-70 52-108 130-112 78 4 122 42 130 112z" fill="url(#rd-blazer)"/>
+    <path d="M168 352l32 52 32-52-14-8h-36z" fill="#e2e8f0"/>
+    <path d="M174 330h52v28c-8 12-44 12-52 0z" fill="#d8a283"/>
+    <path d="M168 352l-22 10 54 98 0-56zM232 352l22 10-54 98 0-56z" fill="#1e1b4b" opacity=".85"/>
+    <circle cx="200" cy="372" r="4" fill="#22d3ee"/>
+  </g>
+  <g class="rd-cabeca">
+    <path d="M92 236c-12-104 40-170 108-170s124 62 112 170c-2 50-8 96-22 118 4-60-4-96-12-120l-156 0c-8 24-16 60-12 120-14-22-18-68-18-118z" fill="url(#rd-cabelo)"/>
+    <ellipse cx="110" cy="236" rx="13" ry="22" fill="#dba184"/><ellipse cx="290" cy="236" rx="13" ry="22" fill="#dba184"/>
+    <circle cx="110" cy="262" r="4" fill="#e2e8f0"/><circle cx="290" cy="262" r="4" fill="#e2e8f0"/>
+    <path d="M114 210c0-78 38-120 86-120s86 42 86 120c0 70-34 124-86 130-52-6-86-60-86-130z" fill="url(#rd-pele)"/>
+    <ellipse cx="146" cy="268" rx="20" ry="11" fill="#e88f86" opacity=".22"/><ellipse cx="254" cy="268" rx="20" ry="11" fill="#e88f86" opacity=".22"/>
+    <g class="rd-sobrancelhas" fill="none" stroke="#2f1c12" stroke-width="6" stroke-linecap="round">
+      <path class="rd-sob-e" d="M130 196q24-14 48-4"/><path class="rd-sob-d" d="M222 192q24-10 48 4"/>
+    </g>
+    <g clip-path="url(#rd-olho-e)"><ellipse cx="155" cy="222" rx="24" ry="14" fill="#fbfbfb"/><g class="rd-iris"><circle cx="155" cy="222" r="10.5" fill="url(#rd-iris)"/><circle cx="155" cy="222" r="4.6" fill="#120a06"/><circle cx="159" cy="218" r="2.6" fill="#fff"/></g><rect class="rd-palpebra" x="128" y="190" width="54" height="18" fill="#e4ab8a"/></g>
+    <g clip-path="url(#rd-olho-d)"><ellipse cx="245" cy="222" rx="24" ry="14" fill="#fbfbfb"/><g class="rd-iris"><circle cx="245" cy="222" r="10.5" fill="url(#rd-iris)"/><circle cx="245" cy="222" r="4.6" fill="#120a06"/><circle cx="249" cy="218" r="2.6" fill="#fff"/></g><rect class="rd-palpebra" x="218" y="190" width="54" height="18" fill="#e4ab8a"/></g>
+    <path d="M131 214q24-16 48 0M221 214q24-16 48 0" fill="none" stroke="#1a0f09" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M197 236q-6 24-10 34q12 6 26 0" fill="none" stroke="#b97a5c" stroke-width="2.6" stroke-linecap="round" opacity=".75"/>
+    <g class="rd-boca">
+      <path class="rd-boca-abertura" fill="#5b1f2a"/>
+      <g clip-path="url(#rd-boca)"><rect class="rd-dentes" x="170" y="290" width="60" height="9" rx="3" fill="#fbf7f2"/><ellipse class="rd-lingua" cx="200" cy="318" rx="16" ry="8" fill="#c75a6a"/></g>
+      <path class="rd-labio-sup" fill="url(#rd-labio)"/>
+      <path class="rd-labio-inf" fill="url(#rd-labio)"/>
+    </g>
+    <path d="M113 204C108 124 154 82 204 84c54 2 90 44 84 118-10-40-36-70-78-76-30 22-62 50-97 78z" fill="url(#rd-cabelo)"/>
+    <path d="M206 128c-24 24-52 46-84 66 22-30 48-56 76-72z" fill="#4a2e1f" opacity=".55"/>
+  </g>
+</svg>`;
+
+  function rostoDenia() {
+    const caixa = h("div", { class: "rosto-denia" });
+    caixa.innerHTML = ROSTO_DENIA;
+    const q = s => caixa.querySelector(s), qa = s => caixa.querySelectorAll(s);
+    const cabeca = q(".rd-cabeca"), corpo = q(".rd-corpo"), sob = q(".rd-sobrancelhas"), irises = qa(".rd-iris"), palpebras = qa(".rd-palpebra");
+    const abertura = qa(".rd-boca-abertura"), sup = q(".rd-labio-sup"), inf = q(".rd-labio-inf"), dentes = q(".rd-dentes"), lingua = q(".rd-lingua");
+    const r = { nivel: 0, alvoNivel: 0, forma: 0, olhar: [0, 0], alvoOlhar: [0, 0], piscarAte: 0, proximaPiscada: performance.now() + 2500, proximoOlhar: 0, modo: "parada", analisador: null, dados: null, freq: null, quadro: 0, ativo: true };
+    function boca(abre, largura) {
+      const cx = 200, y = 296, w = 30 * largura, a = Math.max(0, abre) * 24;
+      const canto = y + 2 - a * 0.15;
+      const supD = `M${cx - w} ${canto} Q${cx - w * 0.5} ${y - 9} ${cx} ${y - 5} Q${cx + w * 0.5} ${y - 9} ${cx + w} ${canto} Q${cx + w * 0.5} ${y - 1 - a * 0.1} ${cx} ${y + 1 - a * 0.08} Q${cx - w * 0.5} ${y - 1 - a * 0.1} ${cx - w} ${canto}Z`;
+      const infD = `M${cx - w} ${canto} Q${cx - w * 0.5} ${y + 2 + a} ${cx} ${y + 3 + a} Q${cx + w * 0.5} ${y + 2 + a} ${cx + w} ${canto} Q${cx + w * 0.55} ${y + 13 + a * 1.05} ${cx} ${y + 14 + a * 1.05} Q${cx - w * 0.55} ${y + 13 + a * 1.05} ${cx - w} ${canto}Z`;
+      const abD = `M${cx - w * 0.92} ${canto} Q${cx} ${y - 2 - a * 0.1} ${cx + w * 0.92} ${canto} Q${cx} ${y + 4 + a * 1.02} ${cx - w * 0.92} ${canto}Z`;
+      sup.setAttribute("d", supD); inf.setAttribute("d", infD); abertura.forEach(p => p.setAttribute("d", abD));
+      dentes.setAttribute("y", String(y - 3 - a * 0.05)); dentes.setAttribute("x", String(cx - w * 0.8)); dentes.setAttribute("width", String(w * 1.6));
+      lingua.setAttribute("cy", String(y + 6 + a * 0.85)); lingua.setAttribute("ry", String(3 + a * 0.22));
+    }
+    function passo(agora) {
+      if (!r.ativo) return;
+      if (caixa.isConnected) r.visto = true; else if (r.visto) { r.ativo = false; return; } // saiu da tela: para de animar
+      if (r.analisador) {
+        r.analisador.getByteTimeDomainData(r.dados);
+        let soma = 0; for (let i = 0; i < r.dados.length; i++) { const v = (r.dados[i] - 128) / 128; soma += v * v; }
+        const rms = Math.sqrt(soma / r.dados.length);
+        r.alvoNivel = Math.min(1, Math.max(0, (rms - 0.012) * 7.5));
+        r.analisador.getByteFrequencyData(r.freq);
+        let baixo = 0, alto = 0; for (let i = 2; i < 24; i++) baixo += r.freq[i]; for (let i = 24; i < 90; i++) alto += r.freq[i];
+        r.forma += ((alto / (baixo + 1)) - r.forma) * 0.2; // sons agudos (s, i, e) = boca mais larga e menos aberta
+      } else r.alvoNivel = 0;
+      r.nivel += (r.alvoNivel - r.nivel) * (r.alvoNivel > r.nivel ? 0.55 : 0.28);
+      const larga = 1 + Math.min(0.18, r.forma * 0.12) - r.nivel * 0.12;
+      boca(r.nivel * (1 - Math.min(0.35, r.forma * 0.2)), larga);
+      // Piscar (às vezes duas vezes seguidas).
+      if (agora > r.proximaPiscada) { r.piscarAte = agora + 150; r.proximaPiscada = agora + (Math.random() < 0.15 ? 260 : 2400 + Math.random() * 3800); }
+      const fechado = agora < r.piscarAte ? 1 - Math.abs((r.piscarAte - agora) / 75 - 1) : 0;
+      palpebras.forEach(p => p.setAttribute("height", String(18 + fechado * 30)));
+      // Olhar: quando ouve, olha para a pessoa; quando pensa, olha um pouco para cima; falando, mexe de leve.
+      if (agora > r.proximoOlhar) {
+        r.proximoOlhar = agora + 900 + Math.random() * 2600;
+        r.alvoOlhar = r.modo === "ouvindo" ? [Math.random() * 2 - 1, Math.random() - 0.5] : r.modo === "pensando" ? [Math.random() * 6 - 3, -4] : [Math.random() * 8 - 4, Math.random() * 4 - 2];
+      }
+      r.olhar[0] += (r.alvoOlhar[0] - r.olhar[0]) * 0.18; r.olhar[1] += (r.alvoOlhar[1] - r.olhar[1]) * 0.18;
+      irises.forEach(i => i.setAttribute("transform", `translate(${r.olhar[0].toFixed(2)} ${r.olhar[1].toFixed(2)})`));
+      const t = agora / 1000;
+      const inclina = Math.sin(t * 0.7) * 1.6 + (r.modo === "ouvindo" ? 2.2 : 0) + r.nivel * Math.sin(t * 5.3) * 1.4;
+      const sobe = Math.sin(t * 1.4) * 1.6 - r.nivel * 2.5 + (r.modo === "ouvindo" ? Math.max(0, Math.sin(t * 2.2)) * 1.6 : 0);
+      cabeca.setAttribute("transform", `rotate(${inclina.toFixed(2)} 200 300) translate(0 ${sobe.toFixed(2)})`);
+      corpo.setAttribute("transform", `translate(0 ${(Math.sin(t * 1.4) * 0.9).toFixed(2)})`);
+      sob.setAttribute("transform", `translate(0 ${(-r.nivel * 5 - (r.modo === "ouvindo" ? 2 : 0) - (r.modo === "pensando" ? 3 : 0)).toFixed(2)})`);
+      r.quadro = requestAnimationFrame(passo);
+    }
+    r.quadro = requestAnimationFrame(passo);
+    return {
+      el: caixa,
+      ouvir(fluxo) {
+        try {
+          const ac = reuniao.audioCtx || (reuniao.audioCtx = new (window.AudioContext || window.webkitAudioContext)());
+          if (ac.state === "suspended") ac.resume();
+          const fonte = ac.createMediaStreamSource(fluxo);
+          const an = ac.createAnalyser(); an.fftSize = 512; an.smoothingTimeConstant = 0.35;
+          fonte.connect(an);
+          r.analisador = an; r.dados = new Uint8Array(an.fftSize); r.freq = new Uint8Array(an.frequencyBinCount);
+        } catch { /* sem análise de áudio: o rosto continua vivo, só sem a boca acompanhar */ }
+      },
+      soltar() { r.analisador = null; },
+      modo(m) { r.modo = m; r.proximoOlhar = 0; },
+      parar() { r.ativo = false; cancelAnimationFrame(r.quadro); }
+    };
+  }
+
+  const reuniao = {
+    camera: null, rosto: null, fluxoDenia: null, ultimoQuadro: 0, inicio: 0, relogio: null, audioCtx: null, legendaTimer: null, legendaTexto: "",
+    ouvirDenia(fluxo) { this.fluxoDenia = fluxo; if (this.rosto) this.rosto.ouvir(fluxo); },
+    async ligarCamera() {
+      if (this.camera) return this.camera;
+      try { this.camera = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" } }); }
+      catch { this.camera = null; }
+      this.mostrarCamera();
+      return this.camera;
+    },
+    desligarCamera() { if (this.camera) this.camera.getTracks().forEach(t => t.stop()); this.camera = null; this.mostrarCamera(); },
+    mostrarCamera() {
+      const v = $("reuniao-eu"), aviso = $("reuniao-sem-camera");
+      if (v) { v.srcObject = this.camera; v.hidden = !this.camera; if (this.camera) v.play().catch(() => { }); }
+      if (aviso) aviso.hidden = Boolean(this.camera);
+      const b = $("reuniao-btn-camera"); if (b) b.classList.toggle("desligado", !this.camera);
+    },
+    enviarQuadro(pedirResposta) {
+      const v = $("reuniao-eu");
+      if (!aoVivo.ativo && !aoVivo.dc || !this.camera || !v || !v.videoWidth) return false;
+      const larg = 512, alt = Math.round(larg * v.videoHeight / v.videoWidth);
+      const c = document.createElement("canvas"); c.width = larg; c.height = alt;
+      c.getContext("2d").drawImage(v, 0, 0, larg, alt);
+      const url = c.toDataURL("image/jpeg", 0.6);
+      this.ultimoQuadro = Date.now();
+      enviarAoVivo({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: pedirResposta ? "Imagem da câmera agora: estou mostrando isto para você." : "Imagem da câmera (contexto da reunião)." }, { type: "input_image", image_url: url }] } });
+      if (pedirResposta) enviarAoVivo({ type: "response.create" });
+      return true;
+    },
+    evento(ev) {
+      const t = ev.type || "";
+      if (t === "input_audio_buffer.speech_started") { this.rosto && this.rosto.modo("ouvindo"); this.estado("Ouvindo você…"); }
+      else if (t === "input_audio_buffer.speech_stopped") {
+        this.rosto && this.rosto.modo("pensando"); this.estado("Pensando…");
+        if (Date.now() - this.ultimoQuadro > 10000) this.enviarQuadro(false);
+      }
+      else if (t === "output_audio_buffer.started") { this.rosto && this.rosto.modo("falando"); this.estado(""); }
+      else if (t === "output_audio_buffer.stopped") { this.rosto && this.rosto.modo("parada"); this.estado(""); setTimeout(() => this.legenda(""), 2500); }
+      else if (t === "response.output_audio_transcript.delta" || t === "response.audio_transcript.delta") { this.legendaTexto += ev.delta || ""; this.legenda(this.legendaTexto.slice(-180)); }
+      else if (t === "response.created") this.legendaTexto = "";
+    },
+    legenda(texto) { const l = $("reuniao-legenda"); if (l) { l.textContent = texto; l.hidden = !texto; } },
+    estado(texto) { const e = $("reuniao-estado"); if (e) { e.textContent = texto; e.hidden = !texto; } },
+    tempo() {
+      const s = Math.floor((Date.now() - this.inicio) / 1000), el = $("reuniao-tempo");
+      if (el) el.textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+      if (s >= 25 * 60 && !this.avisou) this.avisou = true, enviarAoVivo({ type: "response.create", response: { instructions: "Avise com naturalidade que faltam cerca de 5 minutos para o fim da reunião e pergunte se há mais alguma dúvida importante." } });
+      if (s >= 30 * 60) { pararAoVivo(); aviso("A reunião chegou aos 30 minutos e foi encerrada. Pode começar outra quando quiser.", "info"); }
+    },
+    comecou() { this.inicio = Date.now(); this.avisou = false; clearInterval(this.relogio); this.relogio = setInterval(() => this.tempo(), 1000); this.desenhar(); },
+    encerrou() {
+      clearInterval(this.relogio); this.relogio = null;
+      this.desligarCamera(); this.fluxoDenia = null; this.legenda(""); this.estado("");
+      if (this.rosto) { this.rosto.soltar(); this.rosto.modo("parada"); }
+      this.desenhar();
+    },
+    falhou(msg) { this.encerrou(); aviso(msg, "erro"); },
+    desenhar() {
+      const palco = $("reuniao-palco");
+      if (!palco) return;
+      const ligada = aoVivo.ativo || aoVivo.conectando;
+      palco.classList.toggle("ligada", ligada);
+      const ini = $("reuniao-iniciar"); if (ini) ini.hidden = ligada;
+      const ctl = $("reuniao-controles"); if (ctl) ctl.hidden = !ligada;
+      if (!ligada) { const tp = $("reuniao-tempo"); if (tp) tp.textContent = "00:00"; }
+      const mic = $("reuniao-btn-mic"), trilha = aoVivo.fluxo && aoVivo.fluxo.getAudioTracks()[0];
+      if (mic) mic.classList.toggle("desligado", Boolean(trilha && !trilha.enabled));
+    }
+  };
+
+  async function paginaReuniao(el) {
+    if (reuniao.rosto) reuniao.rosto.parar();
+    const rosto = rostoDenia();
+    reuniao.rosto = rosto;
+    if (reuniao.fluxoDenia) rosto.ouvir(reuniao.fluxoDenia);
+    const botao = (id, rotulo, icone, acao, classe) => { const b = h("button", { class: "reuniao-btn " + (classe || ""), id, type: "button", title: rotulo, "aria-label": rotulo, onclick: acao }); b.appendChild(svgDe(icone)); b.appendChild(h("span", { text: rotulo })); return b; };
+    const ICONE_CAM = '<svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="m15.5 10.5 6-3.5v10l-6-3.5"/></svg>';
+    const ICONE_MOSTRAR = '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const ICONE_SAIR = '<svg viewBox="0 0 24 24"><path d="M3 15c5-5 13-5 18 0l-2.5 2.5-3-1.5v-3a10 10 0 0 0-7 0v3l-3 1.5z"/></svg>';
+    const comecar = async () => {
+      if (aoVivo.ativo || aoVivo.conectando) return;
+      if (!window.RTCPeerConnection || !navigator.mediaDevices) { aviso("Este navegador não faz chamadas de vídeo. Use o Chrome, Edge ou Safari atualizado.", "erro"); return; }
+      // O áudio precisa ser liberado por um toque (regra dos navegadores).
+      try { const ac = reuniao.audioCtx || (reuniao.audioCtx = new (window.AudioContext || window.webkitAudioContext)()); ac.resume(); } catch { /* sem áudio analisado */ }
+      reuniao.estado("Ligando a câmera…");
+      await reuniao.ligarCamera();
+      if (!reuniao.camera) aviso("Sem câmera liberada: a DENIA vai só ouvir você. Para ela te ver, permita a câmera no cadeado ao lado do endereço.", "info");
+      reuniao.estado("Entrando na reunião…");
+      const espera = alternarAoVivo({ video: true });
+      reuniao.desenhar();
+      await espera;
+      if (aoVivo.ativo) { reuniao.comecou(); reuniao.estado(""); }
+    };
+    const palco = h("section", { class: "reuniao-palco", id: "reuniao-palco" },
+      h("div", { class: "reuniao-fundo" }),
+      rosto.el,
+      h("div", { class: "reuniao-nome" }, h("strong", { text: "DENIA" }), h("span", { text: "Inteligência artificial" })),
+      h("div", { class: "reuniao-tempo", id: "reuniao-tempo", text: "00:00" }),
+      h("p", { class: "reuniao-estado", id: "reuniao-estado", hidden: true }),
+      h("p", { class: "reuniao-legenda", id: "reuniao-legenda", hidden: true }),
+      h("div", { class: "reuniao-eu" }, h("video", { id: "reuniao-eu", autoplay: true, muted: true, playsinline: true, hidden: true }), h("div", { class: "reuniao-sem-camera", id: "reuniao-sem-camera", text: "Você" })),
+      h("button", { class: "btn btn-primario reuniao-iniciar", id: "reuniao-iniciar", type: "button", onclick: comecar }, "Começar reunião"));
+    const controles = h("div", { class: "reuniao-controles", id: "reuniao-controles", hidden: true },
+      botao("reuniao-btn-mic", "Microfone", ICONE_MIC, () => { const tr = aoVivo.fluxo && aoVivo.fluxo.getAudioTracks()[0]; if (tr) { tr.enabled = !tr.enabled; reuniao.desenhar(); } }),
+      botao("reuniao-btn-camera", "Câmera", ICONE_CAM, async () => { if (reuniao.camera) reuniao.desligarCamera(); else { await reuniao.ligarCamera(); if (!reuniao.camera) aviso("Permita a câmera no cadeado ao lado do endereço do site.", "erro"); } }),
+      botao("reuniao-btn-mostrar", "Mostrar para a DENIA", ICONE_MOSTRAR, () => { if (!reuniao.enviarQuadro(true)) aviso("Ligue a câmera para mostrar algo para a DENIA.", "info"); }),
+      botao("reuniao-btn-sair", "Encerrar", ICONE_SAIR, () => pararAoVivo(), "perigo"));
+    el.appendChild(palco);
+    el.appendChild(controles);
+    el.appendChild(h("section", { class: "cartao vidro reuniao-info" },
+      h("h3", { text: "Como funciona" }),
+      h("ul", {},
+        h("li", { text: "Converse normalmente, como numa chamada de vídeo. Pode interromper a DENIA quando quiser." }),
+        h("li", { text: "Ela conhece a sua conta: pergunte sobre conversas, Google, posts, agenda, financeiro e o que mais quiser. Também pode agir por você (criar posts, marcar compromissos, responder avaliações)." }),
+        h("li", { text: "Ela vê uma imagem pequena da sua câmera de vez em quando. Para mostrar algo de propósito, toque em \"Mostrar para a DENIA\"." }),
+        h("li", { text: "Reuniões de até 30 minutos. Custo aproximado: de US$ 1 a US$ 6 por reunião, na conta da OpenAI (aparece em Consumo e custos)." }),
+        h("li", { text: "A DENIA é uma inteligência artificial e confirma isso se você perguntar." }))));
+    if (reuniao.camera) reuniao.mostrarCamera();
+    reuniao.desenhar();
   }
 
   function emBreve(el, titulo, texto) {
