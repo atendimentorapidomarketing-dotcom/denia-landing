@@ -120,7 +120,14 @@
 
   // A versão muda sempre que um dicionário muda (scripts/i18n.mjs atualiza): o navegador nunca fica com tradução velha.
   var VERSAO_DICIONARIOS = "e0dca66774";
-  var pronto = fetch("/assets/i18n/" + idioma + ".json?v=" + VERSAO_DICIONARIOS).then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; });
+  var baixar = function (url) { return fetch(url).then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; }); };
+  // Dicionário fixo + o que a IA da plataforma já traduziu (/api/i18n). O fixo vale primeiro.
+  var juntar = function (fixo, ia) {
+    var d = { t: {}, h: {}, p: {} };
+    ["t", "h", "p"].forEach(function (k) { var a = (ia && ia[k]) || {}, b = (fixo && fixo[k]) || {}; Object.keys(a).forEach(function (x) { d[k][x] = a[x]; }); Object.keys(b).forEach(function (x) { d[k][x] = b[x]; }); });
+    return d;
+  };
+  var pronto = Promise.all([baixar("/assets/i18n/" + idioma + ".json?v=" + VERSAO_DICIONARIOS), baixar("/api/i18n/" + idioma)]).then(function (r) { return juntar(r[0], r[1]); });
   var comecar = function () {
     pronto.then(function (d) {
       T = d.t || {}; H = d.h || {};

@@ -27,6 +27,7 @@ import { retornoGoogle, sincronizarGooglePendentes, vigiarPerfis, enviarRelatori
 import { comOrgUso, comRecurso, descarregarUso } from "./uso.js";
 import { DDL_TEMPORADA, ALTERS_TEMPORADA, rotasTemporada, icalPublico, webhookChannex, sincronizarTemporada, desligarInadimplentes, lembrarEstoque, limpezaPublica, avaliacoesDoCron } from "./temporada.js";
 import { openaiBruto } from "./marketing.js";
+import { traduzirPendentes, traducoesDoIdioma, progressoDaTraducao } from "./traducao.js";
 import { rotasFinanceiro, financeiroDoCron } from "./financeiro.js";
 import { rotasApresentacao } from "./apresentacao.js";
 import { rotasAdmin, adminDoCron, icalAdmin, consolidadoAdmin, agendaGeral, agendaEmTexto } from "./administracao.js";
@@ -42,7 +43,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.57.0";
+const VERSAO = "3.58.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -1460,6 +1461,14 @@ async function apiAdminOrgs(request, env, sessao, resto) {
 
 async function api(request, env, caminho, ctx) {
   const metodo = request.method;
+  // Traduções da interface feitas pela IA (completam os dicionários fixos). Só textos do catálogo.
+  if (caminho.startsWith("/api/i18n/") && metodo === "GET") {
+    const idioma = caminho.slice("/api/i18n/".length);
+    if (idioma === "progresso") return json(await progressoDaTraducao(env));
+    const d = await traducoesDoIdioma(env, idioma);
+    if (!d) return json({ erro: "Idioma não encontrado." }, 404);
+    return new Response(JSON.stringify(d), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=300" } });
+  }
   if (caminho === "/api/publico" && metodo === "GET") {
     let whatsapp = String(env.CONTATO_WHATSAPP || "").replace(/\D/g, "");
     if (!whatsapp) whatsapp = String((await env.DB.prepare("SELECT valor FROM plt_meta WHERE chave='whatsapp_site'").first().catch(() => null))?.valor || "");
@@ -1770,6 +1779,8 @@ export default {
         await desligarInadimplentes(env, { ...(await kitZap(env)), avisar: async (o, texto) => { for (const para of await responsaveisDa(env, o)) await enviarEmail(env, para, "DENIA — conexão com as plataformas pausada", texto); } },
           async o => { const r = await env.DB.prepare("SELECT * FROM plt_organizacoes WHERE id=?").bind(o).first(); return r ? acessoDa(r, agora(env), planos) : null; }).catch(e => console.error("temporada inadimplentes", e?.message));
       }
+      // Interface em outros idiomas: a IA traduz aos poucos o que os dicionários fixos não cobrem (custo único).
+      if (await aCada(env, "traducao_interface", 4 * 60000)) await traduzirPendentes(env, { openai: openaiBruto }).catch(e => console.error("tradução da interface", e?.message));
       await lembretesDePlano(env, { ...(await kitZap(env)), enviarEmail, responsaveis: o => responsaveisDa(env, o) }).catch(e => console.error("lembretes", e?.message));
     })().catch(e => console.error("cron", e?.message)).finally(() => descarregarUso(env));
     if (ctx && ctx.waitUntil) ctx.waitUntil(tarefa); else await tarefa;

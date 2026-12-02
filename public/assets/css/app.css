@@ -1676,7 +1676,7 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 
 /* Contas conectadas: situação, avisos e botões quebram de linha dentro do cartão (nunca vazam para o lado). */
 .marca-cartao { min-width: 0; overflow: hidden; }
-.barra-selecao { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px; margin-bottom: 14px; position: sticky; top: 80px; z-index: 5; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+.barra-selecao { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px; margin-bottom: 14px; background: var(--superficie); border: 1px solid var(--borda, rgba(148,163,184,.25)); }
 .marca-selecao { width: 20px; height: 20px; flex: 0 0 auto; accent-color: var(--cor-secao, #22d3ee); cursor: pointer; }
 .marca-cartao .lista-saude li { flex-wrap: wrap; align-items: flex-start; }
 .marca-cartao .lista-saude li > span:first-child { flex: 1 1 170px; min-width: 0; }
