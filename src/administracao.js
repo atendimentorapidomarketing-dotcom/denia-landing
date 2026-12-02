@@ -7,6 +7,8 @@
 import { garantirFinanceiro, dinheiro, centavos, dataValida, mesValido, nomeMes, CATEGORIAS_PERFIL } from "./financeiro.js";
 export { CATEGORIAS_PERFIL };
 import { gerarPdf } from "./pdf.js";
+import { conectarAgendaGoogle } from "./google.js";
+import { cronAgendaGoogle, sincronizarAgendaGoogle, desconectarAgendaGoogle } from "./gagenda.js";
 import { gerarXlsx } from "./planilha.js";
 import { AREAS_EQUIPE, rotasAgendaEquipe, cronAgendaEquipe, registrarHistorico, concluirItem, prioridadeValida, escopoValido, categoriaValida, repeticaoValida, diferencas, avisarMudanca, avisarPessoasZap, itensDoDia, textoDoDiaEquipe, situacaoDe, PRIORIDADES, CATEGORIAS_AGENDA, confirmarConta } from "./agendaequipe.js";
 
@@ -82,7 +84,11 @@ const ALTERS_ADMIN = ["ALTER TABLE adm_locatarios ADD COLUMN periodicidade TEXT"
   "ALTER TABLE adm_agenda ADD COLUMN quem_tel TEXT",
   // Agenda pelo WhatsApp: desligada por padrão em todas as empresas (liga em Lembretes → WhatsApp e celular).
   "ALTER TABLE adm_config ADD COLUMN zap_agenda INTEGER NOT NULL DEFAULT 0", "ALTER TABLE adm_pessoas ADD COLUMN lembretes_todos INTEGER NOT NULL DEFAULT 0", "ALTER TABLE adm_contatos ADD COLUMN lembretes_todos INTEGER NOT NULL DEFAULT 0",
-  "CREATE TABLE IF NOT EXISTS adm_alarmes_ok (usuario_id INTEGER NOT NULL, chave TEXT NOT NULL, ms INTEGER, PRIMARY KEY (usuario_id, chave))"];
+  "CREATE TABLE IF NOT EXISTS adm_alarmes_ok (usuario_id INTEGER NOT NULL, chave TEXT NOT NULL, ms INTEGER, PRIMARY KEY (usuario_id, chave))",
+  // Conta em atraso: alarme todo dia até pagar. Google Agenda pela API: o evento de cada compromisso e o que já foi enviado.
+  "ALTER TABLE fin_lanc ADD COLUMN avisado_atraso TEXT", "ALTER TABLE adm_agenda ADD COLUMN gapi_id TEXT", "ALTER TABLE adm_agenda ADD COLUMN gapi_hash TEXT",
+  `CREATE TABLE IF NOT EXISTS adm_gcal (org_id INTEGER PRIMARY KEY, usuario_id INTEGER, email TEXT, token_cifrado TEXT NOT NULL, calendario TEXT NOT NULL DEFAULT 'primary',
+    trazer INTEGER NOT NULL DEFAULT 1, ultimo_ms INTEGER, erro TEXT, enviados INTEGER NOT NULL DEFAULT 0, trazidos INTEGER NOT NULL DEFAULT 0, criado_ms INTEGER)`];
 
 const prontos = new WeakSet();
 export async function garantirAdmin(env) {
@@ -573,8 +579,9 @@ export async function icalAdmin(env, caminho, agoraMs = Date.now()) {
         a.local ? `LOCATION:${icalEsc(a.local)}` : null, a.obs ? `DESCRIPTION:${icalEsc(a.obs)}` : null, ...(a.feito ? [] : alarme(`-PT${Math.max(0, a.aviso_min || 0)}M`, a.titulo)), "END:VEVENT");
     } else diaInteiro(`adm-ag-${a.id}`, a.data, (a.feito ? "✓ " : "") + a.titulo, a.obs, a.feito ? [] : alarme("PT9H", a.titulo));
   }
-  for (const l of await q("SELECT id, tipo, descricao, valor_cent, data FROM fin_lanc WHERE org_id=? AND pago=0 AND data BETWEEN ? AND ?", org, de, ate))
-    diaInteiro(`adm-fin-${l.id}`, l.data, `${l.tipo === "ENTRADA" ? "Receber" : "Pagar"}: ${l.descricao} (${dinheiro(l.valor_cent)})`, "", [...alarme("-PT15H", "Vence amanhã: " + l.descricao), ...alarme("PT9H", "Vence hoje: " + l.descricao)]);
+  for (const l of await q("SELECT id, tipo, descricao, valor_cent, data FROM fin_lanc WHERE org_id=? AND pago=0 AND (data BETWEEN ? AND ? OR (tipo='SAIDA' AND data < ?)) ORDER BY data LIMIT 1500", org, de, ate, de))
+    if (l.data < hoje) diaInteiro(`adm-fin-${l.id}`, hoje, `🔴 EM ATRASO — ${l.tipo === "ENTRADA" ? "Receber" : "Pagar"}: ${l.descricao} (${dinheiro(l.valor_cent)})`, `Venceu em ${br(l.data)}.`, [...alarme("PT9H", "Conta em atraso: " + l.descricao), ...alarme("PT14H", "Ainda em atraso: " + l.descricao)]);
+    else diaInteiro(`adm-fin-${l.id}`, l.data, `${l.tipo === "ENTRADA" ? "Receber" : "Pagar"}: ${l.descricao} (${dinheiro(l.valor_cent)})`, "", [...alarme("-PT15H", "Vence amanhã: " + l.descricao), ...alarme("PT9H", "Vence hoje: " + l.descricao)]);
   for (const r of await q("SELECT * FROM adm_rotinas WHERE org_id=? AND ativo=1", org)) {
     const p = proximaDe(r); if (!p || p > ate) continue;
     diaInteiro(`adm-rot-${r.id}-${p}`, p < hoje ? hoje : p, `Manutenção: ${r.titulo}${p < hoje ? " (vencida)" : ""}`, [r.fornecedor, r.telefone, r.obs].filter(Boolean).join(" · "),
@@ -1493,6 +1500,30 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
       return json({ ok: true, config: await config(), google });
     }
   }
+  // ----- Google Agenda pela API (nos dois sentidos)
+  if (area === "gagenda") {
+    const g = await env.DB.prepare("SELECT org_id, email, trazer, ultimo_ms, erro, enviados, trazidos, criado_ms FROM adm_gcal WHERE org_id=?").bind(orgId).first();
+    if (metodo === "GET" && !partes[1]) return json({ conectado: Boolean(g), ...(g || {}) });
+    if (metodo === "GET" && partes[1] === "conectar") return conectarAgendaGoogle(request, env, k, orgId, k.sessao?.usuario?.id || null);
+    if (!g) return json({ erro: "O Google Agenda não está conectado nesta empresa." }, 409);
+    if (metodo === "POST" && partes[1] === "sincronizar") {
+      const c = await env.DB.prepare("SELECT * FROM adm_gcal WHERE org_id=?").bind(orgId).first();
+      const r = await sincronizarAgendaGoogle(env, k, c, ms);
+      return r.erro ? json({ erro: r.erro }, 502) : json({ ok: true, ...r });
+    }
+    if (metodo === "POST" && partes[1] === "trazer") {
+      const { c, erro } = await corpo(); if (erro) return erro;
+      await env.DB.prepare("UPDATE adm_gcal SET trazer=?, ultimo_ms=NULL WHERE org_id=?").bind(c.trazer ? 1 : 0, orgId).run();
+      if (!c.trazer) await env.DB.prepare("DELETE FROM adm_agenda WHERE org_id=? AND externo LIKE 'gapi:%'").bind(orgId).run();
+      return json({ ok: true });
+    }
+    if (metodo === "POST" && partes[1] === "desconectar") {
+      const { c } = await corpo();
+      const r = await desconectarAgendaGoogle(env, k, orgId, Boolean(c?.limpar));
+      if (k.auditar) await k.auditar(env, request, k.sessao, orgId, "adm.gagenda.desconectar", g.email || "");
+      return json(r);
+    }
+  }
   if (area === "gcal" && partes[1] === "sincronizar" && metodo === "POST") {
     const c = await config();
     if (!c.gcal_url) return json({ erro: "Cole primeiro o endereço secreto do Google Agenda em Ajustes." }, 400);
@@ -1527,8 +1558,10 @@ export async function adminDoCron(env, k) {
     out.cobrancas += await gerarCobrancas(env, org_id, hoje.slice(0, 7), ms).catch(() => 0);
   for (const { org_id } of (await env.DB.prepare("SELECT org_id FROM adm_config WHERE tp_no_fin=1 LIMIT 100").all()).results || [])
     await reservasNoFinanceiro(env, org_id, ms).catch(e => console.error("adm reservas", e?.message));
-  // Google Agenda: traz os eventos a cada 15 minutos.
-  for (const c of (await env.DB.prepare("SELECT org_id, gcal_url FROM adm_config WHERE gcal_url IS NOT NULL AND COALESCE(gcal_ms,0) < ? LIMIT 10").bind(ms - 15 * 60000).all()).results || [])
+  // Google Agenda conectado pela API: nos dois sentidos, a cada 2 minutos.
+  await cronAgendaGoogle(env, k).catch(e => console.error("google agenda", e?.message));
+  // Google Agenda pelo endereço .ics (só leitura): traz os eventos a cada 15 minutos.
+  for (const c of (await env.DB.prepare("SELECT org_id, gcal_url FROM adm_config WHERE gcal_url IS NOT NULL AND COALESCE(gcal_ms,0) < ? AND org_id NOT IN (SELECT org_id FROM adm_gcal) LIMIT 10").bind(ms - 15 * 60000).all()).results || [])
     await sincronizarGoogle(env, c.org_id, c.gcal_url, ms).catch(e => console.error("adm google", e?.message));
   const email = Boolean(k.emailConfigurado && k.emailConfigurado());
   const cfgDe = async orgId => (await env.DB.prepare("SELECT * FROM adm_config WHERE org_id=?").bind(orgId).first()) || {};

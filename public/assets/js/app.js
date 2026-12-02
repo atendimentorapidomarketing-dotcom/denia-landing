@@ -9307,6 +9307,36 @@ Botão só com texto = resposta.` })),
       gcal_url: gcal.value.trim(), aviso_email: avEmail.checked, aviso_telegram: avTg.checked, zap_modelo: zapModelo.value.trim(), zap_numeros: zapNumeros.value, zap_idioma: "pt_BR" } });
       if (x.google && !x.google.ok) aviso("Salvo, mas não consegui ler o Google Agenda: " + x.google.erro, "erro"); else aviso(x.google ? `Salvo. ${x.google.eventos} evento(s) trazidos do Google Agenda.` : "Ajustes salvos.", "ok");
       if (x.google) navegar(); } catch (e) { aviso(e.message, "erro"); } };
+    // Google Agenda pela API: nos dois sentidos, com os alertas (que tocam no iPhone e no Android pela conta do Google).
+    function cartaoGoogleAgenda() {
+      const caixa = h("section", { class: "cartao vidro gagenda" }, h("h3", { style: "margin:0 0 6px", text: "Google Agenda (nos dois sentidos)" }), h("p", { class: "sub", text: "Carregando…" }));
+      (async () => {
+        let g; try { g = await adm("gagenda"); } catch (e) { g = { erro: e.message }; }
+        if (!vivo()) return;
+        const conectar = () => { location.href = `/api/orgs/${estado.org.id}/adm/gagenda/conectar`; };
+        if (!g.conectado) return trocar(caixa, h("h3", { style: "margin:0 0 6px", text: "Google Agenda (nos dois sentidos)" }),
+          h("p", { class: "sub", text: "Conecte a conta do Google e pronto: tudo o que for marcado na DENIA entra no seu Google Agenda com os alertas (que tocam no iPhone e no Android), e o que você marcar no Google ou no iPhone entra aqui. Mudou ou apagou de um lado, muda do outro. A cada 2 minutos, sem custo." }),
+          h("ul", { class: "sub gagenda-lista" }, h("li", { text: "Prioridade extrema: 3 alertas (1 h antes, no aviso e na hora). Alta: 2. Normal: o \"avisar antes\" do compromisso." }), h("li", { text: "No iPhone: Ajustes → Calendário → Contas → adicione a mesma conta do Google (ou use o app Google Agenda) para os alertas tocarem no celular." }), h("li", { text: "Cuida de várias empresas? Conecte a mesma conta em cada uma: os compromissos de todas caem numa agenda só, com o nome da empresa." })),
+          g.erro ? h("p", { class: "sub", text: "⚠️ " + g.erro }) : null,
+          h("div", { class: "acoes" }, botao("Conectar Google Agenda", conectar, "btn-primario")));
+        const trazer = h("input", { type: "checkbox", checked: Boolean(g.trazer) });
+        trazer.addEventListener("change", async () => { try { await adm("gagenda/trazer", { metodo: "POST", corpo: { trazer: trazer.checked } }); aviso(trazer.checked ? "Os eventos do Google vão entrar nesta empresa." : "Os eventos do Google não entram mais nesta empresa.", "ok"); } catch (e) { aviso(e.message, "erro"); trazer.checked = !trazer.checked; } });
+        trocar(caixa, h("h3", { style: "margin:0 0 6px", text: "Google Agenda (nos dois sentidos)" }),
+          h("p", { class: "gagenda-ok", text: `${g.erro ? "⚠️" : "✅"} Conectado${g.email ? " — " + g.email : ""}` }),
+          h("p", { class: "sub", text: g.erro ? g.erro : g.ultimo_ms ? `Última sincronização: ${quando(g.ultimo_ms)} · ${g.enviados || 0} enviado(s) ao Google · ${g.trazidos || 0} trazido(s) de lá` : "A primeira sincronização acontece em até 2 minutos." }),
+          h("label", { class: "fin-check" }, trazer, " Trazer os eventos do Google para esta empresa"),
+          h("p", { class: "sub", text: "Usa a mesma conta em várias empresas? Deixe ligado em só uma, senão seus eventos pessoais aparecem em todas." }),
+          h("div", { class: "acoes" },
+            botao("Sincronizar agora", async () => { try { const x = await adm("gagenda/sincronizar", { metodo: "POST" }); aviso(`Pronto: ${x.enviados} enviado(s), ${x.trazidos} trazido(s), ${x.removidos} removido(s).`, "ok"); navegar(); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario"),
+            g.erro ? botao("Reconectar", conectar, "btn-primario") : null,
+            botao("Desconectar", async () => {
+              if (!(await modal({ titulo: "Desconectar o Google Agenda?", conteudo: "A DENIA para de enviar e de trazer eventos. Os compromissos daqui continuam aqui.", confirmar: "Desconectar", perigo: true }))) return;
+              const limpar = await modal({ titulo: "Apagar do Google também?", conteudo: "Quer tirar do Google Agenda os eventos que a DENIA colocou lá?", confirmar: "Sim, apagar de lá", cancelar: "Não, deixar lá" });
+              try { await adm("gagenda/desconectar", { metodo: "POST", corpo: { limpar: Boolean(limpar) } }); aviso("Google Agenda desconectado.", "ok"); navegar(); } catch (e) { aviso(e.message, "erro"); }
+            }, "btn-secundario")));
+      })();
+      return caixa;
+    }
     const link = h("div", {});
     const mostrarLink = caminho => trocar(link, h("p", { class: "sub", text: "Assine este endereço no celular (iPhone: Ajustes → Calendário → Contas → Adicionar conta → Outra → Adicionar calendário assinado; Google Agenda: Outras agendas → Do URL). Os alarmes chegam também no relógio." }),
       h("div", { class: "compor" }, h("input", { class: "entrada", type: "text", readonly: true, value: location.origin + caminho }), botao("Copiar", () => copiar(location.origin + caminho), "btn-secundario")),
@@ -9330,8 +9360,9 @@ Botão só com texto = resposta.` })),
           h("p", { class: "sub", text: "Todo dia, no horário escolhido: compromissos, contas vencendo, manutenção, documentos e temporada. Dia sem nada não manda e-mail." }),
           h("label", { class: "fin-check" }, resumo, " Mandar o resumo do dia"), h("div", { class: "fin-duas" }, campo("Hora (Brasília)", hora), campo("Para", emails)),
           h("div", { class: "acoes" }, botao("Salvar", salvar, "btn-primario"))),
-        h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 6px", text: "Trazer o Google Agenda" }),
-          h("p", { class: "sub", text: "No computador, abra o Google Agenda → Configurações → clique na sua agenda → Integrar agenda → copie o \"Endereço secreto no formato iCal\" e cole aqui. A DENIA traz os eventos a cada 15 minutos (o que você apagar lá, sai daqui)." }),
+        cartaoGoogleAgenda(),
+        h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 6px", text: "Trazer o Google Agenda (só leitura)" }),
+          h("p", { class: "sub", text: "Alternativa sem login: no computador, abra o Google Agenda → Configurações → clique na sua agenda → Integrar agenda → copie o \"Endereço secreto no formato iCal\" e cole aqui. A DENIA traz os eventos a cada 15 minutos, mas não envia nada para o Google. Com a conexão acima, isto não é necessário." }),
           campo("Endereço secreto (iCal)", gcal), statusG,
           h("div", { class: "acoes" }, botao("Salvar e ler agora", salvar, "btn-primario"), c.gcal_url ? botao("Ler de novo", async () => { try { const x = await adm("gcal/sincronizar", { metodo: "POST" }); aviso(`${x.eventos} evento(s) lidos.`, "ok"); navegar(); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario") : null)),
         h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 6px", text: "Avisos de compromissos e tarefas" }),
