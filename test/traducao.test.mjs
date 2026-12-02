@@ -54,3 +54,24 @@ test("Tradução: o catálogo do servidor está em dia com os textos da interfac
   const saida = execFileSync(process.execPath, ["scripts/i18n.mjs", "verificar"], { encoding: "utf8" });
   assert.doesNotMatch(saida, /desatualizado/, "rode: node scripts/i18n.mjs extrair");
 });
+
+test("Tradução na hora: só textos do catálogo; cada um é traduzido uma vez e fica para todos", async () => {
+  const { traduzirAgora } = await import("../src/traducao.js");
+  const env = { DB: new BancoD1(":memory:"), OPENAI_API_KEY: "sk-teste" };
+  let chamadas = 0, enviados = [];
+  const openai = async (_env, _c, corpo) => {
+    chamadas++;
+    const entrada = JSON.parse(corpo.input[0].content[0].text.split("\n").slice(1).join("\n"));
+    enviados.push(...Object.values(entrada));
+    return { output_text: JSON.stringify(Object.fromEntries(Object.entries(entrada).map(([k, v]) => [k, "EN:" + v]))) };
+  };
+  const doCatalogo = FONTE.faltam.en.map(i => FONTE.itens[i]).filter(x => x[0] === "t").slice(0, 3).map(x => x[1]);
+  const r = await traduzirAgora(env, { openai, idioma: "en", textos: [...doCatalogo, "Texto que alguém inventou para gastar a IA", "  " + doCatalogo[0] + "  "] });
+  assert.deepEqual(Object.keys(r.t).sort(), [...doCatalogo].sort());
+  assert.ok(!enviados.includes("Texto que alguém inventou para gastar a IA"), "fora do catálogo não vai para a IA");
+  const antes = chamadas;
+  const r2 = await traduzirAgora(env, { openai, idioma: "en", textos: doCatalogo });
+  assert.equal(chamadas, antes, "na segunda vez vem do banco, sem gastar");
+  assert.equal(r2.t[doCatalogo[0]], "EN:" + doCatalogo[0]);
+  assert.equal(await traduzirAgora(env, { openai, idioma: "zz", textos: doCatalogo }), null);
+});

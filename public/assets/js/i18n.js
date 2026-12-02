@@ -76,7 +76,7 @@
     if (!n.parentElement || excluido(n.parentElement)) return;
     if (feitos.get(n) === n.data) return;
     var r = traduzir(n.data);
-    if (r != null) n.data = r;
+    if (r != null) n.data = r; else anotar(n.data);
     feitos.set(n, n.data);
   }
   function elemento(el) {
@@ -88,9 +88,33 @@
     }
     for (var i = 0; i < ATRIBUTOS.length; i++) {
       var a = ATRIBUTOS[i], v = el.getAttribute(a);
-      if (v && el.dataset["i18n" + a.replace("-", "")] !== v) { var r = traduzir(v); if (r != null) el.setAttribute(a, r); el.dataset["i18n" + a.replace("-", "")] = el.getAttribute(a); }
+      if (v && (el.dataset["i18n" + a.replace("-", "")] !== v || T[limpo(v)] != null)) { var r = traduzir(v); if (r != null) el.setAttribute(a, r); else anotar(v); el.dataset["i18n" + a.replace("-", "")] = el.getAttribute(a); }
     }
     if ((el.tagName === "INPUT" && /^(submit|button)$/.test(el.type)) && el.value) { var rv = traduzir(el.value); if (rv != null) el.value = rv; }
+  }
+  // Textos da tela que ficaram em português: o servidor traduz na hora (só os do catálogo, uma vez cada)
+  // e a tela é retraduzida. Quem abrir a mesma tela depois já recebe tudo pronto.
+  var faltando = {}, jaPedidos = {}, qtdFaltando = 0, pedindo = false, espera = null, rodadas = 0;
+  function anotar(texto) {
+    var k = limpo(texto);
+    if (!k || k.length > 600 || !/[A-Za-zÀ-ú]{2}/.test(k) || faltando[k] || jaPedidos[k] || rodadas > 30) return;
+    faltando[k] = 1; qtdFaltando++;
+    clearTimeout(espera); espera = setTimeout(pedirFaltando, 700);
+  }
+  function pedirFaltando() {
+    if (pedindo || !qtdFaltando) return;
+    var lista = Object.keys(faltando).slice(0, 300);
+    lista.forEach(function (k) { delete faltando[k]; jaPedidos[k] = 1; }); qtdFaltando = Object.keys(faltando).length;
+    pedindo = true; rodadas++;
+    fetch("/api/i18n/" + idioma, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ textos: lista }) })
+      .then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; })
+      .then(function (d) {
+        var novos = 0;
+        Object.keys((d && d.t) || {}).forEach(function (k) { if (T[k] == null) { T[k] = d.t[k]; novos++; } });
+        if (novos) { feitos = new WeakMap(); tudo(); }
+        pedindo = false;
+        if (qtdFaltando) { clearTimeout(espera); espera = setTimeout(pedirFaltando, 700); }
+      });
   }
   function percorrer(no) {
     if (no.nodeType === 3) { noTexto(no); return; }
