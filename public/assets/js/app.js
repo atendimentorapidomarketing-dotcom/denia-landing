@@ -5969,10 +5969,46 @@ Botão só com texto = resposta.` })),
     const nomeDe = id => (lista.find(x => String(x.id) === String(id)) || {}).nome || "outro perfil";
     const outros = (contas, chave, c) => (contas || []).filter(x => x[chave] && x[chave] === c[chave] && String(x.marca_id) !== String(c.marca_id) && lista.some(l => String(l.id) === String(x.marca_id))).map(x => nomeDe(x.marca_id)).join(", ");
     const repetidoG = c => outros(goo.contas, "local_nome", c), repetidoM = c => outros(meta.contas, "pagina_id", c);
+    // Selecionar vários perfis e remover de uma vez (ex.: 10 perfis repetidos), em vez de um por um.
+    const marcados = new Set();
+    const caixas = new Map();
+    const contador = h("span", { class: "sub" });
+    const todos = h("input", { type: "checkbox", "aria-label": "Selecionar todos os perfis" });
+    const removerSel = botao("Remover selecionados", async (_e, b) => {
+      const alvo = lista.filter(m => marcados.has(String(m.id)));
+      if (!alvo.length) return;
+      if (!(await modal({ titulo: `Remover ${alvo.length} perfil(is)?`, conteudo: [
+        "Os perfis saem da lista e o Google, o Instagram e o Facebook deles são desconectados. Os posts já criados continuam guardados, e as suas contas no Google e na Meta não são mexidas.",
+        h("ul", { class: "lista-simples", style: "max-height:220px;overflow:auto" }, alvo.map(m => h("li", { text: m.nome })))], confirmar: `Remover ${alvo.length}`, perigo: true }))) return;
+      b.disabled = true;
+      const falhas = [];
+      for (const [i, m] of alvo.entries()) {
+        b.textContent = `Removendo ${i + 1} de ${alvo.length}…`;
+        try { await mk(`marcas/${m.id}/remover`, { metodo: "POST", corpo: {} }); } catch (e) { falhas.push(`${m.nome}: ${e.message}`); }
+      }
+      cacheMarcas = null; cacheGoogle = null; cacheMeta = null;
+      const ok = alvo.length - falhas.length;
+      if (falhas.length) aviso(`${ok} removido(s). Não consegui remover: ${falhas.join("; ")}`, "erro");
+      else aviso(`${ok} perfil(is) removido(s) e desconectado(s).`, "ok");
+      navegar();
+    }, "btn-perigo btn-pequeno");
+    const atualizarSel = () => {
+      contador.textContent = marcados.size ? `${marcados.size} de ${lista.length} selecionado(s)` : "Nenhum selecionado";
+      removerSel.disabled = !marcados.size;
+      removerSel.textContent = marcados.size ? `Remover selecionados (${marcados.size})` : "Remover selecionados";
+      todos.checked = marcados.size === lista.length; todos.indeterminate = marcados.size > 0 && marcados.size < lista.length;
+    };
+    todos.addEventListener("change", () => { for (const m of lista) { const id = String(m.id); if (todos.checked) marcados.add(id); else marcados.delete(id); const cx = caixas.get(id); if (cx) cx.checked = todos.checked; } atualizarSel(); });
+    if (pode("ADMIN") && lista.length > 1) {
+      area.before(h("div", { class: "cartao vidro barra-selecao" }, h("label", { class: "fin-check" }, todos, h("strong", { text: " Selecionar todos" })), contador, h("span", { style: "flex:1" }), removerSel));
+      atualizarSel();
+    }
     area.replaceChildren(...lista.map(m => {
       const conta = contaDa(meta, m.id), contaG = contaGoogleDa(goo, m.id);
+      const caixa = pode("ADMIN") && lista.length > 1 ? h("input", { type: "checkbox", class: "marca-selecao", "aria-label": `Selecionar ${m.nome}`, onchange: e => { if (e.target.checked) marcados.add(String(m.id)); else marcados.delete(String(m.id)); atualizarSel(); } }) : null;
+      if (caixa) caixas.set(String(m.id), caixa);
       return h("article", { class: "cartao vidro marca-cartao" },
-        h("div", { class: "marca-topo" }, m.logo_midia_id ? h("img", { class: "empresa-avatar marca-logo", src: `/api/orgs/${estado.org.id}/mk/midias/${m.logo_midia_id}`, alt: "" }) : h("span", { class: "empresa-avatar", text: iniciais(m.nome) }), h("div", {}, h("h3", { style: "margin:0", text: m.nome }), h("span", { class: "sub", text: [m.segmento, m.cidade].filter(Boolean).join(" · ") || "—" }))),
+        h("div", { class: "marca-topo" }, caixa, m.logo_midia_id ? h("img", { class: "empresa-avatar marca-logo", src: `/api/orgs/${estado.org.id}/mk/midias/${m.logo_midia_id}`, alt: "" }) : h("span", { class: "empresa-avatar", text: iniciais(m.nome) }), h("div", {}, h("h3", { style: "margin:0", text: m.nome }), h("span", { class: "sub", text: [m.segmento, m.cidade].filter(Boolean).join(" · ") || "—" }))),
         // Cada canal com a sua situação e o seu botão. Nenhum depende do outro: o Google funciona sozinho.
         h("ul", { class: "lista-saude" },
           h("li", {}, h("span", {}, h("strong", { text: "Google (perfil da empresa)" }), h("span", { class: "sub", style: "display:block", text: contaG ? String(contaG.local_titulo || "").slice(0, 60) : "Avaliações, posts, posição no Maps e desempenho" })),
