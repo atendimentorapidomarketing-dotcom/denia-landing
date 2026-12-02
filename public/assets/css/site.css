@@ -88,6 +88,13 @@
 .plano em { color: var(--texto-3); font-style: normal; }
 .plano-destaque { border-color: rgba(79, 140, 255, 0.55); background: linear-gradient(180deg, rgba(79, 140, 255, 0.1), rgba(139, 92, 246, 0.06)); }
 .plano-selo { position: absolute; top: -12px; left: 24px; background: #0b1530; }
+/* Planos por tamanho de empresa: três faixas (pequenas, médias e grandes). */
+.faixas-planos { display: grid; gap: 34px; }
+.faixa-plano > h3 { margin: 0 0 4px; font-size: 13px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ciano); display: flex; align-items: center; gap: 10px; }
+.faixa-plano > h3::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(34, 211, 238, 0.45), transparent); }
+.faixa-plano > p { margin: 0 0 16px; color: var(--texto-3); font-size: 14px; }
+.faixa-plano .grade-planos { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.preco-consulta { font-size: 28px; }
 .planos-acao { text-align: center; margin-top: 36px; }
 
 .faq { display: grid; gap: 12px; }

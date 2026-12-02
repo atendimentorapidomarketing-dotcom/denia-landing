@@ -13,14 +13,16 @@ export const RECURSOS = {
   temporada: "Locação por temporada (Airbnb, Booking e Vrbo)"
 };
 export const PLANOS_PADRAO = {
-  essencial: { nome: "Essencial", mensal: 149, desc: "Chatbot de botões com IA para dúvidas.", recursos: ["chatbot", "chatbot_ia"], limites: { usuarios: 2, ia_mes: 1000 } },
-  start: { nome: "Start", mensal: 690, desc: "Atendimento com IA completa no WhatsApp.", recursos: ["chatbot", "chatbot_ia", "ia_completa"], limites: { usuarios: 5, ia_mes: 3000 } },
-  pro: { nome: "Pro", mensal: 1290, desc: "Para operar com uma rede de profissionais.", recursos: ["chatbot", "chatbot_ia", "ia_completa"], limites: { usuarios: 10, ia_mes: 6000 } },
-  growth: { nome: "Growth", mensal: 1890, desc: "Atendimento, redes sociais e Google.", recursos: ["chatbot", "chatbot_ia", "ia_completa", "marketing", "voz"], limites: { usuarios: 20, ia_mes: 12000 } },
-  elite: { nome: "Elite", mensal: 2990, desc: "Para operações com várias frentes.", recursos: ["chatbot", "chatbot_ia", "ia_completa", "marketing", "voz", "multiempresa", "temporada"], limites: { usuarios: 50, ia_mes: 30000, imoveis: 50 } },
-  temporada: { nome: "Temporada", mensal: 197, desc: "Airbnb, Booking e Vrbo num lugar só, com IA para os hóspedes.", recursos: ["temporada", "chatbot", "chatbot_ia"], limites: { usuarios: 5, ia_mes: 5000, imoveis: 5 } },
-  temporada_pro: { nome: "Temporada Pro", mensal: 497, desc: "Para gestores com vários imóveis.", recursos: ["temporada", "chatbot", "chatbot_ia", "ia_completa", "marketing"], limites: { usuarios: 15, ia_mes: 20000, imoveis: 25 } }
+  essencial: { porte: "Pequenas empresas", nome: "Essencial", mensal: 149, desc: "Chatbot de botões com IA para dúvidas.", recursos: ["chatbot", "chatbot_ia"], limites: { usuarios: 2, ia_mes: 1000 } },
+  start: { porte: "Pequenas empresas", nome: "Start", mensal: 690, desc: "Atendimento com IA completa no WhatsApp.", recursos: ["chatbot", "chatbot_ia", "ia_completa"], limites: { usuarios: 5, ia_mes: 3000 } },
+  pro: { porte: "Médias empresas", nome: "Pro", mensal: 1290, desc: "Para operar com uma rede de profissionais.", recursos: ["chatbot", "chatbot_ia", "ia_completa"], limites: { usuarios: 10, ia_mes: 6000 } },
+  growth: { porte: "Médias empresas", nome: "Growth", mensal: 1890, desc: "Atendimento, redes sociais e Google.", recursos: ["chatbot", "chatbot_ia", "ia_completa", "marketing", "voz"], limites: { usuarios: 20, ia_mes: 12000 } },
+  elite: { porte: "Grandes empresas", nome: "Elite", mensal: 2990, desc: "Para operações com várias frentes.", recursos: ["chatbot", "chatbot_ia", "ia_completa", "marketing", "voz", "multiempresa", "temporada"], limites: { usuarios: 50, ia_mes: 30000, imoveis: 50 } },
+  temporada: { porte: "Locação por temporada", nome: "Temporada", mensal: 197, desc: "Airbnb, Booking e Vrbo num lugar só, com IA para os hóspedes.", recursos: ["temporada", "chatbot", "chatbot_ia"], limites: { usuarios: 5, ia_mes: 5000, imoveis: 5 } },
+  temporada_pro: { porte: "Locação por temporada", nome: "Temporada Pro", mensal: 497, desc: "Para gestores com vários imóveis.", recursos: ["temporada", "chatbot", "chatbot_ia", "ia_completa", "marketing"], limites: { usuarios: 15, ia_mes: 20000, imoveis: 25 } }
 };
+// Fora da vitrine por padrão (quem já assina continua com o plano; o administrador geral pode mostrar de novo).
+const OCULTOS_PADRAO = new Set(["temporada", "temporada_pro"]);
 export const TESTE_DIAS = 7;
 const CARENCIA_MS = 3 * 86400000; // depois do vencimento, 3 dias para pagar sem perder o acesso
 const DIA = 86400000;
@@ -34,7 +36,7 @@ export async function lerPlanos(env) {
   for (const [id, p] of Object.entries(PLANOS_PADRAO)) {
     const o = c.planos?.[id] || {};
     const mensal = Number(o.mensal) > 0 ? Math.round(Number(o.mensal) * 100) / 100 : p.mensal;
-    planos[id] = { id, ...p, mensal, anual: Number(o.anual) > 0 ? Number(o.anual) : Math.round(mensal * 12 * (1 - desconto)), visivel: o.visivel !== false, limites: { ...p.limites, ...(o.limites || {}) } };
+    planos[id] = { id, ...p, mensal, anual: Number(o.anual) > 0 ? Number(o.anual) : Math.round(mensal * 12 * (1 - desconto)), visivel: o.visivel !== undefined ? o.visivel !== false : !OCULTOS_PADRAO.has(id), limites: { ...p.limites, ...(o.limites || {}) } };
   }
   return { planos, desconto_anual: desconto };
 }
