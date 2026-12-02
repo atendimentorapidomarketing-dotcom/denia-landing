@@ -10,6 +10,7 @@ import { gerarPdf } from "./pdf.js";
 import { conectarAgendaGoogle } from "./google.js";
 import { cronAgendaGoogle, sincronizarAgendaGoogle, desconectarAgendaGoogle } from "./gagenda.js";
 import { gerarXlsx } from "./planilha.js";
+import { notificarUsuarios } from "./push.js";
 import { AREAS_EQUIPE, rotasAgendaEquipe, cronAgendaEquipe, registrarHistorico, concluirItem, prioridadeValida, escopoValido, categoriaValida, repeticaoValida, diferencas, avisarMudanca, avisarPessoasZap, itensDoDia, textoDoDiaEquipe, situacaoDe, PRIORIDADES, CATEGORIAS_AGENDA, confirmarConta } from "./agendaequipe.js";
 
 export const DDL_ADMIN = [
@@ -969,6 +970,17 @@ export async function agendaGeral(env, orgs, de, ate, agoraMs) {
   return out.sort((a, b) => a.data.localeCompare(b.data) || String(a.hora || "99").localeCompare(String(b.hora || "99")));
 }
 
+// Alguém deu o check: avisa no celular quem criou, o responsável e os administradores (menos quem concluiu).
+async function avisarConclusao(env, orgId, tipo, item, euP) {
+  try {
+    const ids = [item.criado_por_id, item.responsavel_id];
+    ids.push(...(((await env.DB.prepare("SELECT usuario_id FROM plt_membros WHERE org_id=? AND papel IN ('OWNER','ADMIN')").bind(orgId).all().catch(() => null))?.results) || []).map(x => x.usuario_id));
+    const para = [...new Set(ids.map(Number).filter(x => x && x !== Number(euP.id)))];
+    if (!para.length) return;
+    await notificarUsuarios(env, para, { titulo: `✅ ${euP.nome || "Alguém"} concluiu`.slice(0, 120), texto: `${tipo === "TAREFA" ? "Tarefa" : "Compromisso"}: ${item.titulo}`.slice(0, 200), url: "/app#/admin/tarefas", tag: `ok-${tipo}-${item.id}`, org: orgId });
+  } catch (e) { console.error("aviso de conclusão", e?.message); }
+}
+
 // ---------------------------------------------------------------------------
 // Rotas: /api/orgs/:id/adm/...
 // ---------------------------------------------------------------------------
@@ -980,7 +992,7 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
   // Agenda e manutenção a equipe pode ver e usar; dinheiro, contratos e configuração só o dono e os administradores.
   const area = partes[0];
   if (!equipe) return json({ erro: "Seu perfil é somente leitura." }, 403);
-  if (!["dia", "agenda", "rotinas", "servicos", "tarefas", "equipe", ...AREAS_EQUIPE].includes(area) && !admin) return json({ erro: "Esta parte da administração é visível só para o dono e os administradores." }, 403);
+  if (!["dia", "agenda", "rotinas", "servicos", "tarefas", "equipe", "lista", "novidades", ...AREAS_EQUIPE].includes(area) && !admin) return json({ erro: "Esta parte da administração é visível só para o dono e os administradores." }, 403);
   const quem = k.sessao?.usuario?.email || null;
   const euP = { id: k.sessao?.usuario?.id || null, nome: k.sessao?.usuario?.nome || quem };
   const hist = (tipo, id, acao, titulo, detalhe) => registrarHistorico(env, orgId, tipo, id, acao, titulo, detalhe, euP, ms, "painel");
@@ -1057,6 +1069,7 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
       if (partes[2] === "feito" && metodo === "POST") {
         const { c } = await corpo();
         const r = await concluirItem(env, orgId, "TAREFA", id1, euP, ms, "painel", Boolean(c?.desfazer));
+        if (!r.erro && !r.ja && !c?.desfazer) await avisarConclusao(env, orgId, "TAREFA", atual, euP);
         return r.erro ? json({ erro: r.erro }, 404) : json({ ok: true, proximo: r.proximo || null });
       }
       if (metodo === "PUT") {
@@ -1073,6 +1086,30 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
       }
       if (metodo === "DELETE") { await env.DB.prepare("DELETE FROM adm_tarefas WHERE id=? AND org_id=?").bind(id1, orgId).run(); await hist("TAREFA", id1, "excluiu", atual.titulo, atual.prazo ? `prazo era ${br(atual.prazo)}` : ""); await avisarMudanca(env, k, orgId, atual, "excluída", euP, ms); return json({ ok: true }); }
     }
+  }
+
+  // ----- Lista de afazeres (como To-Do / Todoist): tarefas e compromissos juntos, com a bolinha para concluir.
+  if (area === "lista" && metodo === "GET") {
+    const minhas = url.searchParams.get("minhas") ? Number(euP.id || 0) : 0, ate = somarDias(hoje, 14);
+    const filtroT = minhas ? " AND (t.responsavel_id=? OR t.responsavel_id IS NULL)" : "", filtroA = minhas ? " AND (a.responsavel_id=? OR a.responsavel_id IS NULL)" : "", am = minhas ? [minhas] : [];
+    const inicioHoje = Date.parse(hoje + "T03:00:00Z");
+    const ts = (await env.DB.prepare(`SELECT t.*, COALESCE(NULLIF(u.nome,''), u.email) AS responsavel_nome FROM adm_tarefas t LEFT JOIN plt_usuarios u ON u.id=t.responsavel_id
+      WHERE t.org_id=? AND (t.feito=0 OR t.feito_ms >= ?)${filtroT} ORDER BY t.id LIMIT 600`).bind(orgId, inicioHoje, ...am).all()).results || [];
+    const cs = (await env.DB.prepare(`SELECT a.*, COALESCE(NULLIF(u.nome,''), u.email) AS responsavel_nome FROM adm_agenda a LEFT JOIN plt_usuarios u ON u.id=a.responsavel_id
+      WHERE a.org_id=? AND ((a.feito=0 AND a.data <= ?) OR (a.feito=1 AND a.feito_ms >= ?))${filtroA} ORDER BY a.data, COALESCE(a.hora,'99:99') LIMIT 600`).bind(orgId, ate, inicioHoje, ...am).all()).results || [];
+    const base = x => ({ id: x.id, titulo: x.titulo, feito: Boolean(x.feito), feito_por: x.feito_por || null, feito_ms: x.feito_ms || null, prioridade: prioridadeValida(x.prioridade), responsavel_nome: x.responsavel_nome || null, obs: x.obs || null, criado_por: x.criado_por || null });
+    const itens = [
+      ...ts.map(t => ({ ...base(t), tipo: "T", data: t.prazo || null, hora: null, checklist: (() => { try { return JSON.parse(t.checklist || "[]"); } catch { return []; } })() })),
+      ...cs.map(a => ({ ...base(a), tipo: "C", data: a.data, hora: a.hora || null, local: a.local || null, quem: a.quem || null, google: a.origem === "google" }))
+    ];
+    return json({ hoje, agora: ms, eu: euP.id, itens });
+  }
+  // ----- Novidades desde o último olhar (quem concluiu, reabriu ou criou): a tela de todos se atualiza sozinha.
+  if (area === "novidades" && metodo === "GET") {
+    const desde = Math.max(ms - 10 * 60000, Number(url.searchParams.get("desde")) || ms);
+    const ev = (await env.DB.prepare(`SELECT tipo, item_id, acao, titulo, por, por_id, canal, ms FROM adm_historico WHERE org_id=? AND ms > ? AND tipo IN ('TAREFA','AGENDA')
+      AND acao IN ('concluiu','reabriu','criou','apagou','transferiu','adiou','alterou') ORDER BY ms LIMIT 50`).bind(orgId, desde).all()).results || [];
+    return json({ agora: ms, eventos: ev.filter(e => !euP.id || Number(e.por_id) !== Number(euP.id)) });
   }
 
   // ----- Agenda e compromissos
@@ -1126,6 +1163,7 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
       if (partes[2] === "feito" && metodo === "POST") {
         const { c } = await corpo();
         const r = await concluirItem(env, orgId, "AGENDA", id1, euP, ms, "painel", Boolean(c?.desfazer));
+        if (!r.erro && !r.ja && !c?.desfazer) await avisarConclusao(env, orgId, "AGENDA", atual, euP);
         return r.erro ? json({ erro: r.erro }, 404) : json({ ok: true, proximo: r.proximo || null });
       }
       if (metodo === "PUT") {

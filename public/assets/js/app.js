@@ -8398,7 +8398,7 @@ Botão só com texto = resposta.` })),
   const admEstado = { mes: null, moeda: "BRL" };
   const dinA = c => dinheiroFin(c, admEstado.moeda);
   const hojeUi = () => isoLocal(new Date());
-  const ABAS_ADMIN = { hoje: "O dia", agenda: "Agenda e compromissos", contas: "Banco e caixa", alugueis: "Aluguéis (detalhes)", manutencao: "Manutenção e obrigações", documentos: "Documentos e validades", relatorio: "Relatório do mês", cadastros: "Cadastros", empresas: "Todas as empresas", tarefas: "Tarefas", geral: "Agenda de todas as empresas", ajustes: "Ajustes e importação", avisos: "WhatsApp e celular", equipe: "Relatório da equipe" };
+  const ABAS_ADMIN = { hoje: "O dia", agenda: "Agenda e compromissos", contas: "Banco e caixa", alugueis: "Aluguéis (detalhes)", manutencao: "Manutenção e obrigações", documentos: "Documentos e validades", relatorio: "Relatório do mês", cadastros: "Cadastros", empresas: "Todas as empresas", tarefas: "Tarefas e compromissos", geral: "Agenda de todas as empresas", ajustes: "Ajustes e importação", avisos: "WhatsApp e celular", equipe: "Relatório da equipe" };
   const ABAS_EQUIPE = ["hoje", "agenda", "manutencao", "tarefas", "geral", "avisos", "equipe"];
   const entradaTxt = (valor, ph, extra = {}) => h("input", { class: "entrada", type: "text", value: valor ?? "", placeholder: ph || "", ...extra });
   const entradaData = valor => h("input", { class: "entrada", type: "date", value: valor || "" });
@@ -8425,6 +8425,7 @@ Botão só com texto = resposta.` })),
 
   // ----- O dia
   async function admHoje(el, vivo) {
+    vigiarEquipe();
     const d = await adm("dia");
     if (!vivo()) return;
     admEstado.moeda = d.moeda || "BRL";
@@ -8631,6 +8632,7 @@ Botão só com texto = resposta.` })),
   }
 
   async function admAgenda(el, vivo) {
+    vigiarEquipe();
     const salva = admEstado.visAgenda || armazenamento.ler("denia_adm_vis") || "dia";
     const vis = admEstado.visAgenda = ["dia", "semana", "mes", "lista"].includes(salva) ? salva : "dia";
     const ref = admEstado.refAgenda = admEstado.refAgenda || hojeUi();
@@ -8846,8 +8848,91 @@ Botão só com texto = resposta.` })),
         aviso("Tarefa salva.", "ok"); recarregarAdm();
       });
   }
+  // Tarefas e compromissos numa lista só, como To-Do / Todoist: toque na bolinha para concluir. Fica registrado quem
+  // concluiu e quando, e a tela de quem estiver na mesma empresa se atualiza sozinha (vigiarEquipe).
   async function admTarefas(el, vivo) {
-    const ver = admEstado.verTarefas = admEstado.verTarefas || "abertas";
+    const ver = admEstado.verTarefas = admEstado.verTarefas || "lista";
+    if (ver !== "lista") return admTarefasCompleta(el, vivo);
+    const r = await adm(`lista${admEstado.tarefasMinhas ? "?minhas=1" : ""}`);
+    if (!vivo()) return;
+    vigiarEquipe(r.agora);
+    const hoje = r.hoje, amanha = new Date(Date.parse(hoje + "T12:00:00Z") + 86400000).toISOString().slice(0, 10);
+    const peso = { EXTREMA: 0, ALTA: 1, NORMAL: 2, BAIXA: 3 };
+    const ordem = (a, b) => String(a.data || "9999").localeCompare(String(b.data || "9999")) || String(a.hora || "99").localeCompare(String(b.hora || "99")) || peso[a.prioridade] - peso[b.prioridade] || a.id - b.id;
+    const abertos = r.itens.filter(x => !x.feito).sort(ordem), feitos = r.itens.filter(x => x.feito).sort((a, b) => (b.feito_ms || 0) - (a.feito_ms || 0));
+    const grupos = [
+      ["Atrasadas", abertos.filter(x => x.data && x.data < hoje), "atrasado"],
+      ["Hoje", abertos.filter(x => x.data === hoje), "hoje"],
+      ["Amanhã", abertos.filter(x => x.data === amanha), ""],
+      ["Próximos dias", abertos.filter(x => x.data && x.data > amanha), ""],
+      ["Sem prazo", abertos.filter(x => !x.data), ""]
+    ];
+    const hora = ms0 => new Date(ms0).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+    const quandoFoi = ms0 => { const d = new Date(ms0); return d.toDateString() === new Date().toDateString() ? `às ${hora(ms0)}` : horaMs(ms0); };
+    async function marcar(x, li) {
+      const desfazer = x.feito;
+      li.classList.toggle("feito", !desfazer); li.classList.add("mexendo");
+      try {
+        const res = await adm(`${x.tipo === "T" ? "tarefas" : "agenda"}/${x.id}/feito`, { metodo: "POST", corpo: desfazer ? { desfazer: true } : {} });
+        if (!desfazer) aviso(res.proximo ? `Concluído ✓ Próxima vez: ${dataCurtaFin(res.proximo.data || res.proximo.prazo || "")}.` : "Concluído ✓", "ok");
+        setTimeout(() => { if (vivo()) recarregarAdm(); }, desfazer ? 0 : 450);
+      } catch (e) { li.classList.toggle("feito", desfazer); li.classList.remove("mexendo"); aviso(e.message, "erro"); }
+    }
+    async function abrir(x) {
+      if (x.tipo === "C") { admEstado.refAgenda = x.data; location.hash = "#/admin/agenda"; return; }
+      try { const t = ((await adm("tarefas?ver=todas")).tarefas || []).find(y => y.id === x.id); if (t) editarTarefa(t); } catch (e) { aviso(e.message, "erro"); }
+    }
+    const linha = x => {
+      const li = h("li", { class: "todo-item" + (x.feito ? " feito" : "") + (x.prioridade === "EXTREMA" ? " p-extrema" : x.prioridade === "ALTA" ? " p-alta" : "") });
+      const bola = h("button", { type: "button", class: "todo-bola", role: "checkbox", "aria-checked": x.feito ? "true" : "false", "aria-label": x.feito ? `Reabrir: ${x.titulo}` : `Concluir: ${x.titulo}`, title: x.feito ? "Reabrir" : "Concluir", onclick: () => marcar(x, li) },
+        h("span", { class: "todo-v", "aria-hidden": "true", text: "✓" }));
+      const meta = [x.tipo === "C" ? (x.hora ? `🕑 ${x.hora}` : "📅 dia todo") : "☑ tarefa",
+        x.data && x.data !== hoje && !x.feito && dataCurtaFin(x.data).slice(0, 5), x.local, x.quem && "com " + x.quem, x.responsavel_nome && "👤 " + x.responsavel_nome,
+        x.checklist && x.checklist.length ? `${x.checklist.filter(c => c.ok).length}/${x.checklist.length} itens` : "", x.google && "Google Agenda"].filter(Boolean).join(" · ");
+      li.append(bola, h("div", { class: "todo-txt", role: "button", tabindex: "0", onclick: () => abrir(x), onkeydown: e => { if (e.key === "Enter") abrir(x); } },
+        h("span", { class: "todo-titulo" }, seloPrio(x.prioridade), " ", x.titulo),
+        h("span", { class: "todo-meta", text: meta }),
+        x.feito ? h("span", { class: "todo-quem", text: `✓ Concluído por ${x.feito_por || "alguém"} ${x.feito_ms ? quandoFoi(x.feito_ms) : ""}` }) : null));
+      return li;
+    };
+    const chip = (v, n) => h("button", { type: "button", class: "aba" + (ver === v ? " ativo" : ""), "aria-pressed": ver === v ? "true" : "false", onclick: () => { admEstado.verTarefas = v; navegar(); } }, n);
+    const vazios = abertos.length === 0;
+    trocar(el, cabeca("Tarefas e compromissos", "Toque na bolinha para concluir. Todo mundo da empresa vê na hora quem concluiu e quando.", botao("+ Tarefa", () => editarTarefa(null), "btn-primario")),
+      escreverCompromisso(() => recarregarAdm(), { tarefa: true }),
+      h("div", { class: "fin-mes" }, h("div", { class: "abas abas-chips", role: "group" }, chip("lista", "Lista"), chip("feitas", "Concluídas"), chip("todas", "Todas as tarefas")),
+        h("label", { class: "fin-check" }, h("input", { type: "checkbox", checked: Boolean(admEstado.tarefasMinhas), onchange: e => { admEstado.tarefasMinhas = e.target.checked; navegar(); } }), " Só as minhas"),
+        h("span", { class: "todo-aovivo", title: "A lista se atualiza sozinha quando alguém conclui" }, h("i"), " ao vivo")),
+      h("section", { class: "cartao vidro todo" },
+        vazios ? vazio("Tudo em dia 🎉", "Nada pendente. Escreva acima para criar uma tarefa: pedir orçamento da pintura até sexta.") : null,
+        ...grupos.filter(([, l]) => l.length).map(([nome, l, cls]) => h("div", { class: "todo-grupo " + cls }, h("h3", { class: "todo-cab" }, nome, h("span", { class: "todo-n", text: String(l.length) })), h("ul", { class: "todo-lista" }, l.map(linha)))),
+        feitos.length ? h("details", { class: "todo-grupo todo-feitos", open: true }, h("summary", { class: "todo-cab" }, "Concluídas hoje", h("span", { class: "todo-n", text: String(feitos.length) })), h("ul", { class: "todo-lista" }, feitos.map(linha))) : null));
+  }
+
+  // Ao vivo: a cada 10 s, olha o que os outros da empresa concluíram, reabriram ou criaram, avisa e atualiza a tela.
+  const vigia = { timer: null, desde: 0, org: null };
+  function vigiarEquipe(agoraServidor) {
+    const org = estado.org && estado.org.id;
+    if (vigia.org !== org || !vigia.desde) { vigia.org = org; vigia.desde = agoraServidor || 0; }
+    if (vigia.timer) return;
+    const NOMES = { concluiu: "concluiu", reabriu: "reabriu", criou: "criou", apagou: "apagou", transferiu: "transferiu", adiou: "adiou", alterou: "alterou" };
+    vigia.timer = setInterval(async () => {
+      if (document.hidden || !estado.org || !/^#\/admin\//.test(location.hash)) return;
+      if (estado.org.id !== vigia.org) { vigia.org = estado.org.id; vigia.desde = 0; }
+      try {
+        const primeira = !vigia.desde;
+        const x = await adm(`novidades?desde=${vigia.desde || 0}`);
+        vigia.desde = x.agora;
+        if (primeira || !x.eventos.length) return;
+        for (const e of x.eventos.slice(-3)) aviso(`${e.acao === "concluiu" ? "✅ " : ""}${e.por || "Alguém"} ${NOMES[e.acao] || e.acao}: ${e.titulo || ""}`.slice(0, 140), "ok");
+        const aba = (location.hash.split("/")[2] || "hoje").split("?")[0];
+        const ocupado = !$("modal").classList.contains("oculto") || !$("gaveta").classList.contains("oculto") || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+        if (["tarefas", "agenda", "hoje"].includes(aba) && !ocupado) recarregarAdm();
+      } catch { /* sem rede: tenta de novo */ }
+    }, 10000);
+  }
+
+  async function admTarefasCompleta(el, vivo) {
+    const ver = admEstado.verTarefas;
     const r = await adm(`tarefas?ver=${ver}${admEstado.tarefasMinhas ? "&minhas=1" : ""}`);
     if (!vivo()) return;
     const marcar = async (t, desfazer) => { try { await adm(`tarefas/${t.id}/feito`, { metodo: "POST", corpo: desfazer ? { desfazer: true } : {} }); aviso(desfazer ? "Reaberta." : "Concluída.", "ok"); recarregarAdm(); } catch (e) { aviso(e.message, "erro"); } };
@@ -8855,7 +8940,7 @@ Botão só com texto = resposta.` })),
     const chip = (v, n) => h("button", { type: "button", class: "aba" + (ver === v ? " ativo" : ""), "aria-pressed": ver === v ? "true" : "false", onclick: () => { admEstado.verTarefas = v; navegar(); } }, n);
     trocar(el, cabeca("Tarefas", "O que precisa ser feito, com ou sem prazo, quem cuida e quando cobrar retorno. Também por voz ou no Telegram (/tarefa).", botao("+ Tarefa", () => editarTarefa(null), "btn-primario")),
       escreverCompromisso(() => recarregarAdm(), { tarefa: true }),
-      h("div", { class: "fin-mes" }, h("div", { class: "abas abas-chips", role: "group" }, chip("abertas", "Abertas"), chip("feitas", "Concluídas"), chip("todas", "Todas")),
+      h("div", { class: "fin-mes" }, h("div", { class: "abas abas-chips", role: "group" }, chip("lista", "Lista"), chip("feitas", "Concluídas"), chip("todas", "Todas as tarefas")),
         h("label", { class: "fin-check" }, h("input", { type: "checkbox", checked: Boolean(admEstado.tarefasMinhas), onchange: e => { admEstado.tarefasMinhas = e.target.checked; navegar(); } }), " Só as minhas")),
       h("section", { class: "cartao vidro" }, r.tarefas.length ? h("ul", { class: "prb-lista" }, r.tarefas.map(t => h("li", { class: "prb-item" + (t.prioridade === "EXTREMA" && !t.feito ? " prio-extrema" : t.prioridade === "ALTA" && !t.feito ? " prio-alta" : ""), style: (t.prioridade === "EXTREMA" || t.prioridade === "ALTA") && !t.feito ? "" : "border-color:var(--borda)" }, h("div", {},
         h("strong", {}, seloPrio(t.prioridade), " ", `${t.feito ? "✓ " : ""}${t.titulo}`),
