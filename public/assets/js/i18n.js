@@ -97,23 +97,29 @@
   var faltando = {}, jaPedidos = {}, qtdFaltando = 0, pedindo = false, espera = null, rodadas = 0;
   function anotar(texto) {
     var k = limpo(texto);
-    if (!k || k.length > 600 || !/[A-Za-zÀ-ú]{2}/.test(k) || faltando[k] || jaPedidos[k] || rodadas > 30) return;
+    if (!k || k.length > 600 || !/[A-Za-zÀ-ú]{2}/.test(k) || faltando[k] || jaPedidos[k] || rodadas > 80) return;
     faltando[k] = 1; qtdFaltando++;
     clearTimeout(espera); espera = setTimeout(pedirFaltando, 700);
   }
+  // Pede em partes de 150; o que o servidor ainda não conseguiu (ocupado, IA lenta) volta para a fila até 3 vezes.
+  var tentativas = {};
   function pedirFaltando() {
     if (pedindo || !qtdFaltando) return;
-    var lista = Object.keys(faltando).slice(0, 300);
-    lista.forEach(function (k) { delete faltando[k]; jaPedidos[k] = 1; }); qtdFaltando = Object.keys(faltando).length;
+    var lista = Object.keys(faltando).slice(0, 150);
+    lista.forEach(function (k) { delete faltando[k]; jaPedidos[k] = 1; tentativas[k] = (tentativas[k] || 0) + 1; }); qtdFaltando = Object.keys(faltando).length;
     pedindo = true; rodadas++;
     fetch("/api/i18n/" + idioma, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ textos: lista }) })
       .then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; })
       .then(function (d) {
-        var novos = 0;
-        Object.keys((d && d.t) || {}).forEach(function (k) { if (T[k] == null) { T[k] = d.t[k]; novos++; } });
+        var novos = 0, t = (d && d.t) || {};
+        Object.keys(t).forEach(function (k) { if (T[k] == null) { T[k] = t[k]; novos++; } });
         if (novos) { feitos = new WeakMap(); tudo(); }
+        // Ainda faltando no catálogo: tenta de novo daqui a pouco.
+        var voltar = d && d.pendentes ? lista.filter(function (k) { return t[k] == null && tentativas[k] < 3; }) : [];
+        voltar.forEach(function (k) { delete jaPedidos[k]; });
         pedindo = false;
-        if (qtdFaltando) { clearTimeout(espera); espera = setTimeout(pedirFaltando, 700); }
+        if (qtdFaltando) { clearTimeout(espera); espera = setTimeout(pedirFaltando, 300); }
+        else if (voltar.length) { clearTimeout(espera); espera = setTimeout(function () { feitos = new WeakMap(); tudo(); }, 4000); }
       });
   }
   function percorrer(no) {

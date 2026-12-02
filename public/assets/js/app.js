@@ -7217,6 +7217,149 @@ Botão só com texto = resposta.` })),
   const mesCurtoG = m => { const [a, mm] = m.split("-"); return `${["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][Number(mm) - 1]}/${a.slice(2)}`; };
 
   // ----- Gráficos do perfil: 18 meses de desempenho, avaliações, respostas, posts e mapa de posição.
+  // ----- Painel do perfil (como os painéis de GBP: período, cartões com variação, origens, ações e comparação).
+  // Números oficiais, dia a dia; o que é cálculo da DENIA aparece marcado como tal.
+  function painelExecutivoGoogle(des, cartao) {
+    const G = window.DeniaGraficos;
+    const nf1 = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 });
+    const dd = des && des.diario;
+    const caixa = h("div", { class: "gx-executivo" });
+    if (!dd || !dd.linhas || !dd.linhas.length) return caixa;
+    const ix = Object.fromEntries(dd.campos.map((c, i) => [c, i]));
+    const val = (l, c) => (ix[c] == null ? 0 : Number(l[ix[c]]) || 0);
+    const pesq = l => val(l, "pesquisa_celular") + val(l, "pesquisa_computador");
+    const maps = l => val(l, "maps_celular") + val(l, "maps_computador");
+    const imp = l => pesq(l) + maps(l);
+    const acoes = l => ["ligacoes", "rotas", "cliques_site", "mensagens", "reservas", "pedidos_comida", "cliques_cardapio"].reduce((t, c) => t + val(l, c), 0);
+    // O Google publica com alguns dias de atraso: o painel termina no último dia que já tem números.
+    let fimI = dd.linhas.length - 1;
+    while (fimI > 0 && imp(dd.linhas[fimI]) === 0 && acoes(dd.linhas[fimI]) === 0) fimI--;
+    const linhas = dd.linhas.slice(0, fimI + 1);
+    const soma = (fatia, f) => fatia.reduce((t, l) => t + f(l), 0);
+    const METRICAS_P = [
+      ["Visualizações", imp, "Vezes que o perfil apareceu (Pesquisa + Maps). São exibições, não pessoas diferentes."],
+      ["Na Pesquisa", pesq, "Exibições na Pesquisa do Google (celular e computador)."],
+      ["No Maps", maps, "Exibições no Google Maps (celular e computador)."],
+      ["Cliques para ligar", l => val(l, "ligacoes"), "Toques no botão Ligar. Não quer dizer que a ligação foi atendida."],
+      ["Pedidos de rota", l => val(l, "rotas"), "Pedidos de rota até a empresa. Não é visita confirmada."],
+      ["Cliques no site", l => val(l, "cliques_site"), "Toques no botão Site."],
+      ["Mensagens", l => val(l, "mensagens"), "Conversas iniciadas pelo perfil."],
+      ["Reservas", l => val(l, "reservas"), "Reservas feitas pelo Google."]
+    ].filter(([nome, f]) => !["Mensagens", "Reservas"].includes(nome) || soma(linhas, f) > 0);
+    const PERIODOS = [[7, "7 dias"], [30, "30 dias"], [90, "90 dias"], [180, "6 meses"], [365, "12 meses"]];
+    let dias = 30;
+    try { dias = Number(localStorage.getItem("denia_gx_periodo")) || 30; } catch { /* sem armazenamento */ }
+    const chips = h("div", { class: "gx-periodos" });
+    const corpo = h("div", { class: "gx-exec-corpo" });
+    caixa.append(h("section", { class: "cartao vidro gx-exec-topo" },
+      h("div", { class: "gx-exec-cab" },
+        h("div", {}, h("h3", { style: "margin:0", text: "Painel do perfil" }),
+          h("p", { class: "sub", style: "margin:4px 0 0", text: `Números oficiais do Google até ${dataCurtaFin(linhas[linhas.length - 1][0])}. O Google publica com alguns dias de atraso.` })),
+        chips)), corpo);
+    const varTxt = v => `${v >= 0 ? "▲" : "▼"} ${nf1.format(Math.abs(Math.round(v * 10) / 10))}%`;
+    function mini(valores) {
+      const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+      svg.setAttribute("viewBox", "0 0 100 26"); svg.setAttribute("class", "gx-mini"); svg.setAttribute("aria-hidden", "true");
+      if (valores.length > 1) {
+        const mx = Math.max(...valores, 1), mn = Math.min(...valores, 0);
+        const p = valores.map((v, i) => `${(i / (valores.length - 1) * 100).toFixed(1)},${(24 - (v - mn) / (mx - mn || 1) * 22).toFixed(1)}`).join(" ");
+        const linha = document.createElementNS(NS, "polyline"); linha.setAttribute("points", p); svg.appendChild(linha);
+      }
+      return svg;
+    }
+    function desenhar() {
+      chips.replaceChildren(...PERIODOS.map(([nd, rot]) => h("button", { type: "button", class: "gx-chip" + (nd === dias ? " ativo" : ""), "aria-pressed": nd === dias ? "true" : "false",
+        onclick: () => { dias = nd; try { localStorage.setItem("denia_gx_periodo", String(nd)); } catch { /* sem armazenamento */ } desenhar(); } }, rot)));
+      const n = Math.min(dias, linhas.length);
+      const modo = n <= 31 ? "dia" : "semana";
+      const atual = linhas.slice(-n), anterior = linhas.length >= 2 * n ? linhas.slice(-2 * n, -n) : null;
+      const iAno = linhas.length - 364 - n; // mesmo período do ano anterior (364 dias: mesmo dia da semana)
+      const ano = iAno >= 0 ? linhas.slice(iAno, iAno + n) : null;
+      function agrupar(fatia, f, rotulosDe) {
+        const g = new Map();
+        // Semanas contadas a partir do fim: a última é sempre completa; uma semana incompleta no começo sai do gráfico.
+        fatia.forEach((l, i) => {
+          const d = l[0], k = modo === "dia" ? i : Math.floor((fatia.length - 1 - i) / 7);
+          if (!g.has(k)) g.set(k, { ini: d, fim: d, valor: 0, n: 0 });
+          const o = g.get(k); o.fim = d; o.valor += f(l); o.n++;
+        });
+        const lista = [...g.values()].filter(o => modo === "dia" || o.n === 7).map(o => ({ rotulo: modo === "dia" ? dataCompleta(o.ini) : modo === "mes" ? nomeMesUi(o.ini.slice(0, 7)) : `${dataCurta(o.ini)} – ${dataCurta(o.fim)}`, curto: modo === "mes" ? mesCurtoG(o.ini.slice(0, 7)) : dataCurta(o.ini), valor: o.valor }));
+        return rotulosDe ? lista.map((p, i) => ({ ...p, curto: rotulosDe[i] ? rotulosDe[i].curto : p.curto })) : lista;
+      }
+      const cartoes = METRICAS_P.map(([nome, f, ajuda]) => {
+        const a = soma(atual, f), b = anterior ? soma(anterior, f) : null, c = ano ? soma(ano, f) : null;
+        const v = b ? (a / b - 1) * 100 : null, vy = c ? (a / c - 1) * 100 : null;
+        return h("div", { class: "gx-kpi vidro", title: ajuda },
+          h("span", { class: "gx-kpi-nome", text: nome }),
+          h("strong", { text: numero(a) }),
+          v != null && a === b ? h("span", { class: "gx-kpi-var", text: "= sem mudança" })
+            : v != null ? h("span", { class: "gx-kpi-var " + (v >= 0 ? "sobe" : "desce"), text: `${varTxt(v)} · ${a - b >= 0 ? "+" : "−"}${numero(Math.abs(a - b))}` })
+            : h("span", { class: "gx-kpi-var", text: b === 0 && a > 0 ? "novo no período" : "sem período anterior" }),
+          h("small", { text: [b != null ? `antes: ${numero(b)}` : "", vy != null ? `ano passado: ${varTxt(vy)}` : ""].filter(Boolean).join(" · ") }),
+          mini(agrupar(atual, f).map(x => x.valor)));
+      });
+      const tA = soma(atual, imp) ? soma(atual, acoes) / soma(atual, imp) * 100 : 0;
+      const tB = anterior && soma(anterior, imp) ? soma(anterior, acoes) / soma(anterior, imp) * 100 : null;
+      cartoes.push(h("div", { class: "gx-kpi vidro", title: "Calculada pela DENIA: ações (ligar, rota, site, mensagens, reservas) ÷ visualizações. Não é a conversão comercial do Google." },
+        h("span", { class: "gx-kpi-nome", text: "Taxa de interação" }), h("strong", { text: `${nf1.format(Math.round(tA * 10) / 10)}%` }),
+        tB != null ? h("span", { class: "gx-kpi-var " + (tA >= tB ? "sobe" : "desce"), text: `${tA >= tB ? "▲" : "▼"} ${nf1.format(Math.abs(Math.round((tA - tB) * 10) / 10))} p.p.` }) : h("span", { class: "gx-kpi-var", text: "" }),
+        h("small", { text: "métrica calculada pela DENIA" }), mini(agrupar(atual, l => imp(l) ? acoes(l) / imp(l) * 100 : 0).map(x => x.valor))));
+      const nomeP = PERIODOS.find(p => p[0] === dias)[1];
+      const compA = agrupar(atual, imp), compB = anterior ? agrupar(anterior, imp, compA) : null;
+      const blocosP = [
+        h("div", { class: "gx-kpis" }, cartoes),
+        h("div", { class: "grade grade-2" },
+          cartao("Visualizações: Pesquisa × Maps", `Últimos ${nomeP}${modo === "semana" ? ", por semana" : ", dia a dia"}. A altura total é o número de visualizações.`,
+            G.series({ series: [{ nome: "Google Maps", pontos: agrupar(atual, maps) }, { nome: "Pesquisa do Google", pontos: agrupar(atual, pesq) }], empilhar: true, area: true })),
+          cartao("De onde vieram as visualizações", "Pesquisa e Maps, no celular e no computador.",
+            G.rosca({ fatias: [["Maps no celular", "maps_celular"], ["Pesquisa no celular", "pesquisa_celular"], ["Maps no computador", "maps_computador"], ["Pesquisa no computador", "pesquisa_computador"]].map(([nome, c]) => ({ nome, valor: soma(atual, l => val(l, c)) })) }))),
+        cartao("Ações no perfil", "Cliques para ligar, pedidos de rota e cliques no site, na mesma escala.",
+          G.series({ series: [{ nome: "Cliques para ligar", pontos: agrupar(atual, l => val(l, "ligacoes")) }, { nome: "Pedidos de rota", pontos: agrupar(atual, l => val(l, "rotas")) }, { nome: "Cliques no site", pontos: agrupar(atual, l => val(l, "cliques_site")) }] }))
+      ];
+      if (compB && compB.length === compA.length) blocosP.push(cartao("Este período × período anterior", `Visualizações dos últimos ${nomeP} (linha cheia) e dos ${nomeP} antes deles (tracejada).`,
+        G.series({ series: [{ nome: "Este período", pontos: compA }, { nome: "Período anterior", tracejado: true, pontos: compB }] })));
+      corpo.replaceChildren(...blocosP);
+    }
+    desenhar();
+    return caixa;
+  }
+
+  // ----- Simulador de nota: quantas avaliações de 5★ para chegar a uma meta, e o peso de uma nota baixa.
+  // Usa a distribuição real quando existe; separa a média exata da nota arredondada que o Google mostra.
+  function simuladorNota(av, cartao) {
+    const nf2 = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const nf1 = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const dist = av.distribuicao || [];
+    const nLidas = dist.reduce((t, x) => t + x.n, 0), somaLidas = dist.reduce((t, x) => t + x.n * x.nota, 0);
+    const total0 = Number(av.total_google ?? nLidas) || nLidas;
+    const media0 = av.media_google != null ? Number(av.media_google) : nLidas ? somaLidas / nLidas : null;
+    if (!total0 || media0 == null) return cartao("Simulador de nota", "", vazio("Ainda sem avaliações", "Quando o perfil tiver avaliações, a DENIA calcula aqui quantas faltam para a sua meta."));
+    const soma0 = media0 * total0;
+    const meta = h("input", { class: "entrada", type: "number", min: "1", max: "5", step: "0.1", value: String(Math.min(4.9, Math.max(4.5, Math.ceil((media0 + 0.05) * 10) / 10))) });
+    const novas = h("input", { class: "entrada", type: "number", min: "0", max: "500", step: "1", value: "10" });
+    const estrelas = h("select", { class: "entrada" }, [5, 4, 3, 2, 1].map(n => h("option", { value: String(n), text: `${n} ★` })));
+    const saida = h("div", { class: "gx-simulador-saida" });
+    const arred = v => Math.round(v * 10) / 10;
+    function calcular() {
+      const alvo = Math.min(5, Math.max(1, Number(String(meta.value).replace(",", ".")) || 4.8));
+      const k = Math.max(0, Math.min(500, Number(novas.value) || 0)), e = Number(estrelas.value);
+      // 5★ necessárias: (soma + 5x) / (total + x) >= alvo - 0,05 (o Google arredonda para uma casa).
+      const limite = alvo - 0.05;
+      const precisa = media0 >= limite ? 0 : alvo >= 5 ? null : Math.ceil((limite * total0 - soma0) / (5 - limite));
+      const depois = (soma0 + e * k) / (total0 + k);
+      const umaRuim = (soma0 + 1) / (total0 + 1);
+      saida.replaceChildren(
+        h("p", {}, h("b", { text: "Hoje: " }), `${nf2.format(media0)} de média em ${numero(total0)} avaliações (o Google mostra ${nf1.format(arred(media0))} ★).`),
+        h("p", {}, h("b", { text: `Para mostrar ${nf1.format(alvo)} ★: ` }), precisa === 0 ? "você já chegou lá." : precisa == null ? "uma média exata de 5,0 só é possível sem nenhuma nota abaixo de 5." : `faltam ${numero(precisa)} avaliações de 5 ★ seguidas.`),
+        h("p", {}, h("b", { text: `Recebendo ${numero(k)} de ${e} ★: ` }), `a média vai para ${nf2.format(depois)} (o Google mostraria ${nf1.format(arred(depois))} ★).`),
+        h("p", { class: "sub" }, `Uma única avaliação de 1 ★ hoje levaria a média para ${nf2.format(umaRuim)}; para compensar, seriam precisas ${numero(Math.max(0, Math.ceil((media0 * (total0 + 1) - (soma0 + 1)) / (5 - media0 || 1))))} de 5 ★.`));
+    }
+    [meta, novas, estrelas].forEach(x => x.addEventListener("input", calcular));
+    calcular();
+    return cartao("Simulador de nota", "Quantas avaliações faltam para a meta, e o que acontece com novas avaliações. Cálculo da DENIA sobre os números atuais do perfil.",
+      h("div", { class: "gx-simulador" }, h("label", {}, "Meta de nota", meta), h("label", {}, "Novas avaliações", novas), h("label", {}, "Nota delas", estrelas)), saida);
+  }
+
   async function abaGraficosGoogle(area, marca) {
     const d = await mk(`google/graficos?marca=${marca.id}`, { fresco: true });
     if (!d.conectada) { trocar(area, h("section", { class: "cartao vidro" }, vazio("Conecte o Google deste perfil", "Os gráficos usam os números oficiais do perfil."))); return; }
@@ -7244,77 +7387,34 @@ Botão só com texto = resposta.` })),
       if (mesmo && mesmo.visualizacoes) { const v = (a1.visualizacoes / mesmo.visualizacoes - 1) * 100; leitura.push([v >= 0 ? "bom" : "ruim", v >= 0 ? "▲" : "▼", "Comparado com o mesmo mês do ano passado: ", `${varTxt(v)} (${numero(mesmo.visualizacoes)} → ${numero(a1.visualizacoes)}).`]); }
       const ult6 = completos.slice(-6).map(x => x.visualizacoes), tend = G.tendencia(ult6, 3);
       if (ult6.length >= 4) { const m6 = ult6.reduce((s0, v) => s0 + v, 0) / ult6.length, ritmo = m6 ? (tend.inclinacao / m6) * 100 : 0; leitura.push([Math.abs(ritmo) < 1.5 ? "dica" : ritmo > 0 ? "bom" : "ruim", Math.abs(ritmo) < 1.5 ? "→" : ritmo > 0 ? "▲" : "▼", "Tendência dos últimos 6 meses: ", Math.abs(ritmo) < 1.5 ? "estável." : `${ritmo > 0 ? "subindo" : "caindo"} cerca de ${pctTxt(Math.abs(ritmo))} ao mês. Mantido esse ritmo, o próximo mês fica perto de ${numero(tend.projecao[0])} visualizações (estimativa).`]); }
-      if (a1 && a1.visualizacoes) { const c = conv(a1), dif = c - convMedia; leitura.push([dif >= 0 ? "bom" : "ruim", dif >= 0 ? "✓" : "!", `Conversão em ${nomeMesUi(a1.mes)}: ${pctTxt(c)} `, `de quem viu o perfil ligou, pediu rota, foi ao site ou mandou mensagem (média dos 18 meses: ${pctTxt(convMedia)}).`]); }
+      if (a1 && a1.visualizacoes) { const c = conv(a1), dif = c - convMedia; leitura.push([dif >= 0 ? "bom" : "ruim", dif >= 0 ? "✓" : "!", `Taxa de interação em ${nomeMesUi(a1.mes)}: ${pctTxt(c)} `, `das visualizações viraram uma ação (ligar, rota, site ou mensagem). Média dos 18 meses: ${pctTxt(convMedia)}. Cálculo da DENIA, não é a conversão comercial.`]); }
       if (des.semana && des.semana.some(x => x.visualizacoes)) { const dias = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"], ord = [...des.semana].sort((a, b) => b.visualizacoes - a.visualizacoes); leitura.push(["dica", "★", `${dias[ord[0].dia][0].toUpperCase() + dias[ord[0].dia].slice(1)} é o dia mais forte `, `(média de ${numero(ord[0].visualizacoes)} visualizações; ${dias[ord[6].dia]} é o mais fraco, ${numero(ord[6].visualizacoes)}). Publique posts e ofertas na véspera e no dia.`]); }
       if ((t.maps || 0) + (t.buscas || 0)) { const pm = t.maps / (t.maps + t.buscas) * 100; leitura.push(["dica", "◎", `${pctTxt(pm)} das visualizações vêm do Google Maps `, pm >= 50 ? "— fotos, horário e avaliações pesam mais que o texto: mantenha fotos novas e responda todas as avaliações." : "— a Pesquisa domina: o nome dos serviços na descrição e nos posts ajuda a aparecer mais."]); }
       const pal = (des.palavras || []).filter(x => x.buscas);
       if (pal.length >= 3) { const tot = pal.reduce((s0, x) => s0 + x.buscas, 0); let acc = 0, n80 = 0; for (const x of [...pal].sort((a, b) => b.buscas - a.buscas)) { acc += x.buscas; n80++; if (acc / tot >= 0.8) break; } leitura.push(["dica", "#", `"${pal[0].palavra}" é o termo que mais traz clientes `, `(${numero(pal[0].buscas)} buscas). ${n80} de ${pal.length} termos somam 80% das buscas: use-os nos posts e nas respostas.`]); }
       if (leitura.length) blocos.push(cartao("O que os números dizem", "Leitura automática dos números oficiais do Google. Os valores marcados como estimativa são projeções do ritmo atual, não garantia.",
         h("ul", { class: "gx-leitura" }, leitura.map(([tipo, ic, forte, resto]) => h("li", {}, h("span", { class: `ic ${tipo}`, text: ic }), h("span", {}, h("b", { text: forte }), resto))))));
-      blocos.push(h("section", { class: "grade grade-4" }, metrica("Visualizações (18 meses)", numero(t.visualizacoes || 0), `Pesquisa ${numero(t.buscas || 0)} · Maps ${numero(t.maps || 0)}`),
-        metrica("Interações", numero(t.interacoes || 0), `Ligações ${numero(t.ligacoes || 0)} · Rotas ${numero(t.rotas || 0)}`), metrica("Cliques no site", numero(t.cliques_site || 0), `Mensagens ${numero(t.mensagens || 0)}`),
-        metrica("Conversão", t.visualizacoes ? pctTxt(convMedia) : "—", "interações ÷ visualizações")));
-      // Visualizações por mês com a projeção dos próximos 3 meses (tracejada, marcada como estimativa).
+      blocos.push(painelExecutivoGoogle(des, cartao));
+      // Palavras-chave do mês passado (as que têm menos de 15 buscas o Google só informa como "menos de 15").
+      const pals = (des.palavras || []).filter(x => x.buscas || x.menos_de).slice(0, 15);
+      if (pals.length) blocos.push(cartao("Palavras-chave que trouxeram o perfil", "Mês passado, número oficial do Google. Termos com menos de 15 buscas aparecem com o limite informado pelo Google, não com o valor exato.",
+        barras(pals.map(x => ({ rotulo: x.buscas ? x.palavra : `${x.palavra} (menos de ${x.menos_de})`, valor: x.buscas || x.menos_de })))));
+      // Histórico longo: visualizações por mês (18 meses) com a projeção marcada como estimativa.
       const proxMes = (m, k) => { const [a, mm] = m.split("-").map(Number), d0 = new Date(Date.UTC(a, mm - 1 + k, 1)); return d0.toISOString().slice(0, 7); };
       const baseProj = completos.length ? completos[completos.length - 1].mes : ult.mes;
       const projecao = tend.projecao.length && !parcial ? tend.projecao.map((v, k) => ({ rotulo: `${nomeMesUi(proxMes(baseProj, k + 1))} (estimativa)`, curto: mesCurtoG(proxMes(baseProj, k + 1)), valor: v })) : [];
-      blocos.push(cartao("Visualizações por mês", `De ${dataCurtaFin(des.de)} a ${dataCurtaFin(des.ate)}, números oficiais do Google (consolidados com 2 dias de atraso).${parcial ? " O último mês ainda está em andamento." : projecao.length ? " A parte tracejada é a projeção do ritmo dos últimos 6 meses." : ""}`,
+      blocos.push(cartao("Visualizações por mês (18 meses)", `De ${dataCurtaFin(des.de)} a ${dataCurtaFin(des.ate)}.${parcial ? " O último mês ainda está em andamento." : projecao.length ? " A parte tracejada é uma estimativa pelo ritmo atual, não garantia." : ""}`,
         G.series({ series: [{ nome: "Visualizações", pontos: serie("visualizacoes"), projecao }], area: true })));
-      // Onde viram o perfil: composição ao longo do tempo (empilhado) e no total (rosca).
-      const det = des.detalhe || {};
-      blocos.push(h("div", { class: "grade grade-2" },
-        cartao("Pesquisa × Maps, mês a mês", "Áreas empilhadas: a altura total é o número de visualizações.", G.series({ series: [{ nome: "Google Maps", pontos: serie("maps") }, { nome: "Pesquisa do Google", pontos: serie("buscas") }], empilhar: true, meia: true })),
-        cartao("Onde as pessoas viram o perfil", "Soma dos 18 meses.", G.rosca({ fatias: [{ nome: "Maps no celular", valor: det.maps_celular || 0 }, { nome: "Pesquisa no celular", valor: det.pesquisa_celular || 0 }, { nome: "Maps no computador", valor: det.maps_computador || 0 }, { nome: "Pesquisa no computador", valor: det.pesquisa_computador || 0 }], centro: "visualizações" }))));
-      // Mapa de calor do último ano, dia a dia.
-      const ano = des.ultimos365 || des.ultimos90 || [];
-      if (ano.length) blocos.push(cartao(`Visualizações dia a dia (${ano.length >= 300 ? "último ano" : `últimos ${ano.length} dias`})`, "Cada quadrado é um dia; quanto mais claro, mais gente viu o perfil. Mostra semanas fortes, feriados e quedas de uma vez.",
-        G.calendario({ dias: ano.map(x => ({ data: x.data, valor: x.visualizacoes, rotulo: dataCompleta(x.data) })), nome: "Visualizações" })));
-      // Ações: o que fizeram depois de ver (mês a mês, mesma unidade, um eixo) + composição + funil.
-      blocos.push(cartao("Ligações, rotas e cliques no site por mês", "As três ações que mais viram cliente. Mesma escala para comparar.",
-        G.series({ series: [{ nome: "Ligações", pontos: serie("ligacoes") }, { nome: "Pedidos de rota", pontos: serie("rotas") }, { nome: "Cliques no site", pontos: serie("cliques_site") }] })));
-      const funilEtapas = [{ rotulo: "Viram o perfil", valor: t.visualizacoes || 0 }, { rotulo: "Agiram (ligaram, rota, site, mensagem)", valor: t.interacoes || 0 }, { rotulo: "Ligaram", valor: t.ligacoes || 0 }];
-      blocos.push(h("div", { class: "grade grade-2" },
-        cartao("Funil do perfil (18 meses)", "De quem viu até quem ligou, com a passagem de uma etapa para a outra.", G.funil({ etapas: funilEtapas })),
-        cartao("O que fazem no perfil", "Tipos de interação, somados nos 18 meses.", G.rosca({ fatias: [["Ligações", t.ligacoes], ["Pedidos de rota", t.rotas], ["Cliques no site", t.cliques_site], ["Mensagens", t.mensagens], ["Reservas", t.reservas], ["Pedidos de comida", t.pedidos_comida], ["Cliques no cardápio", t.cliques_cardapio]].map(([nome, valor]) => ({ nome, valor: valor || 0 })), centro: "interações" }))));
-      // Conversão: velocímetro do último mês contra a média do próprio perfil, e a série mês a mês.
-      if (a1) blocos.push(h("div", { class: "grade grade-2" },
-        cartao(`Conversão em ${nomeMesUi(a1.mes)}`, "Interações ÷ visualizações. O traço é a média dos 18 meses do próprio perfil.", G.velocimetro({ valor: conv(a1), min: 0, max: Math.max(10, Math.ceil(Math.max(conv(a1), convMedia) * 1.6 / 5) * 5), referencia: convMedia, formato: pctTxt, rotulo: "conversão",
-          faixas: [{ ate: convMedia * 0.85, rotulo: "Abaixo da média do perfil", tipo: "ruim" }, { ate: convMedia * 1.1, rotulo: "Na média do perfil", tipo: "ok" }, { ate: 1000, rotulo: "Acima da média do perfil", tipo: "bom" }] })),
-        cartao("Conversão por mês", "Porcentagem de quem viu e agiu, mês a mês.", G.series({ series: [{ nome: "Conversão", pontos: meses.map(x => ponto(x, Math.round(conv(x) * 10) / 10)) }], formato: pctTxt, meia: true }))));
-      // De onde veio a mudança nos últimos 12 meses: cascata das variações mensais.
-      const doze = completos.slice(-13);
-      if (doze.length >= 4) blocos.push(cartao("De onde veio a mudança (últimos 12 meses)", `Começa nas visualizações de ${nomeMesUi(doze[0].mes)} e soma, mês a mês, quanto subiu (▲) ou caiu (▼) até ${nomeMesUi(doze[doze.length - 1].mes)}.`,
-        G.cascata({ inicio: { rotulo: nomeMesUi(doze[0].mes), curto: mesCurtoG(doze[0].mes), valor: doze[0].visualizacoes }, itens: doze.slice(1).map((x, i) => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.visualizacoes - doze[i].visualizacoes })), fim: "Total" })));
-      if (des.semana) blocos.push(h("div", { class: "grade grade-2" },
-        cartao("Visualizações por dia da semana", "Média de cada dia nos 18 meses: os dias mais fortes são os melhores para posts e ofertas.", graficoColunas(des.semana.map(x => ({ rotulo: ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"][x.dia], curto: ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][x.dia], valor: x.visualizacoes, extra: `${String(x.interacoes).replace(".", ",")} interações por dia` })), { nome: "Média por dia" })),
-        cartao("Últimos 90 dias", "Visualizações dia a dia, com a média móvel de 7 dias (tracejada) para ver a tendência sem o vai e vem.", (() => {
-          const u = des.ultimos90 || [];
-          const mm7 = u.map((x, i) => { const j = u.slice(Math.max(0, i - 6), i + 1); return Math.round(j.reduce((s0, y) => s0 + y.visualizacoes, 0) / j.length); });
-          return G.series({ series: [{ nome: "Visualizações", pontos: u.map(x => ({ rotulo: dataCompleta(x.data), curto: dataCurta(x.data), valor: x.visualizacoes, extra: `${numero(x.interacoes)} interações` })) }, { nome: "Média de 7 dias", tracejado: true, pontos: u.map((x, i) => ({ rotulo: dataCompleta(x.data), curto: dataCurta(x.data), valor: mm7[i] })) }], meia: true, marcarUltimo: false });
-        })())));
-      // Comparação ano a ano (colunas para cima e para baixo de zero, com sinal no texto).
-      const porMes = new Map(meses.map(x => [x.mes, x]));
-      const yoy = completos.map(x => { const ant = porMes.get(`${Number(x.mes.slice(0, 4)) - 1}${x.mes.slice(4)}`); return ant && ant.dias >= 28 && ant.visualizacoes ? { mes: x.mes, agora: x.visualizacoes, antes: ant.visualizacoes } : null; }).filter(Boolean);
-      if (yoy.length) blocos.push(cartao("Este ano × ano passado", "Visualizações de cada mês comparadas com o mesmo mês do ano anterior.",
-        G.series({ series: [{ nome: "Este ano", pontos: yoy.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.agora, extra: varTxt((x.agora / x.antes - 1) * 100) })) }, { nome: "Ano passado", tracejado: true, pontos: yoy.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.antes })) }] })));
-      // Pareto das palavras buscadas.
-      if ((des.palavras || []).length) blocos.push(cartao("O que as pessoas digitaram para achar o perfil", `Mês passado, número oficial do Google, do mais buscado para o menos buscado. Termos com menos de 15 buscas não entram na conta.`,
-        G.pareto({ itens: des.palavras.filter(x => x.buscas).slice(0, 25).map(x => ({ rotulo: x.palavra, valor: x.buscas })) })));
     } else blocos.push(cartao("Desempenho", "", h("p", { class: "nota nota-alerta", text: d.erro_desempenho ? `O Google não devolveu os números agora: ${d.erro_desempenho}` : "Sem números de desempenho ainda." })));
     const av = d.avaliacoes;
     blocos.push(h("section", { class: "grade grade-4" }, metrica("Nota no Google", av.media_google != null ? String(av.media_google).replace(".", ",") + " ★" : "—", `${numero(av.total_google ?? av.total)} avaliações`),
       metrica("Respondidas", av.taxa_resposta != null ? av.taxa_resposta + "%" : "—", "das avaliações do perfil"),
       metrica("Tempo de resposta", av.tempo_resposta_h ? (av.tempo_resposta_h.mediana < 48 ? `${String(av.tempo_resposta_h.mediana).replace(".", ",")} h` : `${Math.round(av.tempo_resposta_h.mediana / 24)} dias`) : "—", av.tempo_resposta_h ? `mediana · ${av.tempo_resposta_h.ate_24h_pct}% em até 24 h (${av.tempo_resposta_h.amostra} respostas, 12 meses)` : "aparece depois da próxima leitura completa"),
       metrica("Notas 1–2 ★", numero(av.distribuicao.filter(x => x.nota <= 2).reduce((s0, x) => s0 + x.n, 0)), "no total")));
-    if (av.media_google != null || av.taxa_resposta != null) blocos.push(h("div", { class: "grade grade-2" },
-      av.media_google != null ? cartao("Nota no Google", `${numero(av.total_google ?? av.total)} avaliações. Abaixo de 4,0 o perfil perde cliques para os concorrentes; acima de 4,5 vira argumento de venda.`,
-        G.velocimetro({ valor: Number(av.media_google), min: 1, max: 5, formato: v => `${String(Math.round(v * 10) / 10).replace(".", ",")} ★`, rotulo: "nota média", faixas: [{ ate: 3.99, rotulo: "Atenção: abaixo de 4,0", tipo: "ruim" }, { ate: 4.49, rotulo: "Boa — dá para chegar a 4,5", tipo: "ok" }, { ate: 5, rotulo: "Excelente", tipo: "bom" }] })) : null,
-      av.taxa_resposta != null ? cartao("Avaliações respondidas", "O Google valoriza responder todas; o cliente que lê também.",
-        G.velocimetro({ valor: Number(av.taxa_resposta), min: 0, max: 100, formato: pctTxt, rotulo: "respondidas", referencia: 90, faixas: [{ ate: 49.9, rotulo: "Responda as pendentes", tipo: "ruim" }, { ate: 89.9, rotulo: "Quase lá: meta de 90%", tipo: "ok" }, { ate: 100, rotulo: "Ótimo: meta atingida", tipo: "bom" }] })) : null));
+    blocos.push(simuladorNota(av, cartao));
     blocos.push(h("div", { class: "grade grade-2" },
       cartao("Distribuição das notas", "Todas as avaliações lidas do Google.", barras(av.distribuicao.map(x => ({ rotulo: `${x.nota} ★`, valor: x.n })))),
       cartao("Avaliações por mês", "Novas avaliações recebidas (últimos 24 meses).", av.por_mes.length ? graficoColunas(av.por_mes.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.n, extra: `nota média ${String(x.media).replace(".", ",")} · ${x.respondidas} respondidas${x.negativas ? ` · ${x.negativas} com nota 1–2` : ""}` })), { nome: "Avaliações" }) : vazio("Sem avaliações no período", ""))));
-    if (av.por_mes.length > 1) blocos.push(cartao("Respostas às avaliações por mês", "Porcentagem das avaliações de cada mês que receberam resposta. O Google valoriza responder todas.", graficoColunas(av.por_mes.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.n ? Math.round(x.respondidas / x.n * 100) : 0, extra: `${x.respondidas} de ${x.n} respondidas`, destaque: x.n && x.respondidas === x.n })), { nome: "Respondidas", formato: v => `${v}%` })));
     if (d.concorrentes_mapa) blocos.push(cartao(`Quem domina o mapa: "${d.concorrentes_mapa.palavra}"`, `Fatia dos pontos do mapa em que cada empresa aparece no top 3 (medição de ${quando(d.concorrentes_mapa.criado_ms)}).`, barras(d.concorrentes_mapa.lista.map(c0 => ({ rotulo: `${c0.nome}${c0.voce ? " (você)" : ""}`, valor: c0.top3_pct })), v => `${v}%`)));
     if (av.por_mes.length > 1) blocos.push(cartao("Nota média por mês", "Média das avaliações recebidas em cada mês (escala começa perto da menor nota, para mostrar a variação).", G.series({ series: [{ nome: "Nota média", pontos: av.por_mes.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: Math.round(x.media * 10) / 10, extra: `${x.n} avaliações` })) }], zero: false, formato: v => String(Math.round(v * 10) / 10).replace(".", ",") })));
     blocos.push(cartao("Posts publicados no Google por mês", "Publicados pela DENIA. Perfis com post toda semana aparecem mais.", (d.posts || []).length ? graficoColunas(d.posts.map(x => ({ rotulo: nomeMesUi(x.mes), curto: mesCurtoG(x.mes), valor: x.n })), { nome: "Posts" }) : vazio("Nenhum post publicado pela DENIA ainda", "")));
@@ -10247,7 +10347,7 @@ Botão só com texto = resposta.` })),
       dc.onmessage = e => { try { eventoAoVivo(JSON.parse(e.data)); } catch { /* evento desconhecido */ } };
       dc.onopen = () => {
         // A DENIA começa cumprimentando, como numa ligação.
-        enviarAoVivo({ type: "response.create", response: { instructions: aoVivo.video ? "Você acabou de entrar na reunião por vídeo. Cumprimente com naturalidade, em uma ou duas frases curtas, e pergunte sobre o que a pessoa quer conversar hoje." : "Cumprimente em uma frase curta e pergunte como pode ajudar." } });
+        enviarAoVivo({ type: "response.create", response: { instructions: aoVivo.video ? `Você acabou de entrar na reunião por vídeo com ${((estado.eu && estado.eu.usuario && estado.eu.usuario.nome) || "a pessoa").split(" ")[0]}. Cumprimente pelo primeiro nome, de acordo com a hora do dia, e em seguida dê um briefing executivo de no máximo 20 segundos: os 2 ou 3 pontos mais importantes da conta agora (o que precisa de atenção, uma boa notícia e uma oportunidade), com números reais dos DADOS DO PAINEL. Termine perguntando por onde a pessoa quer começar.` : "Cumprimente em uma frase curta e pergunte como pode ajudar." } });
         if (aoVivo.video) setTimeout(() => reuniao.enviarQuadro(false), 400);
       };
       pc.onconnectionstatechange = () => { if (["failed", "closed", "disconnected"].includes(pc.connectionState) && aoVivo.ativo) { mostrarMsg("erro", "A conversa ao vivo caiu. Toque no microfone para voltar."); pararAoVivo(); } };
@@ -10722,45 +10822,88 @@ Botão só com texto = resposta.` })),
   // da câmera de quem está na reunião (só depois de a pessoa falar, no máximo a cada 10 s, para gastar pouco).
   // ---------------------------------------------------------------------------
 
-  const ROSTO_DENIA = `<svg class="rosto-svg" viewBox="0 0 400 460" role="img" aria-label="DENIA">
+  const ROSTO_DENIA = `<svg class="rosto-svg" viewBox="0 0 400 480" role="img" aria-label="DENIA">
   <defs>
-    <radialGradient id="rd-pele" cx="50%" cy="40%" r="62%"><stop offset="0" stop-color="#f6d3b8"/><stop offset=".7" stop-color="#e8b593"/><stop offset="1" stop-color="#cf9272"/></radialGradient>
-    <linearGradient id="rd-cabelo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b2418"/><stop offset="1" stop-color="#20130c"/></linearGradient>
-    <linearGradient id="rd-blazer" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#312e81"/><stop offset="1" stop-color="#0f172a"/></linearGradient>
-    <radialGradient id="rd-iris" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#8a5a3c"/><stop offset=".75" stop-color="#4a2c1c"/><stop offset="1" stop-color="#2a170d"/></radialGradient>
-    <linearGradient id="rd-labio" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c8687a"/><stop offset="1" stop-color="#a94c5f"/></linearGradient>
-    <clipPath id="rd-olho-e"><ellipse cx="155" cy="222" rx="24" ry="14"/></clipPath>
-    <clipPath id="rd-olho-d"><ellipse cx="245" cy="222" rx="24" ry="14"/></clipPath>
+    <radialGradient id="rd-pele" cx="48%" cy="38%" r="70%"><stop offset="0" stop-color="#f7d9c4"/><stop offset=".55" stop-color="#ecbf9f"/><stop offset=".85" stop-color="#d9a17f"/><stop offset="1" stop-color="#c58b6a"/></radialGradient>
+    <linearGradient id="rd-pescoco" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9805f"/><stop offset=".35" stop-color="#d6a07e"/><stop offset="1" stop-color="#e2b090"/></linearGradient>
+    <linearGradient id="rd-cabelo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a2c1d"/><stop offset=".5" stop-color="#3a2116"/><stop offset="1" stop-color="#26150d"/></linearGradient>
+    <linearGradient id="rd-cabelo-luz" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8a5a3a" stop-opacity=".9"/><stop offset="1" stop-color="#8a5a3a" stop-opacity="0"/></linearGradient>
+    <linearGradient id="rd-blazer" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f2a5a"/><stop offset="1" stop-color="#0b1022"/></linearGradient>
+    <linearGradient id="rd-blusa" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f8fafc"/><stop offset="1" stop-color="#dbe3ee"/></linearGradient>
+    <radialGradient id="rd-iris" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#6b4a2e"/><stop offset=".45" stop-color="#7d5634"/><stop offset=".8" stop-color="#4b2e1a"/><stop offset="1" stop-color="#1c0f08"/></radialGradient>
+    <radialGradient id="rd-branco" cx="50%" cy="45%" r="60%"><stop offset=".6" stop-color="#fdfcfb"/><stop offset="1" stop-color="#e6d9d2"/></radialGradient>
+    <linearGradient id="rd-labio-s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9566a"/><stop offset="1" stop-color="#9c4157"/></linearGradient>
+    <linearGradient id="rd-labio-i" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c76378"/><stop offset="1" stop-color="#a9495f"/></linearGradient>
+    <radialGradient id="rd-sombra" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#7a4029" stop-opacity=".35"/><stop offset="1" stop-color="#7a4029" stop-opacity="0"/></radialGradient>
+    <radialGradient id="rd-luz" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff6ef" stop-opacity=".55"/><stop offset="1" stop-color="#fff6ef" stop-opacity="0"/></radialGradient>
+    <radialGradient id="rd-blush" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#e57f78" stop-opacity=".32"/><stop offset="1" stop-color="#e57f78" stop-opacity="0"/></radialGradient>
+    <clipPath id="rd-olho-e"><path d="M133 231C141 217 170 213 183 227C174 239 145 241 133 231Z"/></clipPath>
+    <clipPath id="rd-olho-d"><path d="M267 231C259 217 230 213 217 227C226 239 255 241 267 231Z"/></clipPath>
     <clipPath id="rd-boca"><path class="rd-boca-abertura"/></clipPath>
   </defs>
+  <path class="rd-cabelo-tras" d="M200 70C124 70 86 128 90 210C93 280 80 352 58 440C96 458 132 452 156 436C140 384 134 322 136 266L264 266C266 322 260 384 244 436C268 452 304 458 342 440C320 352 307 280 310 210C314 128 276 70 200 70Z" fill="url(#rd-cabelo)"/>
   <g class="rd-corpo">
-    <path d="M70 460c8-70 52-108 130-112 78 4 122 42 130 112z" fill="url(#rd-blazer)"/>
-    <path d="M168 352l32 52 32-52-14-8h-36z" fill="#e2e8f0"/>
-    <path d="M174 330h52v28c-8 12-44 12-52 0z" fill="#d8a283"/>
-    <path d="M168 352l-22 10 54 98 0-56zM232 352l22 10-54 98 0-56z" fill="#1e1b4b" opacity=".85"/>
-    <circle cx="200" cy="372" r="4" fill="#22d3ee"/>
+    <path d="M168 336L166 404Q200 420 234 404L232 336Z" fill="url(#rd-pescoco)"/>
+    <path d="M44 480C52 420 96 392 156 384L200 430L244 384C304 392 348 420 356 480Z" fill="url(#rd-blazer)"/>
+    <path d="M160 388L200 446L240 388L224 384Q200 404 176 384Z" fill="url(#rd-blusa)"/>
+    <path d="M156 384L200 446L174 480L118 480L146 412Z M244 384L200 446L226 480L282 480L254 412Z" fill="#16204a"/>
+    <path d="M186 404Q200 412 214 404" fill="none" stroke="#e8c27a" stroke-width="1.6"/>
+    <circle cx="200" cy="413" r="3.4" fill="#e8c27a"/>
   </g>
   <g class="rd-cabeca">
-    <path d="M92 236c-12-104 40-170 108-170s124 62 112 170c-2 50-8 96-22 118 4-60-4-96-12-120l-156 0c-8 24-16 60-12 120-14-22-18-68-18-118z" fill="url(#rd-cabelo)"/>
-    <ellipse cx="110" cy="236" rx="13" ry="22" fill="#dba184"/><ellipse cx="290" cy="236" rx="13" ry="22" fill="#dba184"/>
-    <circle cx="110" cy="262" r="4" fill="#e2e8f0"/><circle cx="290" cy="262" r="4" fill="#e2e8f0"/>
-    <path d="M114 210c0-78 38-120 86-120s86 42 86 120c0 70-34 124-86 130-52-6-86-60-86-130z" fill="url(#rd-pele)"/>
-    <ellipse cx="146" cy="268" rx="20" ry="11" fill="#e88f86" opacity=".22"/><ellipse cx="254" cy="268" rx="20" ry="11" fill="#e88f86" opacity=".22"/>
-    <g class="rd-sobrancelhas" fill="none" stroke="#2f1c12" stroke-width="6" stroke-linecap="round">
-      <path class="rd-sob-e" d="M130 196q24-14 48-4"/><path class="rd-sob-d" d="M222 192q24-10 48 4"/>
+    <ellipse cx="121" cy="244" rx="11" ry="20" fill="#d9a07e"/><ellipse cx="279" cy="244" rx="11" ry="20" fill="#d9a07e"/>
+    <path d="M123 236q4 8 0 16M277 236q-4 8 0 16" fill="none" stroke="#b47a5a" stroke-width="2"/>
+    <circle cx="121" cy="266" r="3.6" fill="#f1d9a0"/><circle cx="279" cy="266" r="3.6" fill="#f1d9a0"/>
+    <path d="M200 108C148 108 122 148 121 204C120 254 130 300 151 334C167 358 185 372 200 374C215 372 233 358 249 334C270 300 280 254 279 204C278 148 252 108 200 108Z" fill="url(#rd-pele)"/>
+    <ellipse cx="200" cy="160" rx="52" ry="26" fill="url(#rd-luz)"/>
+    <ellipse cx="136" cy="292" rx="22" ry="40" fill="url(#rd-sombra)"/><ellipse cx="264" cy="292" rx="22" ry="40" fill="url(#rd-sombra)"/>
+    <ellipse cx="150" cy="270" rx="24" ry="14" fill="url(#rd-blush)"/><ellipse cx="250" cy="270" rx="24" ry="14" fill="url(#rd-blush)"/>
+    <ellipse cx="154" cy="256" rx="16" ry="7" fill="url(#rd-luz)"/><ellipse cx="246" cy="256" rx="16" ry="7" fill="url(#rd-luz)"/>
+    <ellipse cx="200" cy="358" rx="20" ry="8" fill="url(#rd-luz)" opacity=".7"/>
+    <g class="rd-sobrancelhas">
+      <path class="rd-sob-e" d="M128 206C138 192 164 188 184 196C182 199 180 201 178 202C162 198 144 199 131 210Z" fill="#3a2216"/>
+      <path class="rd-sob-d" d="M272 206C262 192 236 188 216 196C218 199 220 201 222 202C238 198 256 199 269 210Z" fill="#3a2216"/>
     </g>
-    <g clip-path="url(#rd-olho-e)"><ellipse cx="155" cy="222" rx="24" ry="14" fill="#fbfbfb"/><g class="rd-iris"><circle cx="155" cy="222" r="10.5" fill="url(#rd-iris)"/><circle cx="155" cy="222" r="4.6" fill="#120a06"/><circle cx="159" cy="218" r="2.6" fill="#fff"/></g><rect class="rd-palpebra" x="128" y="190" width="54" height="18" fill="#e4ab8a"/></g>
-    <g clip-path="url(#rd-olho-d)"><ellipse cx="245" cy="222" rx="24" ry="14" fill="#fbfbfb"/><g class="rd-iris"><circle cx="245" cy="222" r="10.5" fill="url(#rd-iris)"/><circle cx="245" cy="222" r="4.6" fill="#120a06"/><circle cx="249" cy="218" r="2.6" fill="#fff"/></g><rect class="rd-palpebra" x="218" y="190" width="54" height="18" fill="#e4ab8a"/></g>
-    <path d="M131 214q24-16 48 0M221 214q24-16 48 0" fill="none" stroke="#1a0f09" stroke-width="3.2" stroke-linecap="round"/>
-    <path d="M197 236q-6 24-10 34q12 6 26 0" fill="none" stroke="#b97a5c" stroke-width="2.6" stroke-linecap="round" opacity=".75"/>
+    <path d="M136 221C146 210 168 208 181 218M264 221C254 210 232 208 219 218" fill="none" stroke="#b97f60" stroke-width="1.6" opacity=".7"/>
+    <g clip-path="url(#rd-olho-e)">
+      <rect x="128" y="208" width="60" height="40" fill="url(#rd-branco)"/>
+      <g class="rd-iris"><circle cx="158" cy="227" r="10.8" fill="url(#rd-iris)"/><circle cx="158" cy="227" r="10.8" fill="none" stroke="#1a0e07" stroke-width="1.4" opacity=".7"/><circle cx="158" cy="227" r="4.4" fill="#0b0604"/><circle cx="162" cy="223" r="2.8" fill="#fff"/><circle cx="154.5" cy="230.5" r="1.2" fill="#fff" opacity=".7"/></g>
+      <path class="rd-palpebra" d="M120 196H196V214Q158 206 120 214Z" fill="#e3ad8c"/>
+      <path class="rd-palpebra-inf" d="M120 250H196V244Q158 248 120 244Z" fill="#e7b595"/>
+    </g>
+    <g clip-path="url(#rd-olho-d)">
+      <rect x="212" y="208" width="60" height="40" fill="url(#rd-branco)"/>
+      <g class="rd-iris"><circle cx="242" cy="227" r="10.8" fill="url(#rd-iris)"/><circle cx="242" cy="227" r="10.8" fill="none" stroke="#1a0e07" stroke-width="1.4" opacity=".7"/><circle cx="242" cy="227" r="4.4" fill="#0b0604"/><circle cx="246" cy="223" r="2.8" fill="#fff"/><circle cx="238.5" cy="230.5" r="1.2" fill="#fff" opacity=".7"/></g>
+      <path class="rd-palpebra" d="M204 196H280V214Q242 206 204 214Z" fill="#e3ad8c"/>
+      <path class="rd-palpebra-inf" d="M204 250H280V244Q242 248 204 244Z" fill="#e7b595"/>
+    </g>
+    <g class="rd-cilios" fill="none" stroke="#1b0f09" stroke-linecap="round">
+      <path class="rd-linha-e" d="M132 231C140 216 170 212 184 226" stroke-width="3.2"/>
+      <path class="rd-linha-d" d="M268 231C260 216 230 212 216 226" stroke-width="3.2"/>
+      <path d="M132 231l-6-3M135 225l-6-4M140 220l-4-5M268 231l6-3M265 225l6-4M260 220l4-5" stroke-width="1.6"/>
+      <path d="M138 234C150 240 168 239 180 231M262 234C250 240 232 239 220 231" stroke="#8a5a44" stroke-width="1" opacity=".6"/>
+    </g>
+    <path d="M208 252C211 266 214 276 216 284" fill="none" stroke="#c48766" stroke-width="2" stroke-linecap="round" opacity=".35"/>
+    <path d="M196 240C194 260 193 272 192 280" fill="none" stroke="#fff3ea" stroke-width="3" stroke-linecap="round" opacity=".35"/>
+    <path d="M184 289C188 296 194 297 198 294M216 289C212 296 206 297 202 294" fill="none" stroke="#9e6047" stroke-width="2.2" stroke-linecap="round"/>
+    <ellipse cx="200" cy="286" rx="9" ry="5" fill="url(#rd-luz)"/>
     <g class="rd-boca">
-      <path class="rd-boca-abertura" fill="#5b1f2a"/>
-      <g clip-path="url(#rd-boca)"><rect class="rd-dentes" x="170" y="290" width="60" height="9" rx="3" fill="#fbf7f2"/><ellipse class="rd-lingua" cx="200" cy="318" rx="16" ry="8" fill="#c75a6a"/></g>
-      <path class="rd-labio-sup" fill="url(#rd-labio)"/>
-      <path class="rd-labio-inf" fill="url(#rd-labio)"/>
+      <path class="rd-boca-abertura" fill="#4a1520"/>
+      <g clip-path="url(#rd-boca)"><rect class="rd-dentes" x="170" y="312" width="60" height="10" rx="4" fill="#fbf7f2"/><ellipse class="rd-lingua" cx="200" cy="336" rx="16" ry="8" fill="#c25a6c"/></g>
+      <path class="rd-labio-sup" fill="url(#rd-labio-s)"/>
+      <path class="rd-labio-inf" fill="url(#rd-labio-i)"/>
+      <ellipse class="rd-brilho" cx="204" cy="328" rx="8" ry="2.2" fill="#fff" opacity=".35"/>
     </g>
-    <path d="M113 204C108 124 154 82 204 84c54 2 90 44 84 118-10-40-36-70-78-76-30 22-62 50-97 78z" fill="url(#rd-cabelo)"/>
-    <path d="M206 128c-24 24-52 46-84 66 22-30 48-56 76-72z" fill="#4a2e1f" opacity=".55"/>
+    <path class="rd-covinha-e" d="M166 318q-3 5 0 10" fill="none" stroke="#b97a5c" stroke-width="1.6" stroke-linecap="round" opacity="0"/>
+    <path class="rd-covinha-d" d="M234 318q3 5 0 10" fill="none" stroke="#b97a5c" stroke-width="1.6" stroke-linecap="round" opacity="0"/>
+    <path d="M118 222C110 150 150 98 206 96C264 96 296 146 284 228C278 188 262 156 238 140C220 156 180 176 148 182C134 192 124 206 118 222Z" fill="url(#rd-cabelo)"/>
+    <g fill="none" stroke="url(#rd-cabelo-luz)" stroke-linecap="round">
+      <path d="M150 120C176 104 214 100 244 112" stroke-width="5"/>
+      <path d="M128 182C134 150 154 128 184 116" stroke-width="3"/>
+      <path d="M262 132C280 150 288 180 286 214" stroke-width="3"/>
+      <path d="M104 260C100 320 92 380 76 432" stroke-width="3" opacity=".6"/>
+      <path d="M296 260C300 320 308 380 324 432" stroke-width="3" opacity=".6"/>
+    </g>
   </g>
 </svg>`;
 
@@ -10768,18 +10911,26 @@ Botão só com texto = resposta.` })),
     const caixa = h("div", { class: "rosto-denia" });
     caixa.innerHTML = ROSTO_DENIA;
     const q = s => caixa.querySelector(s), qa = s => caixa.querySelectorAll(s);
-    const cabeca = q(".rd-cabeca"), corpo = q(".rd-corpo"), sob = q(".rd-sobrancelhas"), irises = qa(".rd-iris"), palpebras = qa(".rd-palpebra");
-    const abertura = qa(".rd-boca-abertura"), sup = q(".rd-labio-sup"), inf = q(".rd-labio-inf"), dentes = q(".rd-dentes"), lingua = q(".rd-lingua");
-    const r = { nivel: 0, alvoNivel: 0, forma: 0, olhar: [0, 0], alvoOlhar: [0, 0], piscarAte: 0, proximaPiscada: performance.now() + 2500, proximoOlhar: 0, modo: "parada", analisador: null, dados: null, freq: null, quadro: 0, ativo: true };
-    function boca(abre, largura) {
-      const cx = 200, y = 296, w = 30 * largura, a = Math.max(0, abre) * 24;
-      const canto = y + 2 - a * 0.15;
-      const supD = `M${cx - w} ${canto} Q${cx - w * 0.5} ${y - 9} ${cx} ${y - 5} Q${cx + w * 0.5} ${y - 9} ${cx + w} ${canto} Q${cx + w * 0.5} ${y - 1 - a * 0.1} ${cx} ${y + 1 - a * 0.08} Q${cx - w * 0.5} ${y - 1 - a * 0.1} ${cx - w} ${canto}Z`;
-      const infD = `M${cx - w} ${canto} Q${cx - w * 0.5} ${y + 2 + a} ${cx} ${y + 3 + a} Q${cx + w * 0.5} ${y + 2 + a} ${cx + w} ${canto} Q${cx + w * 0.55} ${y + 13 + a * 1.05} ${cx} ${y + 14 + a * 1.05} Q${cx - w * 0.55} ${y + 13 + a * 1.05} ${cx - w} ${canto}Z`;
-      const abD = `M${cx - w * 0.92} ${canto} Q${cx} ${y - 2 - a * 0.1} ${cx + w * 0.92} ${canto} Q${cx} ${y + 4 + a * 1.02} ${cx - w * 0.92} ${canto}Z`;
+    const cabeca = q(".rd-cabeca"), cabeloTras = q(".rd-cabelo-tras"), corpo = q(".rd-corpo"), sobE = q(".rd-sob-e"), sobD = q(".rd-sob-d"), irises = qa(".rd-iris");
+    const palpebras = qa(".rd-palpebra"), inferiores = qa(".rd-palpebra-inf"), covinhas = [q(".rd-covinha-e"), q(".rd-covinha-d")];
+    const abertura = qa(".rd-boca-abertura"), sup = q(".rd-labio-sup"), inf = q(".rd-labio-inf"), dentes = q(".rd-dentes"), lingua = q(".rd-lingua"), brilho = q(".rd-brilho");
+    const r = { nivel: 0, alvoNivel: 0, agudo: 0, grave: 0, sorriso: 0.35, alvoSorriso: 0.35, olhar: [0, 0], alvoOlhar: [0, 0], piscarAte: 0, proximaPiscada: performance.now() + 2200,
+      proximoOlhar: 0, modo: "parada", analisador: null, dados: null, freq: null, quadro: 0, ativo: true, aceno: 0, proximoAceno: 0, sobe: 0, alvoSobe: 0, alegria: 0 };
+    // Boca: abre (a), estica (e/i), arredonda (o/u) e sorri. Lábios com volume, arco do cupido e brilho.
+    function boca(abre, estica, redondo, sorri) {
+      const cx = 200, y = 318, a = Math.max(0, abre) * 26;
+      const w = 31 * (1 + estica * 0.16 - redondo * 0.3 + sorri * 0.08);
+      const canto = y + 1 - sorri * 6 - a * 0.12;
+      const arco = y - 7 + redondo * 2;
+      const supD = `M${cx - w} ${canto}C${cx - w * 0.7} ${arco - 2} ${cx - w * 0.32} ${arco - 3} ${cx - 3} ${arco + 1}Q${cx} ${arco + 2} ${cx + 3} ${arco + 1}C${cx + w * 0.32} ${arco - 3} ${cx + w * 0.7} ${arco - 2} ${cx + w} ${canto}C${cx + w * 0.55} ${y + 1 - a * 0.12 + redondo * 2} ${cx - w * 0.55} ${y + 1 - a * 0.12 + redondo * 2} ${cx - w} ${canto}Z`;
+      const baseInf = y + 2 + a, fundo = y + 14 + a * 1.04 + redondo * 2;
+      const infD = `M${cx - w} ${canto}C${cx - w * 0.6} ${baseInf - 1 - sorri * 2} ${cx + w * 0.6} ${baseInf - 1 - sorri * 2} ${cx + w} ${canto}C${cx + w * 0.7} ${fundo - 2} ${cx + w * 0.3} ${fundo + 1} ${cx} ${fundo + 1}C${cx - w * 0.3} ${fundo + 1} ${cx - w * 0.7} ${fundo - 2} ${cx - w} ${canto}Z`;
+      const abD = `M${cx - w * 0.9} ${canto}C${cx - w * 0.5} ${y - 1 - a * 0.1} ${cx + w * 0.5} ${y - 1 - a * 0.1} ${cx + w * 0.9} ${canto}C${cx + w * 0.55} ${baseInf + 2} ${cx - w * 0.55} ${baseInf + 2} ${cx - w * 0.9} ${canto}Z`;
       sup.setAttribute("d", supD); inf.setAttribute("d", infD); abertura.forEach(p => p.setAttribute("d", abD));
-      dentes.setAttribute("y", String(y - 3 - a * 0.05)); dentes.setAttribute("x", String(cx - w * 0.8)); dentes.setAttribute("width", String(w * 1.6));
-      lingua.setAttribute("cy", String(y + 6 + a * 0.85)); lingua.setAttribute("ry", String(3 + a * 0.22));
+      dentes.setAttribute("x", String(cx - w * 0.78)); dentes.setAttribute("width", String(w * 1.56)); dentes.setAttribute("y", String(y - 4 - a * 0.05 + sorri));
+      lingua.setAttribute("cy", String(y + 8 + a * 0.85)); lingua.setAttribute("ry", String(3 + a * 0.22));
+      brilho.setAttribute("cy", String(fundo - 6)); brilho.setAttribute("rx", String(w * 0.25));
+      covinhas.forEach(c => c.setAttribute("opacity", String(Math.max(0, sorri - 0.45) * 1.3)));
     }
     function passo(agora) {
       if (!r.ativo) return;
@@ -10788,31 +10939,48 @@ Botão só com texto = resposta.` })),
         r.analisador.getByteTimeDomainData(r.dados);
         let soma = 0; for (let i = 0; i < r.dados.length; i++) { const v = (r.dados[i] - 128) / 128; soma += v * v; }
         const rms = Math.sqrt(soma / r.dados.length);
-        r.alvoNivel = Math.min(1, Math.max(0, (rms - 0.012) * 7.5));
+        r.alvoNivel = Math.min(1, Math.max(0, (rms - 0.01) * 7));
         r.analisador.getByteFrequencyData(r.freq);
-        let baixo = 0, alto = 0; for (let i = 2; i < 24; i++) baixo += r.freq[i]; for (let i = 24; i < 90; i++) alto += r.freq[i];
-        r.forma += ((alto / (baixo + 1)) - r.forma) * 0.2; // sons agudos (s, i, e) = boca mais larga e menos aberta
+        let baixo = 0, medio = 0, alto = 0;
+        for (let i = 2; i < 10; i++) baixo += r.freq[i]; for (let i = 10; i < 28; i++) medio += r.freq[i]; for (let i = 28; i < 90; i++) alto += r.freq[i];
+        const tot = baixo + medio + alto + 1;
+        r.agudo += ((alto / tot) * 2.2 - r.agudo) * 0.25;   // e, i, s: boca esticada
+        r.grave += ((baixo / tot) * 1.6 - r.grave) * 0.25;  // o, u: boca redonda
       } else r.alvoNivel = 0;
-      r.nivel += (r.alvoNivel - r.nivel) * (r.alvoNivel > r.nivel ? 0.55 : 0.28);
-      const larga = 1 + Math.min(0.18, r.forma * 0.12) - r.nivel * 0.12;
-      boca(r.nivel * (1 - Math.min(0.35, r.forma * 0.2)), larga);
-      // Piscar (às vezes duas vezes seguidas).
-      if (agora > r.proximaPiscada) { r.piscarAte = agora + 150; r.proximaPiscada = agora + (Math.random() < 0.15 ? 260 : 2400 + Math.random() * 3800); }
-      const fechado = agora < r.piscarAte ? 1 - Math.abs((r.piscarAte - agora) / 75 - 1) : 0;
-      palpebras.forEach(p => p.setAttribute("height", String(18 + fechado * 30)));
-      // Olhar: quando ouve, olha para a pessoa; quando pensa, olha um pouco para cima; falando, mexe de leve.
+      r.nivel += (r.alvoNivel - r.nivel) * (r.alvoNivel > r.nivel ? 0.6 : 0.3);
+      // Sorriso: escutando, sorri de leve; falando, o sorriso acompanha a energia da voz; momentos de alegria.
+      r.alvoSorriso = r.modo === "ouvindo" ? 0.5 : r.modo === "pensando" ? 0.25 : r.modo === "falando" ? 0.35 + r.nivel * 0.2 : 0.4;
+      if (agora < r.alegria) r.alvoSorriso = 0.95;
+      r.sorriso += (r.alvoSorriso - r.sorriso) * 0.05;
+      const fala = r.nivel > 0.04;
+      boca(r.nivel * (1 - Math.min(0.4, r.agudo * 0.25)), fala ? Math.min(1, r.agudo) : 0, fala ? Math.min(1, Math.max(0, r.grave - 0.5)) : 0, r.sorriso);
+      // Piscar (às vezes duas vezes) e olhos que "sorriem" junto (pálpebra de baixo sobe).
+      if (agora > r.proximaPiscada) { r.piscarAte = agora + 160; r.proximaPiscada = agora + (Math.random() < 0.18 ? 280 : 2200 + Math.random() * 4200); }
+      const fechado = agora < r.piscarAte ? 1 - Math.abs((r.piscarAte - agora) / 80 - 1) : 0;
+      const desce = fechado * 34 + (r.modo === "pensando" ? 2 : 0);
+      palpebras.forEach(p => p.setAttribute("transform", `translate(0 ${desce.toFixed(2)})`));
+      inferiores.forEach(p => p.setAttribute("transform", `translate(0 ${(-r.sorriso * 5 - fechado * 4).toFixed(2)})`));
+      // Olhar: ouvindo, nos olhos da pessoa; pensando, para cima e de lado; falando, movimentos curtos.
       if (agora > r.proximoOlhar) {
-        r.proximoOlhar = agora + 900 + Math.random() * 2600;
-        r.alvoOlhar = r.modo === "ouvindo" ? [Math.random() * 2 - 1, Math.random() - 0.5] : r.modo === "pensando" ? [Math.random() * 6 - 3, -4] : [Math.random() * 8 - 4, Math.random() * 4 - 2];
+        r.proximoOlhar = agora + 700 + Math.random() * 2400;
+        r.alvoOlhar = r.modo === "ouvindo" ? [Math.random() * 1.6 - 0.8, Math.random() * 0.8 - 0.4] : r.modo === "pensando" ? [(Math.random() < 0.5 ? -1 : 1) * (3 + Math.random() * 2), -3.5] : [Math.random() * 5 - 2.5, Math.random() * 2.4 - 1.2];
       }
-      r.olhar[0] += (r.alvoOlhar[0] - r.olhar[0]) * 0.18; r.olhar[1] += (r.alvoOlhar[1] - r.olhar[1]) * 0.18;
+      r.olhar[0] += (r.alvoOlhar[0] - r.olhar[0]) * 0.22; r.olhar[1] += (r.alvoOlhar[1] - r.olhar[1]) * 0.22;
       irises.forEach(i => i.setAttribute("transform", `translate(${r.olhar[0].toFixed(2)} ${r.olhar[1].toFixed(2)})`));
+      // Cabeça: respiração, inclinação ao ouvir, acenos curtos de "entendi", balanço natural ao falar.
       const t = agora / 1000;
-      const inclina = Math.sin(t * 0.7) * 1.6 + (r.modo === "ouvindo" ? 2.2 : 0) + r.nivel * Math.sin(t * 5.3) * 1.4;
-      const sobe = Math.sin(t * 1.4) * 1.6 - r.nivel * 2.5 + (r.modo === "ouvindo" ? Math.max(0, Math.sin(t * 2.2)) * 1.6 : 0);
-      cabeca.setAttribute("transform", `rotate(${inclina.toFixed(2)} 200 300) translate(0 ${sobe.toFixed(2)})`);
-      corpo.setAttribute("transform", `translate(0 ${(Math.sin(t * 1.4) * 0.9).toFixed(2)})`);
-      sob.setAttribute("transform", `translate(0 ${(-r.nivel * 5 - (r.modo === "ouvindo" ? 2 : 0) - (r.modo === "pensando" ? 3 : 0)).toFixed(2)})`);
+      if (r.modo === "ouvindo" && agora > r.proximoAceno) { r.aceno = agora; r.proximoAceno = agora + 2500 + Math.random() * 3000; }
+      const aceno = agora - r.aceno < 600 ? Math.sin((agora - r.aceno) / 600 * Math.PI * 2) * 3 : 0;
+      const inclina = Math.sin(t * 0.6) * 1.4 + (r.modo === "ouvindo" ? 2.6 : r.modo === "pensando" ? -1.5 : 0) + r.nivel * Math.sin(t * 4.1) * 1.8;
+      r.alvoSobe = Math.sin(t * 1.3) * 1.5 - r.nivel * 2.2 + aceno;
+      r.sobe += (r.alvoSobe - r.sobe) * 0.3;
+      const giro = Math.sin(t * 0.37) * 2 + (r.modo === "falando" ? Math.sin(t * 1.7) * 1.5 : 0);
+      cabeca.setAttribute("transform", `translate(${giro.toFixed(2)} ${r.sobe.toFixed(2)}) rotate(${inclina.toFixed(2)} 200 330)`);
+      cabeloTras.setAttribute("transform", `translate(${(giro * 0.8).toFixed(2)} ${(r.sobe * 0.8).toFixed(2)}) rotate(${(inclina * 0.8).toFixed(2)} 200 330)`);
+      corpo.setAttribute("transform", `translate(0 ${(Math.sin(t * 1.3) * 1).toFixed(2)})`);
+      const ergue = r.nivel * 5 + (r.modo === "ouvindo" ? 2.5 : 0) + (agora < r.alegria ? 3 : 0);
+      sobE.setAttribute("transform", `translate(0 ${(-ergue - (r.modo === "pensando" ? 3 : 0)).toFixed(2)})`);
+      sobD.setAttribute("transform", `translate(0 ${(-ergue + (r.modo === "pensando" ? 1 : 0)).toFixed(2)})`);
       r.quadro = requestAnimationFrame(passo);
     }
     r.quadro = requestAnimationFrame(passo);
@@ -10823,13 +10991,14 @@ Botão só com texto = resposta.` })),
           const ac = reuniao.audioCtx || (reuniao.audioCtx = new (window.AudioContext || window.webkitAudioContext)());
           if (ac.state === "suspended") ac.resume();
           const fonte = ac.createMediaStreamSource(fluxo);
-          const an = ac.createAnalyser(); an.fftSize = 512; an.smoothingTimeConstant = 0.35;
+          const an = ac.createAnalyser(); an.fftSize = 512; an.smoothingTimeConstant = 0.3;
           fonte.connect(an);
           r.analisador = an; r.dados = new Uint8Array(an.fftSize); r.freq = new Uint8Array(an.frequencyBinCount);
         } catch { /* sem análise de áudio: o rosto continua vivo, só sem a boca acompanhar */ }
       },
       soltar() { r.analisador = null; },
       modo(m) { r.modo = m; r.proximoOlhar = 0; },
+      alegrar(ms = 2200) { r.alegria = performance.now() + ms; },
       parar() { r.ativo = false; cancelAnimationFrame(r.quadro); }
     };
   }
@@ -10874,6 +11043,7 @@ Botão só com texto = resposta.` })),
       else if (t === "output_audio_buffer.stopped") { this.rosto && this.rosto.modo("parada"); this.estado(""); setTimeout(() => this.legenda(""), 2500); }
       else if (t === "response.output_audio_transcript.delta" || t === "response.audio_transcript.delta") { this.legendaTexto += ev.delta || ""; this.legenda(this.legendaTexto.slice(-180)); }
       else if (t === "response.created") this.legendaTexto = "";
+      else if (t === "conversation.item.input_audio_transcription.completed" && /obrigad|valeu|perfeito|ótimo|otimo|incr[ií]vel|thank|gracias|merci|danke|grazie/i.test(ev.transcript || "")) this.rosto && this.rosto.alegrar();
     },
     legenda(texto) { const l = $("reuniao-legenda"); if (l) { l.textContent = texto; l.hidden = !texto; } },
     estado(texto) { const e = $("reuniao-estado"); if (e) { e.textContent = texto; e.hidden = !texto; } },
@@ -10883,7 +11053,7 @@ Botão só com texto = resposta.` })),
       if (s >= 25 * 60 && !this.avisou) this.avisou = true, enviarAoVivo({ type: "response.create", response: { instructions: "Avise com naturalidade que faltam cerca de 5 minutos para o fim da reunião e pergunte se há mais alguma dúvida importante." } });
       if (s >= 30 * 60) { pararAoVivo(); aviso("A reunião chegou aos 30 minutos e foi encerrada. Pode começar outra quando quiser.", "info"); }
     },
-    comecou() { this.inicio = Date.now(); this.avisou = false; clearInterval(this.relogio); this.relogio = setInterval(() => this.tempo(), 1000); this.desenhar(); },
+    comecou() { this.inicio = Date.now(); this.avisou = false; if (this.rosto) this.rosto.alegrar(3000); clearInterval(this.relogio); this.relogio = setInterval(() => this.tempo(), 1000); this.desenhar(); },
     encerrou() {
       clearInterval(this.relogio); this.relogio = null;
       this.desligarCamera(); this.fluxoDenia = null; this.legenda(""); this.estado("");
