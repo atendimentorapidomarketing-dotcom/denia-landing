@@ -559,9 +559,10 @@ export async function cronAgendaEquipe(env, k, avisar) {
     if (k.pushAgenda) await k.pushAgenda(a.org_id, a.responsavel_id, a.contato_id, { titulo: `${p === "EXTREMA" ? "🚨" : "⏰"} Agora (${a.hora}): ${a.titulo}`.slice(0, 120), texto: `${a.local ? "Local: " + a.local : "Está na hora."}${a.quem ? " · com " + a.quem : ""}`.slice(0, 200), url: "/app#/admin/agenda", tag: "ag" + a.id + "h" }).catch(e => console.error("alarme agenda", e?.message));
     if (p === "EXTREMA" && avisar) await avisar(a.org_id, `🚨 Agora: ${a.titulo}`, `${a.titulo}\nAgora, ${a.hora}${a.local ? "\nLocal: " + a.local : ""}`, a.responsavel_id, null, { semZap: true }).catch(() => 0);
   }
-  // 3) Contas com aviso antecipado ou de extrema/alta importância: aviso individual ao responsável, uma vez.
+  // 3) Contas: toda conta a pagar (e a receber com responsável, aviso ou prioridade) avisa antes e no dia — no WhatsApp,
+  // no e-mail e como alarme no celular (app da DENIA), uma vez em cada momento.
   if (hora >= 8) {
-    for (const l of await q(`SELECT l.*, COALESCE(c.aviso_fin_dias, 2) AS dias_cfg FROM fin_lanc l LEFT JOIN adm_config c ON c.org_id=l.org_id WHERE l.pago=0 AND l.data BETWEEN ? AND ? AND (l.responsavel_id IS NOT NULL OR l.prioridade IN ('ALTA','EXTREMA') OR l.aviso_dias IS NOT NULL) LIMIT 300`, hoje, somarDias(hoje, 30)).catch(() => [])) {
+    for (const l of await q(`SELECT l.*, COALESCE(c.aviso_fin_dias, 2) AS dias_cfg FROM fin_lanc l LEFT JOIN adm_config c ON c.org_id=l.org_id WHERE l.pago=0 AND l.data BETWEEN ? AND ? AND (l.tipo='SAIDA' OR l.responsavel_id IS NOT NULL OR l.prioridade IN ('ALTA','EXTREMA') OR l.aviso_dias IS NOT NULL) LIMIT 500`, hoje, somarDias(hoje, 30)).catch(() => [])) {
       const dias = l.aviso_dias ?? l.dias_cfg ?? 2, antes = somarDias(l.data, -dias);
       const ehDia = l.data === hoje && l.avisado_dia !== hoje, ehAntes = dias > 0 && hoje >= antes && l.data > hoje && !l.avisado_antes;
       if (!ehDia && !ehAntes) continue;
@@ -571,7 +572,24 @@ export async function cronAgendaEquipe(env, k, avisar) {
       const qd = ehDia ? "vence hoje" : `vence ${nomeDia(l.data, hoje)}`;
       const txt = `${marca(p)}💸 *${oQue}: ${l.descricao}* — ${dinheiro(l.valor_cent, moeda)}, ${qd}.${l.contato ? "\n" + l.contato : ""}\n\nDepois de ${l.tipo === "ENTRADA" ? "receber" : "pagar"}, responda ${l.tipo === "ENTRADA" ? "RECEBIDO" : "PAGO"} P${l.id}.`;
       out.contas += await avisarPessoasZap(env, k, l.org_id, { tipo: "P", id: l.id, responsavel_id: l.responsavel_id }, txt, [`${oQue.toLowerCase()} ${l.descricao} (${dinheiro(l.valor_cent, moeda)})`, qd], ms);
+      if (k.pushAgenda) await k.pushAgenda(l.org_id, l.responsavel_id, null, { titulo: `${p === "EXTREMA" ? "🚨" : "💸"} ${oQue}: ${l.descricao}`.slice(0, 120), texto: `${dinheiro(l.valor_cent, moeda)} — ${qd}. Toque para marcar como ${l.tipo === "ENTRADA" ? "recebida" : "paga"}.`.slice(0, 200), url: "/app#/financeiro", tag: `fin${l.id}${ehDia ? "d" : "a"}` }).catch(e => console.error("alarme conta", e?.message));
       if (avisar) await avisar(l.org_id, `${oQue}: ${l.descricao} — ${qd}`, `${l.descricao}\n${dinheiro(l.valor_cent, moeda)} — ${qd}${l.contato ? "\n" + l.contato : ""}`, l.responsavel_id, null, { semZap: true }).catch(() => 0);
+    }
+  }
+  // 3b) Contas a pagar em atraso: alarme todo dia (a partir das 9h) até alguém marcar como paga — um por empresa, com a lista.
+  if (hora >= 9) {
+    for (const o of await q("SELECT org_id, COUNT(*) AS n, SUM(valor_cent) AS total FROM fin_lanc WHERE pago=0 AND tipo='SAIDA' AND data < ? AND COALESCE(avisado_atraso,'') < ? GROUP BY org_id LIMIT 200", hoje, hoje).catch(() => [])) {
+      const itens = await q("SELECT id, descricao, valor_cent, data, responsavel_id FROM fin_lanc WHERE org_id=? AND pago=0 AND tipo='SAIDA' AND data < ? ORDER BY data LIMIT 40", o.org_id, hoje);
+      await env.DB.prepare("UPDATE fin_lanc SET avisado_atraso=? WHERE org_id=? AND pago=0 AND tipo='SAIDA' AND data < ?").bind(hoje, o.org_id, hoje).run();
+      if (!itens.length) continue;
+      const moeda = (await env.DB.prepare("SELECT moeda FROM fin_config WHERE org_id=?").bind(o.org_id).first().catch(() => null))?.moeda || "BRL";
+      const lista = itens.map(x => `• ${x.descricao} — ${dinheiro(x.valor_cent, moeda)} (venceu ${br(x.data)}) [P${x.id}]`);
+      const titulo = o.n === 1 ? `🔴 Conta em atraso: ${itens[0].descricao}` : `🔴 ${o.n} contas em atraso — ${dinheiro(o.total, moeda)}`;
+      const txt = `🔴 *${o.n === 1 ? "Conta em atraso" : o.n + " contas em atraso"}* — ${dinheiro(o.total, moeda)}\n${lista.slice(0, 15).join("\n")}${o.n > 15 ? "\n…" : ""}\n\nDepois de pagar, responda PAGO e o código (ex.: PAGO P${itens[0].id}).`;
+      out.atrasadas = (out.atrasadas || 0) + 1;
+      await avisarPessoasZap(env, k, o.org_id, { tipo: "P", id: itens[0].id, responsavel_id: o.n === 1 ? itens[0].responsavel_id : null }, txt, [titulo.replace(/^🔴 /, ""), "em atraso"], ms).catch(() => 0);
+      if (k.pushAgenda) await k.pushAgenda(o.org_id, o.n === 1 ? itens[0].responsavel_id : null, null, { titulo: titulo.slice(0, 120), texto: itens.slice(0, 3).map(x => `${x.descricao} (${br(x.data)})`).join(" · ").slice(0, 200), url: "/app#/financeiro", tag: "atraso" + o.org_id }).catch(e => console.error("alarme atraso", e?.message));
+      if (avisar) await avisar(o.org_id, titulo.replace(/^🔴 /, ""), `${titulo.replace(/^🔴 /, "")}\n\n${lista.join("\n").replace(/ \[P\d+\]/g, "")}`, null, null, { semZap: true }).catch(() => 0);
     }
   }
   // 4) Fim do dia: transfere para amanhã as tarefas do dia e os lembretes sem hora que não foram feitos.
@@ -700,7 +718,7 @@ export async function publicoCelular(env, caminho, url, ms) {
   const meus = async (o, de, ate) => {
     const ag = await q("SELECT * FROM adm_agenda WHERE org_id=? AND data BETWEEN ? AND ? AND (responsavel_id=? OR responsavel_id IS NULL) ORDER BY data, COALESCE(hora,'99:99') LIMIT 800", o.id, de, ate, tk.usuario_id);
     const tf = await q("SELECT * FROM adm_tarefas WHERE org_id=? AND prazo BETWEEN ? AND ? AND (responsavel_id=? OR responsavel_id IS NULL) LIMIT 400", o.id, de, ate, tk.usuario_id);
-    const fin = o.admin ? await q("SELECT * FROM fin_lanc WHERE org_id=? AND pago=0 AND data BETWEEN ? AND ? AND (responsavel_id=? OR responsavel_id IS NULL OR prioridade IN ('ALTA','EXTREMA')) LIMIT 400", o.id, de, ate, tk.usuario_id).catch(() => []) : [];
+    const fin = o.admin ? await q("SELECT * FROM fin_lanc WHERE org_id=? AND pago=0 AND (data BETWEEN ? AND ? OR (tipo='SAIDA' AND data < ?)) AND (responsavel_id=? OR responsavel_id IS NULL OR prioridade IN ('ALTA','EXTREMA')) ORDER BY data LIMIT 400", o.id, de, ate, de, tk.usuario_id).catch(() => []) : [];
     return { ag, tf, fin };
   };
   if (m[1] === "alarmes") {
@@ -719,6 +737,14 @@ export async function publicoCelular(env, caminho, url, ms) {
         if (hAl < agora) continue;
         lista.push({ chave: `C${a.id}@${a.data}T${hAl}`, hora_alarme: hAl, hora: a.hora, rotulo: `${p === "EXTREMA" ? "URGENTE: " : ""}${a.titulo} (${a.hora})${orgs.length > 1 ? " — " + o.nome : ""}`.slice(0, 120), prioridade: p, empresa: o.nome });
       }
+    }
+    // Contas a pagar que vencem hoje ou já venceram: um alarme às 9h (quem cuida do dinheiro da empresa).
+    if ("09:00" >= agora) for (const o of orgs.filter(o => o.admin)) {
+      const cs = await q("SELECT id, descricao, data FROM fin_lanc WHERE org_id=? AND pago=0 AND tipo='SAIDA' AND data <= ? ORDER BY data LIMIT 50", o.id, hoje).catch(() => []);
+      if (!cs.length) continue;
+      const atr = cs.filter(c => c.data < hoje).length, suf = orgs.length > 1 ? " — " + o.nome : "";
+      const rotulo = cs.length === 1 ? `${atr ? "Conta em atraso" : "Pagar hoje"}: ${cs[0].descricao}` : `${cs.length} contas para pagar${atr ? ` (${atr} em atraso)` : " hoje"}`;
+      lista.push({ chave: `P${o.id}@${hoje}T09:00`, hora_alarme: "09:00", hora: "09:00", rotulo: (rotulo + suf).slice(0, 120), prioridade: atr ? "EXTREMA" : "ALTA", empresa: o.nome });
     }
     lista.sort((a, b) => a.hora_alarme.localeCompare(b.hora_alarme));
     let saida = lista;
@@ -756,7 +782,10 @@ export async function publicoCelular(env, caminho, url, ms) {
         `DESCRIPTION:${icalEsc(`Prioridade: ${NOME_PRIORIDADE[p]}\nCódigo na DENIA: T${t.id}`)}`, ...(t.feito || p === "BAIXA" ? [] : alarmeDia("PT9H", t.titulo)), "END:VEVENT");
     }
     for (const l of fin) {
-      const p = prioridadeValida(l.prioridade);
+      const p = prioridadeValida(l.prioridade), atrasada = l.data < hoje;
+      if (atrasada) { ev.push("BEGIN:VEVENT", `UID:denia-p-fin-${l.id}@denia`, `DTSTAMP:${icalDia(hoje)}T000000Z`, `DTSTART;VALUE=DATE:${icalDia(hoje)}`, `DTEND;VALUE=DATE:${icalDia(somarDias(hoje, 1))}`,
+        `SUMMARY:${icalEsc(`🔴 EM ATRASO — ${l.tipo === "ENTRADA" ? "Receber" : "Pagar"}: ${l.descricao} (${dinheiro(l.valor_cent)})${suf}`)}`, `DESCRIPTION:${icalEsc(`Venceu em ${br(l.data)}.\nCódigo na DENIA: P${l.id}`)}`, "PRIORITY:1",
+        ...alarmeDia("PT9H", "Conta em atraso: " + l.descricao), ...alarmeDia("PT14H", "Ainda em atraso: " + l.descricao), "END:VEVENT"); continue; }
       ev.push("BEGIN:VEVENT", `UID:denia-p-fin-${l.id}@denia`, `DTSTAMP:${icalDia(hoje)}T000000Z`, `DTSTART;VALUE=DATE:${icalDia(l.data)}`, `DTEND;VALUE=DATE:${icalDia(somarDias(l.data, 1))}`,
         `SUMMARY:${icalEsc(`${p === "EXTREMA" ? "🚨 " : ""}${l.tipo === "ENTRADA" ? "Receber" : "Pagar"}: ${l.descricao} (${dinheiro(l.valor_cent)})${suf}`)}`, `DESCRIPTION:${icalEsc(`Código na DENIA: P${l.id}`)}`,
         ...alarmeDia(`-P${Math.max(1, l.aviso_dias ?? 1)}D`, "Vence em breve: " + l.descricao), ...alarmeDia("PT9H", "Vence hoje: " + l.descricao), "END:VEVENT");

@@ -348,6 +348,36 @@ export async function rotasGoogle(request, env, k, orgId, papel, resto) {
   return null; // outras rotas google/* ficam no marketing.js (resumo)
 }
 
+// ----- Google Agenda (pedido separado do perfil da empresa: só a permissão de eventos da agenda e o e-mail da conta).
+export const ESCOPO_AGENDA = "https://www.googleapis.com/auth/calendar.events";
+export async function conectarAgendaGoogle(request, env, k, orgId, usuarioId) {
+  await garantir(env);
+  if (!googleConfigurada(env)) return k.json({ erro: `A conexão com o Google ainda não foi configurada: falta ${faltando(env).join(" e ")}.` }, 503);
+  const nonce = k.b64url(crypto.getRandomValues(new Uint8Array(18)));
+  const reg = { o: orgId, u: usuarioId, ag: 1, e: k.agora(env) + VALIDADE_STATE_MS };
+  await env.DB.prepare("INSERT OR REPLACE INTO plt_meta(chave,valor) VALUES(?,?)").bind("google_n_" + nonce, await k.cifrar(env, JSON.stringify(reg))).run();
+  const dialogo = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  dialogo.searchParams.set("client_id", String(env.GOOGLE_CLIENT_ID).trim());
+  dialogo.searchParams.set("redirect_uri", baseDe(request, env) + "/api/google/retorno");
+  dialogo.searchParams.set("response_type", "code");
+  dialogo.searchParams.set("scope", `${ESCOPO_AGENDA} openid email`);
+  dialogo.searchParams.set("access_type", "offline");
+  dialogo.searchParams.set("prompt", "consent select_account");
+  dialogo.searchParams.set("state", await assinarState(k, { ...reg, n: nonce }));
+  return new Response(null, { status: 302, headers: { location: dialogo.toString() } });
+}
+// Token de acesso do Google Agenda de uma empresa (o permanente fica cifrado em adm_gcal).
+const cacheAgenda = new Map();
+export async function tokenAgendaGoogle(env, k, c) {
+  const x = cacheAgenda.get(c.org_id);
+  if (x && x.ref === c.token_cifrado && x.ate > k.agora(env) + 60000) return x.token;
+  const refresh = await k.decifrar(env, c.token_cifrado);
+  if (!refresh) throw Object.assign(new Error("O acesso ao Google Agenda não pôde ser lido. Conecte de novo."), { reconectar: true });
+  const d = await trocarToken(env, { grant_type: "refresh_token", refresh_token: refresh }).catch(e => { throw Object.assign(e, { reconectar: e.status === 400 || e.status === 401 }); });
+  cacheAgenda.set(c.org_id, { token: d.access_token, ref: c.token_cifrado, ate: k.agora(env) + Number(d.expires_in || 3600) * 1000 });
+  return d.access_token;
+}
+
 // ----- Volta do Google: /api/google/retorno?code&state (sem sessão)
 export async function retornoGoogle(request, env, k) {
   await garantir(env);
@@ -364,6 +394,19 @@ export async function retornoGoogle(request, env, k) {
   try {
     const t = await trocarToken(env, { grant_type: "authorization_code", code, redirect_uri: baseDe(request, env) + "/api/google/retorno" });
     if (!t.refresh_token) return pagina("Conexão não concluída", "O Google não liberou o acesso permanente. Em myaccount.google.com → Segurança → Apps de terceiros, remova o acesso da DENIA e conecte de novo.", "/app#/marcas");
+    if (reg.ag) {
+      if (!String(t.scope || "").includes(ESCOPO_AGENDA)) return pagina("Falta uma permissão", "Na tela do Google, marque a caixa \"Ver e editar eventos em todas as suas agendas\" e conecte de novo.", "/app#/admin/ajustes");
+      let email = "";
+      try { email = String(JSON.parse(new TextDecoder().decode(k.deB64url(String(t.id_token || "").split(".")[1] || ""))).email || ""); } catch { email = ""; }
+      const outra = email ? await env.DB.prepare("SELECT 1 FROM adm_gcal WHERE email=? AND org_id<>? AND trazer=1").bind(email, reg.o).first().catch(() => null) : null;
+      await env.DB.prepare(`INSERT INTO adm_gcal(org_id,usuario_id,email,token_cifrado,calendario,trazer,criado_ms) VALUES(?,?,?,?,'primary',?,?)
+        ON CONFLICT(org_id) DO UPDATE SET usuario_id=excluded.usuario_id, email=excluded.email, token_cifrado=excluded.token_cifrado, erro=NULL, ultimo_ms=NULL`).bind(reg.o, reg.u, email.slice(0, 200) || null, await k.cifrar(env, t.refresh_token), outra ? 0 : 1, k.agora(env)).run();
+      // A leitura antiga pelo endereço .ics sai (senão os eventos entrariam duas vezes).
+      await env.DB.prepare("UPDATE adm_config SET gcal_url=NULL WHERE org_id=?").bind(reg.o).run().catch(() => { });
+      await env.DB.prepare("DELETE FROM adm_agenda WHERE org_id=? AND externo LIKE 'gcal:%'").bind(reg.o).run().catch(() => { });
+      await env.DB.prepare("DELETE FROM plt_meta WHERE chave=?").bind("google_n_" + st.n).run().catch(() => { });
+      return pagina("Google Agenda conectado", `Pronto! ${email ? email + ": " : ""}o que você marcar na DENIA aparece no Google Agenda (e no iPhone) com os alertas, e o que marcar no Google aparece na DENIA. A primeira sincronização leva até 2 minutos.`, "/app#/admin/ajustes");
+    }
     const contas = (await chamar("GET", `${API_CONTAS}/accounts?pageSize=20`, t.access_token)).accounts || [];
     const locais = [];
     for (const c of contas.slice(0, 20)) {
