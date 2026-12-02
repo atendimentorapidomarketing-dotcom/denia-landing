@@ -171,3 +171,26 @@ test("Agenda: áudio no WhatsApp ('DENIA, …') de quem está na agenda vira tar
   assert.equal(await comandoEquipeZap(env, k, 1, "5511911112222", "[Áudio transcrito] quero marcar uma limpeza de sofá amanhã", async () => true), false);
   assert.equal(chamadas, 0);
 });
+
+test("Financeiro: a importação da Central cria as contas fixas (série) sem duplicar os meses importados", async () => {
+  const { importarCentral } = await import("../src/administracao.js");
+  const { gerarRecorrentes, previstosDoMes } = await import("../src/financeiro.js");
+  const env = { DB: new BancoD1(":memory:") };
+  await garantirAdmin(env);
+  const conta = (id, venc, status) => ({ id, serie: "luz1", freq: "mensal", desc: "Conta de luz", valor: 450.5, venc, categoria: "Energia", fornecedor: "Light", status });
+  const dados = { contas: [conta("a", "2026-10-10", "paga"), conta("b", "2026-11-10", "paga"), conta("c", "2026-12-10", "aberta"), { id: "d", desc: "Pintura", valor: 900, venc: "2026-12-15", status: "aberta" }],
+    receber: [{ id: "r1", serie: "est", freq: "mensal", desc: "Estacionamento", valor: 300, venc: "2026-12-05", status: "aberta" }] };
+  const n = await importarCentral(env, 1, dados, "Teste", AGORA);
+  assert.equal(n.fixas, 2);
+  const rec = await env.DB.prepare("SELECT * FROM fin_recorrente WHERE org_id=1 AND tipo='SAIDA'").first();
+  assert.deepEqual([rec.descricao, rec.valor_cent, rec.dia, rec.ultimo_mes, rec.freq], ["Conta de luz", 45050, 10, "2026-12", "mensal"]);
+  // Dezembro já foi importado: não cria outro; janeiro nasce sozinho; previsto de dezembro não duplica.
+  assert.equal(await gerarRecorrentes(env, 1, "2026-12", AGORA), 0);
+  assert.equal((await previstosDoMes(env, 1, "2026-12")).filter(x => x.descricao === "Conta de luz").length, 0);
+  assert.equal(await gerarRecorrentes(env, 1, "2027-01", AGORA), 2);
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) n FROM fin_lanc WHERE org_id=1 AND descricao='Conta de luz'").first()).n, 4);
+  // Importar de novo não duplica nada.
+  const n2 = await importarCentral(env, 1, dados, "Teste", AGORA);
+  assert.equal(n2.fixas, 0);
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) n FROM fin_recorrente WHERE org_id=1").first()).n, 2);
+});
