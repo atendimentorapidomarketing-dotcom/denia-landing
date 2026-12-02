@@ -11386,6 +11386,66 @@ Botão só com texto = resposta.` })),
     };
   }
 
+  // Rosto da DENIA na reunião: a ilustração oficial (escritório ao fundo), com a boca abrindo no ritmo da voz e
+  // o leve movimento de quem está numa chamada. Mesma interface do rosto desenhado (ouvir, modo, alegrar, parar).
+  function rostoDeniaFoto() {
+    const NS = "http://www.w3.org/2000/svg";
+    const caixa = h("div", { class: "rosto-denia rosto-foto" });
+    // Enquadramento de chamada (16:9) mostrando do cabelo ao blazer; as laterais continuam o escritório, desfocado.
+    caixa.innerHTML = `<svg viewBox="-330 0 1914 1077" preserveAspectRatio="xMidYMid slice" role="img" aria-label="DENIA">
+      <defs><filter id="rf-desfoque" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="28"/></filter>
+        <linearGradient id="rf-borda-g"><stop offset="0" stop-color="#000"/><stop offset=".12" stop-color="#fff"/><stop offset=".88" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+        <mask id="rf-borda"><rect x="0" y="0" width="1254" height="1254" fill="url(#rf-borda-g)"/></mask></defs>
+      <g filter="url(#rf-desfoque)">
+        <svg x="-360" y="-20" width="460" height="1120" viewBox="0 0 170 1254" preserveAspectRatio="none"><image href="/assets/img/denia-retrato.webp" width="1254" height="1254"/></svg>
+        <svg x="1150" y="-20" width="464" height="1120" viewBox="1140 0 114 1254" preserveAspectRatio="none"><image href="/assets/img/denia-retrato.webp" width="1254" height="1254"/></svg>
+      </g>
+      <g class="rf-corpo"><image href="/assets/img/denia-retrato.webp" x="0" y="0" width="1254" height="1254" mask="url(#rf-borda)"/>
+      <ellipse class="rf-boca" cx="638" cy="555" rx="30" ry="0" fill="#4a1018" stroke="#b8322b" stroke-width="5"/>
+      <ellipse class="rf-dentes" cx="638" cy="550" rx="22" ry="0" fill="#f7efe6"/></g></svg>`;
+    const corpo = caixa.querySelector(".rf-corpo"), boca = caixa.querySelector(".rf-boca"), dentes = caixa.querySelector(".rf-dentes");
+    const r = { nivel: 0, alvo: 0, agudo: 0, modo: "parada", analisador: null, dados: null, freq: null, quadro: 0, ativo: true, alegria: 0, visto: false };
+    function passo(agora) {
+      if (!r.ativo) return;
+      if (caixa.isConnected) r.visto = true; else if (r.visto) { r.ativo = false; return; }
+      if (r.analisador) {
+        r.analisador.getByteTimeDomainData(r.dados);
+        let soma = 0; for (let i = 0; i < r.dados.length; i++) { const v = (r.dados[i] - 128) / 128; soma += v * v; }
+        r.alvo = Math.min(1, Math.max(0, (Math.sqrt(soma / r.dados.length) - 0.01) * 7));
+        r.analisador.getByteFrequencyData(r.freq);
+        let baixo = 0, alto = 0; for (let i = 2; i < 12; i++) baixo += r.freq[i]; for (let i = 28; i < 90; i++) alto += r.freq[i];
+        r.agudo += ((alto / (baixo + alto + 1)) * 2 - r.agudo) * 0.25;
+      } else r.alvo = 0;
+      r.nivel += (r.alvo - r.nivel) * (r.alvo > r.nivel ? 0.55 : 0.3);
+      const a = r.nivel > 0.04 ? r.nivel : 0;
+      boca.setAttribute("ry", (a * 15).toFixed(2)); boca.setAttribute("rx", (24 + a * 10 + Math.min(1, r.agudo) * 6).toFixed(2));
+      boca.setAttribute("stroke-width", a ? "5" : "0");
+      dentes.setAttribute("ry", (a > 0.25 ? 3 + a * 3 : 0).toFixed(2)); dentes.setAttribute("cy", (548 - a * 4).toFixed(2));
+      const t = agora / 1000;
+      const inclina = Math.sin(t * 0.6) * 0.5 + (r.modo === "ouvindo" ? 0.7 : r.modo === "pensando" ? -0.5 : 0) + a * Math.sin(t * 4) * 0.5;
+      const sobe = Math.sin(t * 1.3) * 3 - a * 3 + (agora < r.alegria ? Math.sin(t * 9) * 2 : 0);
+      corpo.setAttribute("transform", `translate(${(Math.sin(t * 0.37) * 4).toFixed(2)} ${sobe.toFixed(2)}) rotate(${inclina.toFixed(2)} 627 900) scale(1.01)`);
+      r.quadro = requestAnimationFrame(passo);
+    }
+    r.quadro = requestAnimationFrame(passo);
+    return {
+      el: caixa,
+      ouvir(fluxo) {
+        try {
+          const ac = reuniao.audioCtx || (reuniao.audioCtx = new (window.AudioContext || window.webkitAudioContext)());
+          if (ac.state === "suspended") ac.resume();
+          const an = ac.createAnalyser(); an.fftSize = 512; an.smoothingTimeConstant = 0.3;
+          ac.createMediaStreamSource(fluxo).connect(an);
+          r.analisador = an; r.dados = new Uint8Array(an.fftSize); r.freq = new Uint8Array(an.frequencyBinCount);
+        } catch { /* sem análise de áudio */ }
+      },
+      soltar() { r.analisador = null; },
+      modo(m) { r.modo = m; },
+      alegrar(ms = 2200) { r.alegria = performance.now() + ms; },
+      parar() { r.ativo = false; cancelAnimationFrame(r.quadro); }
+    };
+  }
+
   const reuniao = {
     camera: null, rosto: null, fluxoDenia: null, ultimoQuadro: 0, inicio: 0, relogio: null, audioCtx: null, legendaTimer: null, legendaTexto: "",
     ouvirDenia(fluxo) { this.fluxoDenia = fluxo; if (this.rosto) this.rosto.ouvir(fluxo); },
@@ -11520,7 +11580,7 @@ Botão só com texto = resposta.` })),
 
   async function paginaReuniao(el) {
     if (reuniao.rosto) reuniao.rosto.parar();
-    const rosto = rostoDenia();
+    const rosto = rostoDeniaFoto();
     reuniao.rosto = rosto;
     if (reuniao.fluxoDenia) rosto.ouvir(reuniao.fluxoDenia);
     const botao = (id, rotulo, icone, acao, classe) => { const b = h("button", { class: "reuniao-btn " + (classe || ""), id, type: "button", title: rotulo, "aria-label": rotulo, onclick: acao }); b.appendChild(svgDe(icone)); b.appendChild(h("span", { text: rotulo })); return b; };
@@ -11557,11 +11617,7 @@ Botão só com texto = resposta.` })),
       botao("reuniao-btn-sair", "Encerrar", ICONE_SAIR, () => pararAoVivo(), "perigo"));
     el.appendChild(palco);
     el.appendChild(controles);
-    const trocarFundo = () => { const velho = el.querySelector(".reuniao-fundo"); if (velho) velho.replaceWith(fundoDaReuniao()); };
-    el.appendChild(h("div", { class: "acoes reuniao-fundo-acoes" },
-      h("span", { class: "sub", text: "Fundo da reunião:" }),
-      h("button", { class: "btn btn-secundario", type: "button", onclick: () => escolherFundo(trocarFundo) }, "Usar foto do meu escritório"),
-      h("button", { class: "btn btn-secundario", type: "button", onclick: () => { try { localStorage.removeItem("denia_reuniao_fundo"); } catch { /* sem armazenamento */ } trocarFundo(); } }, "Escritório padrão")));
+    // O escritório já faz parte do retrato da DENIA: não há fundo para trocar.
     el.appendChild(h("section", { class: "cartao vidro reuniao-info" },
       h("h3", { text: "Como funciona" }),
       h("ul", {},
