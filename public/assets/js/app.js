@@ -6276,7 +6276,7 @@ Botão só com texto = resposta.` })),
     if (!lista.length) { semMarcas(el); return; }
     const meta = await estadoMeta(true);
     if (!vivo()) return;
-    const abas = [["visao", "Visão geral"], ["graficos", "Gráficos"], ["checagem", "Checagem do perfil"], ["analise", "O que funciona"], ["publicacoes", "Publicações"], ["comentarios", "Comentários"], ["horarios", "Melhores horários"], ...(canal === "instagram" ? [["feed", "Prévia do feed"], ["stories", "Stories"], ["marcacoes", "Marcações"], ["concorrentes", "Concorrentes"], ["hashtags", "Hashtags"]] : [["avaliacoes", "Recomendações"]]), ["agenda", "Agenda e criação"], ["ferramentas", "Ferramentas"], ["conexao", "Conexão"]];
+    const abas = [["visao", "Visão geral"], ["graficos", "Gráficos"], ["checagem", "Checagem do perfil"], ["analise", "O que funciona"], ["publicacoes", "Publicações"], ["comentarios", "Comentários"], ["mensagens", "Mensagens"], ["horarios", "Melhores horários"], ...(canal === "instagram" ? [["feed", "Prévia do feed"], ["stories", "Stories"], ["marcacoes", "Marcações"], ["concorrentes", "Concorrentes"], ["hashtags", "Hashtags"]] : [["avaliacoes", "Recomendações"]]), ["agenda", "Agenda e criação"], ["ferramentas", "Ferramentas"], ["conexao", "Conexão"]];
     const chaveMarca = canal === "instagram" ? "marcaInstagram" : "marcaFacebook";
     const sel = seletorMarca(lista, estado[chaveMarca] || lista[0].id);
     sel.addEventListener("change", () => { estado[chaveMarca] = sel.value; navegar(); });
@@ -6298,6 +6298,7 @@ Botão só com texto = resposta.` })),
       else if (atual === "checagem" || atual === "analise") await abaAnaliseSocial(area, canal, marcaId, atual);
       else if (atual === "publicacoes") await abaPublicacoesSocial(area, canal, marcaId);
       else if (atual === "comentarios") await abaComentariosSocial(area, canal, marcaId);
+      else if (atual === "mensagens") await abaMensagensSocial(area, canal, marcaId);
       else if (atual === "concorrentes") await abaConcorrentes(area, marcaId);
       else if (atual === "horarios") await abaHorariosSocial(area, canal, marcaId);
       else if (atual === "stories") await abaStoriesSocial(area, marcaId);
@@ -6430,6 +6431,50 @@ Botão só com texto = resposta.` })),
     trocar(area, filtros, grade, mais);
   }
 
+  // Caixa de mensagens: Direct do Instagram ou Messenger, com a conversa e a resposta (até 24 h depois do cliente).
+  async function abaMensagensSocial(area, canal, marcaId) {
+    const nomeCanal = canal === "instagram" ? "Direct do Instagram" : "Messenger";
+    let r;
+    try { r = await mk(`social/mensagens?marca=${marcaId}&canal=${canal}`, { fresco: true }); }
+    catch (e) {
+      trocar(area, h("section", { class: "cartao vidro" }, vazio(`${nomeCanal}`, e.message),
+        e.codigo === "SEM_PERMISSAO_MENSAGENS" || /permiss/i.test(e.message) ? h("p", { class: "dica", style: "text-align:center", text: "Assim que a Meta aprovar as permissões de mensagens do app, é só conectar a marca de novo em Conexão." }) : null));
+      return;
+    }
+    const conversas = r.conversas || [];
+    const lista = h("div", { class: "msg-lista" }), painel = h("div", { class: "msg-conversa cartao" }, h("p", { class: "sub", text: "Escolha uma conversa." }));
+    const abrir = async (c, item) => {
+      lista.querySelectorAll(".msg-item").forEach(x => x.classList.toggle("ativo", x === item));
+      trocar(painel, carregando());
+      let d; try { d = await mk(`social/mensagens/${encodeURIComponent(c.id)}?marca=${marcaId}&canal=${canal}`, { fresco: true }); } catch (e) { trocar(painel, h("p", { class: "nota nota-alerta", text: e.message })); return; }
+      const bolhas = h("div", { class: "msg-bolhas" }, d.mensagens.map(m => h("div", { class: "msg-bolha" + (m.minha ? " minha" : "") },
+        m.texto ? h("p", { text: m.texto }) : null,
+        ...m.anexos.map(x => x.imagem ? h("img", { src: x.imagem, alt: "Imagem enviada", loading: "lazy" }) : h("a", { href: x.video || x.arquivo || "#", target: "_blank", rel: "noopener", text: x.nome || (x.video ? "Vídeo" : "Anexo") })),
+        h("small", { text: m.quando ? new Date(m.quando).toLocaleString(LOCALE, { dateStyle: "short", timeStyle: "short" }) : "" }))));
+      const caixa = h("textarea", { class: "entrada", rows: "2", maxlength: "1000", placeholder: d.pode_responder ? "Escreva a resposta…" : "Passaram mais de 24 h: a Meta não deixa responder por aqui." , disabled: !d.pode_responder });
+      trocar(painel, h("h3", { style: "margin:0 0 8px", text: d.cliente.nome }), bolhas,
+        h("div", { class: "msg-resposta" }, caixa, botao("Enviar", async (_e, b) => {
+          const texto = caixa.value.trim(); if (!texto) return;
+          b.disabled = true;
+          try { await mk(`social/mensagens/${encodeURIComponent(c.id)}/responder`, { metodo: "POST", corpo: { canal, marca_id: marcaId, para: d.cliente.id, texto } }); caixa.value = ""; abrir(c, item); }
+          catch (e) { aviso(e.message, "erro"); b.disabled = false; }
+        }, "btn-primario")));
+      bolhas.scrollTop = bolhas.scrollHeight;
+    };
+    if (!conversas.length) { trocar(area, h("section", { class: "cartao vidro" }, vazio("Nenhuma conversa", `As mensagens do ${nomeCanal} aparecem aqui.`))); return; }
+    conversas.forEach(c => {
+      const item = h("button", { type: "button", class: "msg-item" + (c.nao_lidas ? " nova" : "") },
+        h("strong", { text: c.cliente.nome }), c.nao_lidas ? h("span", { class: "selo selo-alerta", text: String(c.nao_lidas) }) : null,
+        h("span", { class: "sub", text: (c.ultima_minha ? "Você: " : "") + (c.ultima || "") }),
+        h("small", { class: "sub", text: c.quando ? new Date(c.quando).toLocaleString(LOCALE, { dateStyle: "short", timeStyle: "short" }) : "" }));
+      item.addEventListener("click", () => abrir(c, item));
+      lista.appendChild(item);
+    });
+    trocar(area, h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: nomeCanal }),
+      h("p", { class: "dica", text: "As conversas chegam direto da Meta. A empresa pode responder até 24 horas depois da última mensagem do cliente." }),
+      h("div", { class: "msg-caixa" }, lista, painel)));
+    abrir(conversas[0], lista.firstChild);
+  }
   async function abaComentariosSocial(area, canal, marcaId) {
     const f = estado.socialCom = estado.socialCom || { filtro: "SEM_RESPOSTA" };
     const r = await mk(`social/comentarios?marca=${marcaId}&canal=${canal}`);

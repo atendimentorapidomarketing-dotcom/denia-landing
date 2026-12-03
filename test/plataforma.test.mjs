@@ -2638,6 +2638,40 @@ test("WhatsApp — QR codes com mensagem pronta, bloqueio na Meta e visto azul c
   } finally { globalThis.fetch = f0; }
 });
 
+test("Instagram e Facebook — caixa de mensagens (Direct/Messenger): lista, conversa, resposta e aviso de permissão", async () => {
+  const p = await criarPlataforma({ META_APP_ID: "123456", META_APP_SECRET: "segredo-do-app" });
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const marca = (await p.req("/api/orgs/1/mk/marcas", { metodo: "POST", quem: "admin", corpo: { nome: "Loja Direct" } })).dados.id;
+  const ida = await p.req(`/api/orgs/1/mk/meta/conectar?marca=${marca}`, { quem: "admin" });
+  assert.doesNotMatch(new URL(ida.r.headers.get("location")).searchParams.get("scope"), /pages_messaging/, "sem META_MENSAGENS não pede as permissões de mensagens");
+  const state = new URL(ida.r.headers.get("location")).searchParams.get("state");
+  const agora = Date.now();
+  let enviado = null, semPermissao = false;
+  p.meta = (url, metodo, corpo) => {
+    if (url.includes("oauth/access_token")) return { access_token: "longo" };
+    if (url.includes("me/accounts")) return { data: [{ id: "PAG1", name: "Loja Direct", access_token: "tok", instagram_business_account: { id: "IG1", username: "lojadirect" } }] };
+    if (semPermissao && url.includes("/conversations")) return { __status: 403, error: { code: 200, message: "(#200) Requires instagram_manage_messages permission" } };
+    if (url.includes("/PAG1/conversations")) return { data: [{ id: "CV1", updated_time: new Date(agora).toISOString(), unread_count: 2, participants: { data: [{ id: "IG1", username: "lojadirect" }, { id: "U9", username: "maria.rj" }] }, messages: { data: [{ id: "m2", message: "Tem horário amanhã?", from: { id: "U9" }, created_time: new Date(agora).toISOString() }] } }] };
+    if (/\/CV1\?/.test(url)) return { participants: { data: [{ id: "IG1" }, { id: "U9", username: "maria.rj" }] }, messages: { data: [{ id: "m2", message: "Tem horário amanhã?", from: { id: "U9" }, created_time: new Date(agora - 60000).toISOString() }, { id: "m1", message: "Oi!", from: { id: "IG1" }, created_time: new Date(agora - 3600000).toISOString() }] } };
+    if (metodo === "POST" && url.endsWith("/PAG1/messages")) { enviado = corpo; return { recipient_id: "U9", message_id: "mid.1" }; }
+    return { data: [] };
+  };
+  const nonce = (await (await p.req(`/api/meta/retorno?code=abc&state=${encodeURIComponent(state)}`)).r.text()).match(/\/app#\/marcas\/meta-([A-Za-z0-9_-]+)/)[1];
+  await p.req("/api/orgs/1/mk/meta/escolher", { metodo: "POST", quem: "admin", corpo: { n: nonce, pagina_id: "PAG1" } });
+  const l = (await p.req(`/api/orgs/1/mk/social/mensagens?marca=${marca}&canal=instagram`, { quem: "admin" })).dados;
+  assert.equal(l.conversas[0].cliente.nome, "maria.rj"); assert.equal(l.conversas[0].nao_lidas, 2); assert.equal(l.conversas[0].ultima_minha, false);
+  const c = (await p.req(`/api/orgs/1/mk/social/mensagens/CV1?marca=${marca}&canal=instagram`, { quem: "admin" })).dados;
+  assert.deepEqual(c.mensagens.map(m => [m.texto, m.minha]), [["Oi!", true], ["Tem horário amanhã?", false]], "em ordem, do mais antigo ao mais novo");
+  assert.equal(c.pode_responder, true);
+  const r = await p.req("/api/orgs/1/mk/social/mensagens/CV1/responder", { metodo: "POST", quem: "admin", corpo: { canal: "instagram", marca_id: marca, para: "U9", texto: "Tem sim, às 10h!" } });
+  assert.equal(r.status, 200, JSON.stringify(r.dados));
+  assert.equal(JSON.parse(enviado.recipient).id, "U9"); assert.equal(JSON.parse(enviado.message).text, "Tem sim, às 10h!"); assert.equal(enviado.messaging_type, "RESPONSE");
+  assert.equal((await p.req("/api/orgs/1/mk/social/mensagens/CV1/responder", { metodo: "POST", quem: "admin", corpo: { canal: "instagram", marca_id: marca, para: "../x", texto: "oi" } })).status, 400);
+  semPermissao = true;
+  const sp = await p.req(`/api/orgs/1/mk/social/mensagens?marca=${marca}&canal=facebook`, { quem: "admin" });
+  assert.equal(sp.status, 409); assert.match(sp.dados.erro, /pages_messaging/);
+});
+
 test("Temporada — importar todos os anúncios da conta (Channex): só os do grupo da empresa, com reservas futuras", async () => {
   const p = await criarPlataforma({ CHANNEX_API_KEY: "cx_teste", CHANNEX_STAGING: "1" });
   p.env.__agora = () => Date.parse("2026-10-16T12:00:00Z");

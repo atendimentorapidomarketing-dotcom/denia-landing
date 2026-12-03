@@ -14,6 +14,8 @@ const GRAPH_PADRAO = "v25.0";
 // Publicar, ler os números (insights), responder e moderar comentários do Instagram e da página.
 const PERMISSOES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "pages_manage_engagement", "pages_read_user_content", "read_insights",
   "instagram_basic", "instagram_content_publish", "instagram_manage_comments", "instagram_manage_insights", "business_management"];
+// Caixa de mensagens (Direct e Messenger): só pede quando a Meta já aprovou estas permissões para o app (META_MENSAGENS=1).
+const PERMISSOES_MENSAGENS = ["pages_messaging", "instagram_manage_messages"];
 const VALIDADE_STATE_MS = 15 * 60000;
 const MAX_TENTATIVAS = 3;
 const JANELA_ATRASO_MS = 48 * 3600000; // post agendado há mais de 48 h não sai sozinho (evita surpresa)
@@ -160,7 +162,7 @@ export async function rotasMeta(request, env, k, orgId, papel, resto) {
     dialogo.searchParams.set("state", state);
     dialogo.searchParams.set("response_type", "code");
     if (String(env.META_CONFIG_ID || "").trim()) dialogo.searchParams.set("config_id", String(env.META_CONFIG_ID).trim());
-    else dialogo.searchParams.set("scope", PERMISSOES.join(","));
+    else dialogo.searchParams.set("scope", [...PERMISSOES, ...(String(env.META_MENSAGENS || "") === "1" ? PERMISSOES_MENSAGENS : [])].join(","));
     return new Response(null, { status: 302, headers: { location: dialogo.toString() } });
   }
 
