@@ -407,8 +407,9 @@ test("V30.1 — trava de segurança: nunca mais de 4 mensagens em 2 minutos para
   a.llmCliente = () => decisao({ resposta: "Resposta diferente número " + (++n) + "." });
   for (let i = 0; i < 9; i++) await a.cliente(CLI, "msg " + i);
   assert.equal(a.para(CLI).length, 4);
-  assert.ok(a.telegram.some(t => /TRAVA DE SEGURANÇA/.test(t)));
-  assert.equal(a.telegram.filter(t => /TRAVA/.test(t)).length, 1, "aviso da trava uma vez só");
+  assert.ok([...a.telegram, ...(await a.avisos())].some(t => /TRAVA DE SEGURANÇA/.test(t)), "registrado (no painel; o Telegram fica só para o indispensável)");
+  assert.equal(a.telegram.filter(t => /TRAVA/.test(t)).length, 0, "trava de um contato só não vai ao Telegram");
+  assert.equal((await a.avisos()).filter(t => /TRAVA/.test(t)).length, 1, "aviso da trava uma vez só, no painel");
 });
 
 test("V30.1 — botão de emergência pausa todos os envios automáticos", async () => {
@@ -504,7 +505,7 @@ test("V30.2 — prestador manda dois valores: DENIA confirma antes; se continuar
   a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 50000, valor_e_final: "NAO" });
   await a.cliente(CHAVEIRO, "uns 450 ou 500");
   assert.equal(a.para(CLI).length, antes, "segue sem passar valor");
-  assert.ok(a.telegram.some(t => /não consegui confirmar com certeza/.test(t)));
+  assert.ok([...a.telegram, ...(await a.avisos())].some(t => /não consegui confirmar com certeza/.test(t)), "registrado (no painel; o Telegram fica só para o indispensável)");
 });
 
 test("V30.2 — valor claro em uma mensagem passa direto", async () => {
@@ -1399,7 +1400,7 @@ test("Comprovante do profissional com vários atendimentos: a IA acha o cliente 
   assert.match(lido, /ATENDIMENTOS ABERTOS COM ELE:[\s\S]*cliente Bia, Tijuca: cópia de 3 chaves/);
   assert.match(lido, /há anexo/);
   assert.equal(a.ultimoPara(CHAVEIRO), "Recebido, obrigado! ✅", "curto, sem perguntar de qual cliente");
-  assert.ok(a.telegram.some(t => /Comprovante de Anderson \(chaveiro\) sobre o atendimento de Bia[\s\S]*Pix de R\$ 45,00/.test(t)));
+  assert.ok([...a.telegram, ...(await a.avisos())].some(t => /Comprovante de Anderson \(chaveiro\) sobre o atendimento de Bia[\s\S]*Pix de R\$ 45,00/.test(t)), "registrado (no painel; o Telegram fica só para o indispensável)");
 });
 
 test("Pede ajuda o mínimo: no mesmo atendimento, um aviso a cada 2 h no Telegram; pedido de atendente sempre chega", async () => {
@@ -1582,7 +1583,7 @@ test("Serviço agendado sem resposta do profissional: a equipe é avisada no Tel
   a.agora = Date.parse("2026-10-09T11:30:00-03:00"); await a.cron();
   assert.match(a.ultimoPara(CARLOS_ESTOF), /deu tudo certo/);
   a.agora = Date.parse("2026-10-09T16:00:00-03:00"); await a.cron();
-  assert.ok(a.telegram.some(t => /Perguntei a Carlos \(estofador\) se o serviço de Maria \(Copacabana\)[\s\S]*não respondeu/.test(t)));
+  assert.ok([...a.telegram, ...(await a.avisos())].some(t => /Perguntei a Carlos \(estofador\) se o serviço de Maria \(Copacabana\)[\s\S]*não respondeu/.test(t)), "registrado (no painel; o Telegram fica só para o indispensável)");
 });
 
 test("Equipe ensina a DENIA pelo Telegram: vira pedido para o administrador aprovar, e só depois vale", async () => {
@@ -1762,7 +1763,7 @@ test("Profissional sem atendimento aberto também é respondido (como alguém da
   a.llmProfAgendado = () => ({ resposta: "Vou verificar e já te retorno.", precisa_equipe: true, motivo: "pagamento" });
   await a.cliente(CHAVEIRO, "Ainda não recebi o pagamento do serviço da semana passada");
   assert.equal(a.ultimoPara(CHAVEIRO), "Vou verificar e já te retorno.");
-  assert.ok(a.telegram.some(t => /não há atendimento aberto com ele[\s\S]*pagamento/.test(t)));
+  assert.ok([...a.telegram, ...(await a.avisos())].some(t => /não há atendimento aberto com ele[\s\S]*pagamento/.test(t)), "registrado (no painel; o Telegram fica só para o indispensável)");
 });
 
 test("Valores — R$ 1.190,00 sai inteiro (o ponto de milhar não corta a frase) e valor que o cliente mandou pode ser repetido", async () => {

@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.25.0
+- Telegram só com o indispensável: pedido de atendente/apoio, a DENIA prometeu que a equipe assume, cancelamento,
+  garantia, profissional que desistiu ou sumiu com cliente esperando, caso sem profissional, aprovação que não chegou
+  ao profissional, cliente sem resposta, orçamento de balcão, reunião e WhatsApp parado (não entrega / trava geral).
+- Vão só para o painel (Avisos e problemas): comprovantes, valores a conferir, trava de um contato só, acompanhamento
+  sem resposta, falhas pontuais de envio e profissional escrevendo sem atendimento aberto.
+
 ## 34.24.0 — 2026-12-03
 
 ### Corrigido — trava de segurança no profissional e "sem profissional disponível"

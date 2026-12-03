@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
-const VERSAO = "34.24.0";
+const VERSAO = "34.25.0";
 const SCHEMA_VERSAO = "33.6.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1749,9 +1749,15 @@ async function registrarSaidaTaxa(c, to) {
 // Telegram só no indispensável: assunto sério (atendente pedido, cancelamento, garantia, reclamação, pagamento),
 // falha que impede o atendimento e profissional que não responde. O resto (agendado, acompanhamento, pós-venda)
 // fica registrado no painel (Avisos e problemas), sem tocar no celular da equipe.
-const AVISOS_URGENTES = ["prof-fora:", "prof-fora-30:", "janela-todos:", "retorno:", "bloqueio:", "sem-confirmacao:", "limite:", "ia:", "cancel:", "humano:", "apoio:", "comprovante:", "semcat:", "semprest:", "balcao:",
-  "falha-consulta:", "falha-aceite:", "acomp-sem:", "sem-resposta:", "falha-cli:", "valor-incerto:", "desist:", "atraso:", "atrasadas:", "guia-humano:", "guia-ia-humano:", "reuniao", "promessa:", "prof-30:"];
-const AVISOS_SEMPRE = ["humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:", "guia-humano:", "promessa:", "prof-30:"];
+// Indispensável = alguém da equipe precisa agir agora e nada mais vai resolver sozinho:
+// cliente pediu uma pessoa / a DENIA prometeu que a equipe assume, cancelamento, garantia, profissional que desistiu
+// ou sumiu com cliente esperando, caso sem profissional, aprovação que não chegou ao profissional, cliente sem resposta,
+// orçamento de balcão, reunião marcada, e o WhatsApp parado (não entrega / trava geral).
+// Fica só no painel (Avisos e problemas): comprovante, valores a conferir, primeira cobrança ao profissional,
+// falhas pontuais de envio, trava de um contato só, acompanhamento sem resposta, profissional escrevendo sem caso aberto.
+const AVISOS_URGENTES = ["humano:", "apoio:", "prof-fora:", "guia-humano:", "guia-ia-humano:", "promessa:", "cancel:", "retorno:", "desist:", "semprest:", "semcat:", "janela-todos:",
+  "prof-30:", "prof-fora-30:", "falha-aceite:", "ia:", "atraso:", "atrasadas:", "balcao:", "reuniao", "bloqueio:", "sem-confirmacao:", "limite:geral"];
+const AVISOS_SEMPRE = ["humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:geral", "guia-humano:", "promessa:", "prof-30:"];
 function avisoUrgente(c, chave) { return String(c.env.TELEGRAM_AVISOS || "").toLowerCase() === "todos" || AVISOS_URGENTES.some(p => String(chave || "").startsWith(p)); }
 async function alertarEquipe(c, texto, chave, casoId = null) {
   if (chave && !(await reservarChave(c, "alerta:" + chave))) return;
