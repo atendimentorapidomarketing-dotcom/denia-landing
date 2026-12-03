@@ -1851,3 +1851,22 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .prb-lista > li { min-width: 0; }
 .prb-item .acoes { flex-wrap: wrap; }
 .prb-item .acoes .btn { white-space: normal; max-width: 100%; text-align: center; }
+
+/* Caixa de mensagens (Direct / Messenger) */
+.msg-caixa { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 14px; min-height: 420px; }
+.msg-lista { display: grid; align-content: start; gap: 6px; max-height: 560px; overflow-y: auto; }
+.msg-item { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--borda); background: rgba(var(--tinta), 0.02); color: var(--texto); cursor: pointer; font: inherit; position: relative; }
+.msg-item .selo { position: absolute; right: 10px; top: 10px; }
+.msg-item.ativo { border-color: rgba(79, 140, 255, .6); background: rgba(79, 140, 255, .08); }
+.msg-item.nova strong { color: var(--azul, #4f8cff); }
+.msg-item .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-conversa { display: flex; flex-direction: column; min-width: 0; padding: 14px; }
+.msg-bolhas { flex: 1; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 440px; padding: 4px; }
+.msg-bolha { max-width: 78%; padding: 8px 12px; border-radius: 14px 14px 14px 4px; background: rgba(var(--tinta), 0.06); align-self: flex-start; overflow-wrap: anywhere; }
+.msg-bolha.minha { align-self: flex-end; border-radius: 14px 14px 4px 14px; background: rgba(79, 140, 255, .16); }
+.msg-bolha p { margin: 0 0 4px; white-space: pre-wrap; }
+.msg-bolha img { max-width: 100%; border-radius: 10px; display: block; margin-bottom: 4px; }
+.msg-bolha small { color: var(--texto-2); font-size: 11px; }
+.msg-resposta { display: flex; gap: 8px; align-items: flex-end; margin-top: 10px; }
+.msg-resposta textarea { flex: 1; }
+@media (max-width: 760px) { .msg-caixa { grid-template-columns: 1fr; } .msg-lista { max-height: 240px; } }

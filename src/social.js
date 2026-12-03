@@ -257,6 +257,13 @@ async function comentarios(env, conta, token, canal, perfilProprio) {
   return lista.sort((a, b) => String(b.quando).localeCompare(String(a.quando)));
 }
 
+// Mensagens exigem permissões que a Meta só libera depois da análise do app (pages_messaging e instagram_manage_messages).
+function erroMensagens(e) {
+  const m = String(e?.message || "");
+  if (/permission|permiss|\(#(10|200|230|3)\)|OAuthException|scope/i.test(m)) return Object.assign(new Error("A caixa de mensagens precisa das permissões de mensagens da Meta (pages_messaging e instagram_manage_messages). Depois que a Meta aprovar o app, conecte a marca de novo para liberar."), { status: 409, codigo: "SEM_PERMISSAO_MENSAGENS" });
+  if (/24|outside.*window|janela/i.test(m)) return Object.assign(new Error("Passaram mais de 24 horas desde a última mensagem do cliente: a Meta não deixa responder por aqui. Responda pelo app do Instagram/Messenger."), { status: 409 });
+  return e;
+}
 export async function rotasSocial(request, env, k, orgId, papel, resto, ajuda = {}) {
   if (!resto.startsWith("social/")) return null;
   await garantir(env);
@@ -379,6 +386,32 @@ export async function rotasSocial(request, env, k, orgId, papel, resto, ajuda = 
       return { marcacoes: (d.data || []).map(m => ({ id: m.id, autor: m.username || "", texto: String(m.caption || "").slice(0, 400), imagem: m.thumbnail_url || m.media_url || null, link: m.permalink, quando: m.timestamp, curtidas: m.like_count ?? 0, comentarios: m.comments_count ?? 0 })) };
     });
     // Recomendações (avaliações) da página do Facebook.
+    // Caixa de mensagens (Direct do Instagram e Messenger), como no Meta Business Suite.
+    if (resto === "social/mensagens") return responder(async () => {
+      const { conta, token } = await contaDa(env, k, orgId, marcaId);
+      if (canal === "instagram" && !conta.ig_id) throw new Error("A página desta marca não tem um Instagram profissional ligado.");
+      const d = await graph(env, "GET", `${conta.pagina_id}/conversations`, { platform: canal === "instagram" ? "instagram" : "messenger", fields: "id,updated_time,unread_count,participants,messages.limit(1){message,from,created_time}", limit: "40", access_token: token }).catch(e => { throw erroMensagens(e); });
+      const eu = new Set([String(conta.pagina_id), String(conta.ig_id || "")]);
+      return { conversas: (d.data || []).map(c => {
+        const outro = (c.participants?.data || []).find(p => !eu.has(String(p.id))) || {};
+        const ult = c.messages?.data?.[0] || {};
+        return { id: c.id, quando: c.updated_time || ult.created_time || null, nao_lidas: Number(c.unread_count || 0), cliente: { id: outro.id || null, nome: outro.name || outro.username || "Cliente" },
+          ultima: String(ult.message || (ult.id ? "[anexo]" : "")).slice(0, 200), ultima_minha: eu.has(String(ult.from?.id || "")) };
+      }) };
+    });
+    const conv = resto.match(/^social\/mensagens\/([\w.-]{1,120})$/);
+    if (conv) return responder(async () => {
+      const { conta, token } = await contaDa(env, k, orgId, marcaId);
+      const d = await graph(env, "GET", conv[1], { fields: "participants,messages.limit(40){id,message,from,created_time,attachments{image_data{url},video_data{url},file_url,name}}", access_token: token }).catch(e => { throw erroMensagens(e); });
+      const eu = new Set([String(conta.pagina_id), String(conta.ig_id || "")]);
+      const outro = (d.participants?.data || []).find(p => !eu.has(String(p.id))) || {};
+      const msgs = (d.messages?.data || []).map(m => ({ id: m.id, texto: String(m.message || ""), quando: m.created_time, minha: eu.has(String(m.from?.id || "")),
+        anexos: (m.attachments?.data || []).map(x => ({ imagem: x.image_data?.url || null, video: x.video_data?.url || null, arquivo: x.file_url || null, nome: x.name || "" })) })).reverse();
+      const ultimaDoCliente = [...msgs].reverse().find(m => !m.minha);
+      return { cliente: { id: outro.id || null, nome: outro.name || outro.username || "Cliente" }, mensagens: msgs,
+        // A Meta só deixa a empresa responder até 24 h depois da última mensagem do cliente.
+        pode_responder: Boolean(ultimaDoCliente && Date.parse(ultimaDoCliente.quando) > k.agora(env) - DIA_MS) };
+    });
     if (resto === "social/avaliacoes") return responder(async () => {
       if (canal !== "facebook") throw new Error("Recomendações são da página do Facebook.");
       const { conta, token } = await contaDa(env, k, orgId, marcaId);
@@ -392,6 +425,24 @@ export async function rotasSocial(request, env, k, orgId, papel, resto, ajuda = 
     return null;
   }
 
+  // Responder no Direct/Messenger (dentro das 24 h permitidas pela Meta).
+  const respMsg = resto.match(/^social\/mensagens\/([\w.-]{1,120})\/responder$/);
+  if (respMsg && metodo === "POST") {
+    if (!pode(papel, "AGENTE")) return json({ erro: "Seu perfil não tem permissão para esta ação." }, 403);
+    const { corpo, erro } = await lerCorpo(request, 6000);
+    if (erro) return erro;
+    if (!CANAIS.includes(corpo.canal)) return json({ erro: "Canal inválido." }, 400);
+    const texto = String(corpo.texto || "").trim().slice(0, 1000);
+    const para = String(corpo.para || "");
+    if (!texto) return json({ erro: "Escreva a mensagem." }, 400);
+    if (!ID_OK.test(para)) return json({ erro: "Cliente inválido." }, 400);
+    return responder(async () => {
+      const { conta, token } = await contaDa(env, k, orgId, corpo.marca_id);
+      const d = await graph(env, "POST", `${conta.pagina_id}/messages`, { recipient: JSON.stringify({ id: para }), message: JSON.stringify({ text: texto }), messaging_type: "RESPONSE", access_token: token }).catch(e => { throw erroMensagens(e); });
+      await auditar(env, request, sessao, orgId, "MARKETING", `Respondeu mensagem no ${corpo.canal === "instagram" ? "Direct do Instagram" : "Messenger"}`).catch(() => {});
+      return { ok: true, id: d.message_id || null };
+    });
+  }
   // Ações nos comentários.
   const acao = resto.match(/^social\/comentarios\/([\w.-]{1,90})\/(responder|ocultar|apagar|sugerir)$/);
   if (acao && metodo === "POST") {
