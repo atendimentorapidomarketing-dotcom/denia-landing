@@ -2304,3 +2304,55 @@ test("Memória visível: a equipe lê, corrige (a IA usa a correção), apaga e 
   assert.equal((await (await api(a, "/platform/memory")).json()).total, 0);
   assert.equal((await api(a, "/platform/memory/999999")).status, 404);
 });
+
+test("Profissional cita a mensagem de um atendimento já concluído: nada vai ao cliente do atendimento aberto; a equipe confere", async () => {
+  const a = await criarAmbiente();
+  await iniciarConsultaChaveiro(a, CLI);
+  const pedidoAntigo = a.para(CHAVEIRO).at(-1).id;
+  a.DB.db.prepare("UPDATE d30_casos SET etapa='CONCLUIDO' WHERE telefone=?").run(CLI);
+  a.llmCliente = () => decisao({ resposta: "Perfeito, vou consultar o profissional.", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "chaveiro", problema: "abrir porta", bairro: "Tijuca" } });
+  await a.cliente(CLI2, "Preciso abrir a porta, Tijuca");
+  const antes = a.para(CLI2).length;
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 15000, valor_e_final: "SIM", disponibilidade: "hoje às 16h" });
+  await a.cliente(CHAVEIRO, "Lá ficou 150, terminei hoje às 16h", { raw: { context: { id: pedidoAntigo } } });
+  assert.equal(a.para(CLI2).length, antes, "o cliente do atendimento aberto não recebe o recado do atendimento antigo");
+  assert.ok([...a.telegram, ...(await a.avisos())].some(t => /já não está com ele/.test(t)), "a equipe é avisada");
+});
+
+test("Profissional já respondeu (resposta ficou sem caso, na pergunta 'qual cliente?'): não recebe cobrança de resposta", async () => {
+  const a = await criarAmbiente();
+  await iniciarConsultaChaveiro(a, CLI);
+  a.llmCliente = () => decisao({ resposta: "Perfeito, vou consultar o profissional.", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "chaveiro", problema: "abrir porta", bairro: "Tijuca" } });
+  await a.cliente(CLI2, "Preciso abrir a porta, Tijuca");
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 20000, valor_e_final: "SIM", disponibilidade: "amanhã às 10h" });
+  await a.cliente(CHAVEIRO, "Faço por 200, amanhã às 10h");
+  assert.match(a.ultimoPara(CHAVEIRO), /^É sobre qual cliente\?/);
+  const n = a.para(CHAVEIRO).length;
+  for (let i = 0; i < 4; i++) { a.avancar(6 * 60000); await a.cron(); }
+  const depois = a.para(CHAVEIRO).slice(n).map(e => e.texto).join("\n");
+  assert.doesNotMatch(depois, /conseguiu ver|segue aguardando|preciso da sua resposta|sem o seu retorno/, "nenhuma cobrança depois que ele respondeu");
+});
+
+test("Atendimento concluído: o profissional não é mais cobrado e a consulta sai das pendências dele", async () => {
+  const a = await criarAmbiente();
+  await iniciarConsultaChaveiro(a, CLI);
+  const caso = a.DB.q("SELECT caso_id FROM d30_casos WHERE telefone=?", CLI)[0].caso_id;
+  // A equipe conclui pelo painel.
+  const r = await a.http(`/api/plataforma/casos/${caso}/etapa`, { method: "POST", body: JSON.stringify({ etapa: "CONCLUIDO" }) }).catch(() => null);
+  if (!r || r.status >= 400) a.DB.db.prepare("UPDATE d30_casos SET etapa='CONCLUIDO' WHERE caso_id=?").run(caso);
+  const n = a.para(CHAVEIRO).length;
+  for (let i = 0; i < 3; i++) { a.avancar(6 * 60000); await a.cron(); }
+  assert.equal(a.para(CHAVEIRO).length, n, "nada de cobrança de um atendimento encerrado");
+  a.avancar(20 * 3600000); await a.cron();
+  assert.equal(a.para(CHAVEIRO).length, n, "nem na lista de pendências do dia seguinte");
+});
+
+test("Recado guardado para o cliente há mais de 24 h não sai dias depois", async () => {
+  const a = await criarAmbiente();
+  a.llmCliente = () => decisao({ resposta: "Oi! Como posso ajudar?" });
+  await a.cliente(CLI, "oi");
+  a.DB.db.prepare("INSERT INTO d30_guardadas(telefone,texto,papel,criado_ms) VALUES(?,?,?,?)").run(CLI, "O profissional respondeu: R$ 300, amanhã.", "cliente", a.agora - 30 * 3600000);
+  await a.cliente(CLI, "tudo bem?");
+  assert.doesNotMatch(a.para(CLI).map(e => e.texto).join("\n"), /R\$ 300/, "recado velho não é entregue");
+  assert.equal(a.DB.q("SELECT status FROM d30_guardadas")[0].status, "EXPIRADA");
+});

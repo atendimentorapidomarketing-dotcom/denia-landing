@@ -1,5 +1,21 @@
 # Changelog — DENIA Engine
 
+## 34.23.0 — 2026-12-03
+
+### Corrigido — WhatsApp: cliente certo, profissional certo, nada fora de hora
+- Resposta do profissional: só conta atendimento que ainda está com ele (caso não encerrado e consulta atual
+  do caso). Se ele cita a mensagem ou o #número de um atendimento que já não está com ele, nada vai a outro
+  cliente: a equipe confere. A trava de nome/bairro/rua também compara com os atendimentos recentes dele já fechados.
+- Cobrança ao profissional: para se ele escreveu qualquer coisa depois do pedido (mesmo que a resposta tenha
+  ficado sem caso), se a equipe falou com ele ou com o cliente, ou se outra consulta do caso já foi respondida.
+  A lista de pendências do dia segue a mesma regra.
+- Caso encerrado (equipe, DENIA ou automático): consultas sem resposta são encerradas e envios programados,
+  recados guardados e avisos de espera do caso são cancelados.
+- Cliente: recado guardado sai no máximo até 24 h depois (agora ligado ao caso); "sigo acompanhando" só se a
+  última mensagem dele é daquele pedido e a equipe não está cuidando; pós-venda nunca para caso concluído
+  automaticamente; a vigia só responde sozinha até 2 h depois (depois disso, só avisa a equipe); conversa parada
+  há mais de 7 dias não absorve um pedido novo.
+
 ## 33.1.0 — 2026-10-22
 
 ### Melhorado — pede ajuda o mínimo e não repete o cliente

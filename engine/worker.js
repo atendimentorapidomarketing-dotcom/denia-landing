@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
-const VERSAO = "34.22.0";
+const VERSAO = "34.23.0";
 const SCHEMA_VERSAO = "33.6.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1126,11 +1126,15 @@ async function carregarCasos(c, pessoa) {
   for (const k of casos) {
     if (k.etapa === "AGENDADO" && agora - k.atualizadoMs > 30 * 86400000) {
       k.etapa = "CONCLUIDO"; k.atualizadoMs = agora;
-      await c.db.prepare("UPDATE d30_casos SET etapa='CONCLUIDO', atualizado_ms=? WHERE caso_id=?").bind(agora, k.casoId).run();
+      await c.db.prepare("UPDATE d30_casos SET etapa='CONCLUIDO', atualizado_ms=?, fatos_json=json_set(COALESCE(fatos_json,'{}'),'$.concluido_auto',1) WHERE caso_id=?").bind(agora, k.casoId).run();
+      await fecharPendenciasDoCaso(c, k.casoId);
       await evento(c, k.casoId, "CONCLUIDO_AUTOMATICO", "Agendado há mais de 30 dias sem novidade: considerado concluído (confira o valor na OS).").catch(() => { });
     }
   }
-  const ativo = casos.find(k => !ETAPAS_ENCERRADAS.has(k.etapa)) || null;
+  // Conversa parada há mais de 7 dias (ainda coletando ou esperando o cliente) não é mais o atendimento ativo:
+  // o que ele escrever agora é conversa nova, nunca misturada com o pedido antigo.
+  const parado = k => ["COLETANDO", "AGUARDANDO_CLIENTE", "AGUARDANDO_ENDERECO"].includes(k.etapa) && agora - Number(k.atualizadoMs || 0) > 7 * 86400000;
+  const ativo = casos.find(k => !ETAPAS_ENCERRADAS.has(k.etapa) && !parado(k)) || null;
   const recentes = casos.filter(k => k !== ativo).slice(0, 4);
   // Quem fez cada serviço concluído (para a IA e a equipe saberem a quem recorrer num retorno).
   for (const k of recentes) if (k.etapa === "CONCLUIDO") k.prestador = (await c.db.prepare("SELECT prestador_nome FROM d30_consultas WHERE caso_id=? ORDER BY id DESC LIMIT 1").bind(k.casoId).first().catch(() => null))?.prestador_nome || "";
@@ -1165,11 +1169,23 @@ async function salvarCaso(c, caso, etapaAnterior) {
       WHERE empresa_id=? AND id=?`)
       .bind(statusLegado(caso.etapa), f.servico || null, f.problema || null, f.problema || null, f.marca || null, f.modelo || null, f.endereco || null, f.bairro || null, EMPRESA_ID, caso.casoId).run();
   } catch (e) { console.warn("espelho casos", e?.message); }
+  if (ETAPAS_ENCERRADAS.has(caso.etapa) && etapaAnterior !== caso.etapa) await fecharPendenciasDoCaso(c, caso.casoId);
   if (etapaAnterior !== undefined && etapaAnterior !== caso.etapa) {
     await evento(c, caso.casoId, "ETAPA", `${etapaAnterior} -> ${caso.etapa}`);
     await salvarSnapshotKV(c, caso);
   }
   await syncCaso(c, caso);
+}
+// Caso encerrado (pela equipe, pela DENIA ou automático): nada mais sai sobre ele. Consulta que o profissional
+// ainda não respondeu é encerrada (para de cobrar e sai das pendências dele); envios programados e mensagens
+// guardadas do caso são cancelados; o aviso de "cliente esperando" é apagado.
+async function fecharPendenciasDoCaso(c, casoId) {
+  if (!casoId) return;
+  const agora = c.agora();
+  await c.db.prepare("UPDATE d30_consultas SET status='ENCERRADA', atualizado_ms=? WHERE caso_id=? AND status IN ('AGENDADA_ENVIO','ENVIANDO','ENVIADA','AGUARDANDO_COMPOSICAO')").bind(agora, casoId).run().catch(() => { });
+  await c.db.prepare("UPDATE d30_agendados SET status='CANCELADO' WHERE caso_id=? AND status='PENDENTE'").bind(casoId).run().catch(() => { });
+  await c.db.prepare("UPDATE d30_guardadas SET status='DESCARTADA', enviado_ms=? WHERE caso_id=? AND status='GUARDADA'").bind(agora, casoId).run().catch(() => { });
+  await c.db.prepare("DELETE FROM d30_meta WHERE chave=?").bind("espera_cli:" + casoId).run().catch(() => { });
 }
 async function mudarEtapa(c, caso, etapa) { const ant = caso.etapa; caso.etapa = etapa; await salvarCaso(c, caso, ant); }
 
@@ -1195,9 +1211,13 @@ async function consultaDoCaso(c, casoId) {
 async function consultasAbertasPrestador(c, tel) {
   const ligado = prestadorPorTelefone(tel); // número extra: as consultas estão no número principal
   const vs = [...new Set([...variantesTel(tel), ...(ligado ? variantesTel(ligado.telefone) : [])])], agora = c.agora();
-  const r = await c.db.prepare(`SELECT * FROM d30_consultas WHERE prestador_tel IN (${vs.map(() => "?").join(",")})
-    AND ((status IN ('ENVIADA','AGUARDANDO_COMPOSICAO','RESPONDIDA','AGUARDANDO_CONFIRMACAO') AND atualizado_ms > ?)
-      OR (status='CONFIRMADA' AND atualizado_ms > ?)) ORDER BY atualizado_ms DESC LIMIT 10`)
+  // Só atendimentos que ainda estão com ele: caso não encerrado e consulta ainda a atual do caso (se o pedido passou
+  // a outro profissional, a antiga não conta) — senão uma mensagem dele cairia num cliente que já foi atendido.
+  const r = await c.db.prepare(`SELECT k.* FROM d30_consultas k LEFT JOIN d30_casos s ON s.caso_id=k.caso_id WHERE k.prestador_tel IN (${vs.map(() => "?").join(",")})
+    AND COALESCE(s.etapa,'') NOT IN ('CONCLUIDO','CANCELADO')
+    AND NOT EXISTS (SELECT 1 FROM d30_consultas n WHERE n.caso_id=k.caso_id AND n.id>k.id AND n.status NOT IN ('RECUSADA','EXPIRADA','FALHA','ENCERRADA'))
+    AND ((k.status IN ('ENVIADA','AGUARDANDO_COMPOSICAO','RESPONDIDA','AGUARDANDO_CONFIRMACAO') AND k.atualizado_ms > ?)
+      OR (k.status='CONFIRMADA' AND k.atualizado_ms > ?)) ORDER BY k.atualizado_ms DESC LIMIT 10`)
     .bind(...vs, agora - 30 * 86400000, agora - 7 * 86400000).all();
   return r?.results || [];
 }
@@ -1557,7 +1577,8 @@ async function abrirJanela(c, tel) {
 // resposta à antiga), só se ainda fizer sentido e com a data, para a pessoa saber que é uma mensagem anterior:
 // - a equipe já falou com a pessoa depois que a mensagem foi guardada → não sai (o assunto pode ter mudado);
 // - o atendimento foi encerrado ou a consulta ao profissional já foi respondida/cancelada → não sai;
-// - mais de 72 h → expira.
+// - mais de 72 h → expira; para o CLIENTE, mais de 24 h (a conversa já seguiu) ou sem atendimento ligado há mais de 6 h;
+// - recado sem atendimento ligado (lista do dia, "qual cliente?") ao profissional: mais de 6 h → expira.
 const CABECALHO_GUARDADA = 2 * 3600000;
 async function entregarGuardadas(c, tel, { soDescartar = false } = {}) {
   if (c.sim || c.contingencia) return 0;
@@ -1570,7 +1591,10 @@ async function entregarGuardadas(c, tel, { soDescartar = false } = {}) {
   let n = 0;
   for (const g of lista) {
     const marcar = (st, motivo) => c.db.prepare("UPDATE d30_guardadas SET status=?, enviado_ms=? WHERE id=?").bind(st, c.agora(), g.id).run().then(() => motivo ? evento(c, g.caso_id || null, "GUARDADA_DESCARTADA", `Para ${t}: ${motivo} — "${txt(g.texto, 160)}"`) : null);
-    if (c.agora() - g.criado_ms > 72 * 3600000) { await marcar("EXPIRADA", "mais de 72 h"); continue; }
+    const idade = c.agora() - g.criado_ms, ehPrest = String(g.papel || "").toUpperCase() === "PRESTADOR";
+    if (idade > 72 * 3600000) { await marcar("EXPIRADA", "mais de 72 h"); continue; }
+    if (!ehPrest && idade > 24 * 3600000) { await marcar("EXPIRADA", "recado ao cliente com mais de 24 h: a conversa já seguiu"); continue; }
+    if (!g.caso_id && idade > 6 * 3600000) { await marcar("EXPIRADA", "recado sem atendimento ligado, com mais de 6 h"); continue; }
     if (humanaMs > g.criado_ms) { await marcar("DESCARTADA", "a equipe já falou com a pessoa depois"); continue; }
     if (g.caso_id) {
       const caso = await carregarCasoPorId(c, g.caso_id).catch(() => null);
@@ -1755,7 +1779,7 @@ async function enviarAoCliente(c, { tel, pessoaId, casoId, texto, chave, origem 
   if (!t) return { ok: false, vazio: true };
   if (await estaPausado(c, tel)) return { ok: false, pausado: true };
   if (chave && !(await reservarChave(c, "cli:" + chave))) return { ok: true, duplicado: true };
-  const r = await c.saida.texto(tel, t, { papel: "cliente" });
+  const r = await c.saida.texto(tel, t, { papel: "cliente", casoId: casoId || null });
   if (r.ok) await registrarMensagem(c, { pessoaId, casoId, wamid: r.id, direcao: "SAIDA", origem, conteudo: t });
   else {
     if (chave && !r.incerto) await liberarChave(c, "cli:" + chave);
@@ -2493,7 +2517,7 @@ async function posVendaClientes(c) {
   const agora = c.agora(), h = horaSP(agora);
   if (h < 9 || h >= 19) return; // horário de gente
   const dias = Math.max(1, Math.min(30, Number(c.env.POS_VENDA_DIAS) || 3));
-  const l = (await c.db.prepare("SELECT * FROM d30_casos WHERE etapa='CONCLUIDO' AND atualizado_ms BETWEEN ? AND ? AND COALESCE(json_extract(fatos_json,'$.pos_venda_ms'),0)=0 AND COALESCE(json_extract(fatos_json,'$.retorno_aberto'),0)=0 ORDER BY atualizado_ms LIMIT 5")
+  const l = (await c.db.prepare("SELECT * FROM d30_casos WHERE etapa='CONCLUIDO' AND atualizado_ms BETWEEN ? AND ? AND COALESCE(json_extract(fatos_json,'$.pos_venda_ms'),0)=0 AND COALESCE(json_extract(fatos_json,'$.retorno_aberto'),0)=0 AND COALESCE(json_extract(fatos_json,'$.concluido_auto'),0)=0 ORDER BY atualizado_ms LIMIT 5")
     .bind(agora - (dias + 4) * 86400000, agora - dias * 86400000).all().catch(() => null))?.results || [];
   const modelo = usaModelos(c) ? String(c.env.WHATSAPP_TEMPLATE_POS_VENDA || "").trim() : "";
   for (const linha of l) {
@@ -3139,29 +3163,38 @@ async function processarPrestador(c, tel, id, msgs, { apenasRegistrar, chaveLote
     const k = abertas.find(x => Number(x.caso_id) === Number(pend.casos[Number(numComRecado[1]) - 1]));
     if (k) { consulta = k; textoTodo = numComRecado[2].trim(); pend.msgs = []; }
   }
+  // Citou (respondeu) uma mensagem ou disse o número de um atendimento: é dele que está falando. Se esse atendimento
+  // já não está com ele (encerrado, passou a outro profissional), NUNCA cai em outro cliente por eliminação.
+  let casoCitado = null;
   for (const m of msgs) {
     if (!m.contextId) continue;
     const ref = await c.db.prepare("SELECT caso_id FROM mensagens WHERE whatsapp_message_id=? LIMIT 1").bind(m.contextId).first();
-    consulta = abertas.find(x => x.caso_id === ref?.caso_id) || consulta;
+    if (!ref?.caso_id) continue;
+    const k = abertas.find(x => x.caso_id === ref.caso_id);
+    if (k) { consulta = k; casoCitado = null; } else if (!consulta) casoCitado = ref.caso_id;
   }
   const num = textoTodo.match(/(?:caso|#)\s*#?\s*(\d{1,9})\b/i);
-  if (!consulta && num) consulta = abertas.find(x => String(x.caso_id) === num[1]) || null;
+  if (!consulta && num) { consulta = abertas.find(x => String(x.caso_id) === num[1]) || null; if (!consulta && !casoCitado && /#\s*\d/.test(num[0]) && await carregarCasoPorId(c, Number(num[1])).catch(() => null)) casoCitado = Number(num[1]); }
   // Pergunta que ainda está guardada (fora da janela de 24 h) ele NÃO viu: a mensagem dele não pode ser resposta a ela.
   // Só liga a esse atendimento se ele citar a mensagem, disser o número do caso ou falar do cliente (nome, bairro…).
   const vsTel = variantesTel(tel);
   const naoVistas = new Set(((await c.db.prepare(`SELECT DISTINCT caso_id FROM d30_guardadas WHERE telefone IN (${vsTel.map(() => "?").join(",")}) AND status='GUARDADA' AND caso_id IS NOT NULL`).bind(...vsTel).all().catch(() => null))?.results || []).map(x => x.caso_id));
   const vistas = abertas.filter(x => !naoVistas.has(x.caso_id));
-  if (!consulta && abertas.length === 1 && vistas.length === 1) consulta = abertas[0];
+  if (!consulta && !casoCitado && abertas.length === 1 && vistas.length === 1) consulta = abertas[0];
   // Várias abertas: descobre pelo contexto — a mensagem que ele respondeu (inclusive as da equipe,
   // como "Serviço agendado: nome, endereço…"), o nome do cliente, o bairro, o endereço e o serviço.
-  if (!consulta && abertas.length > 1) consulta = await consultaPeloContexto(c, abertas, msgs, textoTodo, pessoa);
+  if (!consulta && !casoCitado && abertas.length > 1) consulta = await consultaPeloContexto(c, abertas, msgs, textoTodo, pessoa);
   // Conversa em andamento: sem outra pista, ele continua falando do atendimento da última mensagem trocada com ele.
-  if (!consulta && vistas.length > 1) consulta = await consultaDaConversa(c, vistas, pessoa);
+  if (!consulta && !casoCitado && vistas.length > 1) consulta = await consultaDaConversa(c, vistas, pessoa);
   // Ainda sem saber: a IA lê como uma pessoa leria (nomes, bairro, serviço, valores, datas, o comprovante) e escolhe —
   // mas só vale com confiança ALTA. Na dúvida, a DENIA pergunta (nunca chuta o cliente).
-  if (!consulta && abertas.length > 1 && !msgs.every(m => !m.mediaId && ehMensagemSocial(m.conteudo))) consulta = await identificarCasoComIA(c, abertas, msgs, textoTodo, pessoa, anexos, { soAlta: true });
+  if (!consulta && !casoCitado && abertas.length > 1 && !msgs.every(m => !m.mediaId && ehMensagemSocial(m.conteudo))) consulta = await identificarCasoComIA(c, abertas, msgs, textoTodo, pessoa, anexos, { soAlta: true });
   // Trava de nome: a mensagem cita o cliente de OUTRO atendimento aberto (e não o deste)? Não repassa: pergunta.
-  if (consulta && abertas.length > 1 && !(soNumero && pend)) {
+  // Atendimentos recentes dele que já não estão abertos (concluídos, cancelados, passados a outro): a trava de nome
+  // também olha para eles, para um recado sobre um cliente antigo nunca ir ao cliente atual.
+  const recentesFechadas = consulta && !(soNumero && pend) ? ((await c.db.prepare(`SELECT * FROM d30_consultas WHERE prestador_tel IN (${vsTel.map(() => "?").join(",")}) AND atualizado_ms > ? ORDER BY id DESC LIMIT 12`).bind(...vsTel, c.agora() - 20 * 86400000).all().catch(() => null))?.results || [])
+    .filter(x => x.caso_id && !abertas.some(y => y.caso_id === x.caso_id)).filter((x, i, l) => l.findIndex(y => y.caso_id === x.caso_id) === i).slice(0, 6) : [];
+  if (consulta && (abertas.length > 1 || recentesFechadas.length) && !(soNumero && pend)) {
     // Sinais de quem é o cliente: primeiro nome, bairro e rua (sem número). Se ele cita o de OUTRO atendimento e não o deste, pergunta.
     const sinaisDe = async k => {
       const r = await refCaso(c, k.caso_id), caso = await carregarCasoPorId(c, k.caso_id).catch(() => null), f = caso?.fatos || {};
@@ -3171,8 +3204,13 @@ async function processarPrestador(c, tel, id, msgs, { apenasRegistrar, chaveLote
     const alvoTxt = norm(textoTodo), cita = nm => nm && nm.length >= 3 && new RegExp(`\\b${nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(alvoTxt);
     const meus = await sinaisDe(consulta);
     let outro = false;
-    for (const k of abertas) if (k.caso_id !== consulta.caso_id) for (const sx of await sinaisDe(k)) if (!meus.includes(sx) && cita(sx)) outro = true;
-    if (outro && !meus.some(cita)) { await evento(c, consulta.caso_id, "CASO_DUVIDOSO", `mensagem de ${tel} cita outro cliente: perguntando antes de repassar`).catch(() => { }); consulta = null; }
+    let outroFechado = null;
+    for (const k of [...abertas, ...recentesFechadas]) if (k.caso_id !== consulta.caso_id) for (const sx of await sinaisDe(k)) if (!meus.includes(sx) && cita(sx)) { outro = true; if (!abertas.includes(k)) outroFechado = outroFechado || k.caso_id; }
+    if (outro && !meus.some(cita)) {
+      await evento(c, consulta.caso_id, "CASO_DUVIDOSO", `mensagem de ${tel} cita outro cliente: perguntando antes de repassar`).catch(() => { });
+      if (outroFechado && abertas.length === 1) casoCitado = outroFechado;
+      consulta = null;
+    }
   }
   // Resolveu a pergunta "qual cliente?": junta a(s) mensagem(ns) que ficaram paradas e liga ao caso certo.
   let pendentes = [];
@@ -3186,8 +3224,14 @@ async function processarPrestador(c, tel, id, msgs, { apenasRegistrar, chaveLote
     }
   }
 
-  for (const m of msgs) await registrarMensagem(c, { pessoaId: pessoa?.id, casoId: consulta?.caso_id, wamid: m.wamid, direcao: "ENTRADA", origem: "WHATSAPP", tipo: String(m.tipo || "text").toUpperCase(), conteudo: m.conteudo });
+  for (const m of msgs) await registrarMensagem(c, { pessoaId: pessoa?.id, casoId: consulta?.caso_id || casoCitado || null, wamid: m.wamid, direcao: "ENTRADA", origem: "WHATSAPP", tipo: String(m.tipo || "text").toUpperCase(), conteudo: m.conteudo });
   if (apenasRegistrar) return;
+  // Falou de um atendimento que já não está com ele: nada vai a cliente nenhum; a equipe confere (se não for só "ok").
+  if (!consulta && casoCitado) {
+    if (msgs.some(m => m.mediaId || !ehMensagemSocial(m.conteudo))) await alertarEquipe(c, `${prest?.nome || pessoa?.nome || tel} falou do atendimento #${casoCitado}, que já não está com ele (encerrado ou passado a outro profissional): "${txt(textoTodo, 300)}". Nada foi repassado ao cliente. Confira.`, "citou-fechado:" + chaveLote, casoCitado).catch(() => { });
+    await evento(c, casoCitado, "PROFISSIONAL_FALOU_DE_CASO_FECHADO", txt(textoTodo, 200)).catch(() => { });
+    return;
+  }
   // A resposta à pergunta ("1", "o da Maria") não é o recado: o recado é a mensagem que ficou parada.
   if (pendentes.length) { msgs = [...pendentes.map(m => ({ ...m, tipo: "text" })), ...(soNumero ? [] : msgs)]; textoTodo = msgs.map(m => m.conteudo).join("\n"); }
   // O técnico avisou que saiu para o cliente ("a caminho", "saindo agora", "chego em 20 min"), ou respondeu "sim" quando
@@ -4216,8 +4260,18 @@ async function pendenciasDoDia(c) {
   const agora = c.agora(), hoje = dataSP(agora);
   const abertas = (await c.db.prepare(`SELECT k.* FROM d30_consultas k JOIN d30_casos s ON s.caso_id=k.caso_id WHERE k.status IN ('ENVIADA','AGUARDANDO_COMPOSICAO','AGUARDANDO_CONFIRMACAO')
     AND s.etapa IN ('AGUARDANDO_PRESTADOR','AGUARDANDO_CONFIRMACAO_PRESTADOR') AND k.atualizado_ms < ? AND k.atualizado_ms > ? ORDER BY k.atualizado_ms LIMIT 60`).bind(agora - 12 * 3600000, agora - 10 * 86400000).all().catch(() => null))?.results || [];
-  const porProf = new Map();
-  for (const k of abertas) { const t = digitos(k.prestador_tel); if (!porProf.has(t)) porProf.set(t, []); porProf.get(t).push(k); }
+  const porProf = new Map(), prestCache = new Map();
+  for (const k of abertas) {
+    if (sobram(c) < 25) break;
+    const t = digitos(k.prestador_tel);
+    // Pedido que já andou por outro caminho (outro profissional, equipe, outra consulta respondida) não entra na lista.
+    // "Vou ver" do próprio profissional continua valendo: ele ainda deve a resposta.
+    if (!prestCache.has(t)) prestCache.set(t, await buscarPessoa(c, t).catch(() => null));
+    const caso = await carregarCasoPorId(c, k.caso_id).catch(() => null);
+    const motivo = caso ? await jaTratadaConsulta(c, k, caso, prestCache.get(t)) : "sem caso";
+    if (motivo && motivo !== "profissional falou do caso" && motivo !== "profissional escreveu depois do pedido") continue;
+    if (!porProf.has(t)) porProf.set(t, []); porProf.get(t).push(k);
+  }
   for (const [t, lista] of porProf) {
     if (sobram(c) < 20) return;
     if (await estaPausado(c, t)) continue;
@@ -4245,6 +4299,13 @@ async function pendenciasDoDia(c) {
     const ent = Number((await c.db.prepare(`SELECT MAX(recebido_ms) m FROM d30_fila WHERE telefone IN (${inV})`).bind(...vs).first().catch(() => null))?.m || 0);
     const sai = Number((await c.db.prepare(`SELECT MAX(criado_ms) m FROM d30_saidas WHERE telefone IN (${inV})`).bind(...vs).first().catch(() => null))?.m || 0);
     if (agora - ent > 23 * 3600000 || agora - sai < 20 * 3600000) continue; // janela fechada, ou já falamos com ele
+    // Só se a última mensagem dele é deste pedido (não de outro assunto, nem de um atendimento já resolvido) e se a
+    // equipe não está cuidando (falou por último com ele, ou entrou neste caso).
+    const ultCli = await c.db.prepare("SELECT caso_id FROM mensagens WHERE empresa_id=? AND pessoa_id=? AND UPPER(direcao)='ENTRADA' ORDER BY id DESC LIMIT 1").bind(EMPRESA_ID, cli.id).first().catch(() => null);
+    if (!ultCli || (ultCli.caso_id && Number(ultCli.caso_id) !== Number(caso_id))) continue;
+    const ultSaida = await c.db.prepare("SELECT origem FROM mensagens WHERE empresa_id=? AND pessoa_id=? AND UPPER(direcao)='SAIDA' ORDER BY id DESC LIMIT 1").bind(EMPRESA_ID, cli.id).first().catch(() => null);
+    const equipeRecente = String(ultSaida?.origem || "").toUpperCase() === "HUMANO" || await c.db.prepare("SELECT 1 ok FROM mensagens WHERE empresa_id=? AND caso_id=? AND UPPER(origem)='HUMANO' LIMIT 1").bind(EMPRESA_ID, caso_id).first().catch(() => null);
+    if (equipeRecente) continue;
     if (!(await reservarChave(c, `ret-cli:${caso_id}:${hoje}`))) continue;
     const nome = primeiroNome(cli.nome || "");
     await enviarAoCliente(c, { tel: cli.telefone, pessoaId: cli.id, casoId: caso_id, texto: `Oi${nome ? ", " + nome : ""}! Passando para dizer que sigo acompanhando o seu pedido${caso.fatos.problema || caso.fatos.servico ? ` (${txt(caso.fatos.problema || caso.fatos.servico, 60)})` : ""}. Assim que tiver o retorno, te aviso por aqui. 😊`, chave: `ret-cli:${caso_id}:${hoje}` }).catch(() => { });
@@ -4260,6 +4321,24 @@ const LEMBRETES_PROFISSIONAL = [
   (n, ref) => `${n}, preciso da sua resposta sobre ${ref}: você consegue pegar este serviço? Se não puder, é só responder "não posso".`,
   (n, ref) => `${n}, ainda estou sem o seu retorno sobre ${ref}. Me diz o valor e quando pode ir, por favor.`
 ];
+// A consulta já foi tratada e NÃO pode ser cobrada: o profissional escreveu algo depois do pedido (sobre este ou sobre
+// qualquer atendimento — a resposta pode ter ficado ligada a outro caso), a equipe falou com ele ou com o cliente
+// depois do pedido, ou o pedido já passou a outro profissional / outra consulta do caso já foi respondida.
+async function jaTratadaConsulta(c, k, caso, prest) {
+  const falouNoCaso = prest ? await c.db.prepare("SELECT 1 ok FROM mensagens WHERE empresa_id=? AND pessoa_id=? AND caso_id=? AND UPPER(direcao)='ENTRADA' LIMIT 1").bind(EMPRESA_ID, prest.id, k.caso_id).first().catch(() => null) : null;
+  if (falouNoCaso) return "profissional falou do caso";
+  if (await c.db.prepare("SELECT 1 ok FROM mensagens WHERE empresa_id=? AND caso_id=? AND UPPER(origem)='HUMANO' LIMIT 1").bind(EMPRESA_ID, k.caso_id).first().catch(() => null)) return "equipe no caso";
+  const outra = await c.db.prepare("SELECT 1 ok FROM d30_consultas WHERE caso_id=? AND id<>? AND (id>? OR status IN ('RESPONDIDA','AGUARDANDO_CONFIRMACAO','CONFIRMADA')) AND status NOT IN ('RECUSADA','EXPIRADA','FALHA','ENCERRADA') LIMIT 1").bind(k.caso_id, k.id, k.id).first().catch(() => null);
+  if (outra) return "outra consulta no caso";
+  // Desde o pedido (pela ordem de gravação): ele escreveu qualquer coisa, ou a equipe falou com ele/cliente.
+  const base = k.message_id ? Number((await c.db.prepare("SELECT MIN(id) id FROM mensagens WHERE whatsapp_message_id=?").bind(k.message_id).first().catch(() => null))?.id || 0) : 0;
+  if (base) {
+    if (prest && await c.db.prepare("SELECT 1 ok FROM mensagens WHERE empresa_id=? AND pessoa_id=? AND id>? AND UPPER(direcao)='ENTRADA' LIMIT 1").bind(EMPRESA_ID, prest.id, base).first().catch(() => null)) return "profissional escreveu depois do pedido";
+    const ids = [prest?.id, caso?.clienteId].filter(Boolean);
+    if (ids.length && await c.db.prepare(`SELECT 1 ok FROM mensagens WHERE empresa_id=? AND pessoa_id IN (${ids.map(() => "?").join(",")}) AND id>? AND UPPER(origem)='HUMANO' LIMIT 1`).bind(EMPRESA_ID, ...ids, base).first().catch(() => null)) return "equipe falou depois do pedido";
+  }
+  return "";
+}
 async function cobrarProfissionais(c) {
   if (!dentroHorarioPrestador(c)) return;
   const agora = c.agora(), cadaMs = minutosEnv(c.env, "PROFISSIONAL_COBRAR_MIN", 5), ligarMs = minutosEnv(c.env, "PROFISSIONAL_LIGAR_MIN", 15), equipeMs = minutosEnv(c.env, "PROFISSIONAL_EQUIPE_MIN", 30), trocarMs = minutosEnv(c.env, "PROFISSIONAL_TROCAR_MIN", 60);
@@ -4271,9 +4350,7 @@ async function cobrarProfissionais(c) {
     if (!caso || caso.etapa !== "AGUARDANDO_PRESTADOR" || await estaPausado(c, k.prestador_tel) || await estaPausado(c, caso.telefone)) continue;
     // Ele já falou sobre este atendimento (resposta, pergunta, comentário) ou a equipe assumiu: para de cobrar.
     const prest = await buscarPessoa(c, k.prestador_tel);
-    const falou = prest ? await c.db.prepare("SELECT 1 ok FROM mensagens WHERE empresa_id=? AND pessoa_id=? AND caso_id=? AND UPPER(direcao)='ENTRADA' LIMIT 1").bind(EMPRESA_ID, prest.id, k.caso_id).first().catch(() => null) : null;
-    const equipe = await c.db.prepare("SELECT 1 ok FROM mensagens WHERE empresa_id=? AND caso_id=? AND UPPER(origem)='HUMANO' LIMIT 1").bind(EMPRESA_ID, k.caso_id).first().catch(() => null);
-    if (falou || equipe) continue;
+    if (await jaTratadaConsulta(c, k, caso, prest)) continue;
     // Início da espera: a hora em que a consulta saiu (guardada na primeira passagem).
     await c.db.prepare("INSERT OR IGNORE INTO d30_meta(chave,valor) VALUES(?,?)").bind("cons_ini:" + k.id, String(Number(k.atualizado_ms) || agora)).run().catch(() => { });
     const inicio = Number((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave=?").bind("cons_ini:" + k.id).first().catch(() => null))?.valor || k.atualizado_ms || agora);
@@ -4351,6 +4428,9 @@ async function atualizarClientesEsperando(c) {
     await alertarEquipe(c, `⏱️ Caso #${casoId}: há 30 min ${e.nome || "o profissional"} não aparece e o recado do cliente continua guardado. O cliente foi atualizado; chame o profissional.`, "prof-fora-30:" + casoId + ":" + e.ms, casoId);
   }
 }
+// Depois de 2 h sem resposta, a DENIA não responde mais sozinha (a conversa pode ter seguido por fora, com a equipe
+// pelo celular): só avisa a equipe. Nada de mensagem "do nada" horas depois.
+const VIGIA_RESPONDE_ATE_MIN = 120;
 async function vigiarSemResposta(c) {
   const agora = c.agora();
   const linhas = (await c.db.prepare("SELECT telefone, MAX(recebido_ms) ult FROM d30_fila WHERE recebido_ms BETWEEN ? AND ? GROUP BY telefone HAVING SUM(CASE WHEN status IN ('PENDENTE','PROCESSANDO') THEN 1 ELSE 0 END)=0 LIMIT 20")
@@ -4379,7 +4459,7 @@ async function vigiarSemResposta(c) {
       await alertarEquipe(c, `${digitos(l.telefone)} esperou ${min} min sem resposta na conversa que estava com a equipe: a DENIA voltou a atender. Para assumir de novo, responda o cliente.`, "pausa-sem-resposta:" + ultima.id, ultima.caso_id).catch(() => { });
     }
     // 1ª vez: a própria DENIA responde (a equipe pausou e não voltou, ou algo falhou). Ela é sempre a última a falar.
-    if (await reservarChave(c, "retomar:" + ultima.id)) {
+    if (min <= VIGIA_RESPONDE_ATE_MIN && await reservarChave(c, "retomar:" + ultima.id)) {
       const item = await c.db.prepare("SELECT payload FROM d30_fila WHERE telefone=? ORDER BY recebido_ms DESC LIMIT 1").bind(l.telefone).first().catch(() => null);
       let msg = null; try { msg = JSON.parse(item?.payload || "null"); } catch { msg = null; }
       if (msg) {
@@ -4449,7 +4529,8 @@ async function acompanharServicos(c) {
   // Agendado há mais de 30 dias sem nenhuma novidade (nem do cliente, nem do profissional): considerado concluído e a OS fica sabendo.
   const antigos = (await c.db.prepare("SELECT caso_id FROM d30_casos WHERE etapa IN ('AGENDADO','EM_ANDAMENTO') AND atualizado_ms < ? LIMIT 20").bind(agora - 30 * 86400000).all().catch(() => null))?.results || [];
   for (const x of antigos) {
-    await c.db.prepare("UPDATE d30_casos SET etapa='CONCLUIDO', atualizado_ms=? WHERE caso_id=? AND etapa IN ('AGENDADO','EM_ANDAMENTO')").bind(agora, x.caso_id).run().catch(() => { });
+    await c.db.prepare("UPDATE d30_casos SET etapa='CONCLUIDO', atualizado_ms=?, fatos_json=json_set(COALESCE(fatos_json,'{}'),'$.concluido_auto',1) WHERE caso_id=? AND etapa IN ('AGENDADO','EM_ANDAMENTO')").bind(agora, x.caso_id).run().catch(() => { });
+    await fecharPendenciasDoCaso(c, x.caso_id);
     await evento(c, x.caso_id, "CONCLUIDO_AUTOMATICO", "Agendado há mais de 30 dias sem novidade: considerado concluído (confira o valor na OS).").catch(() => { });
   }
   await c.db.prepare("UPDATE d30_acompanhamentos SET status='EXPIRADO', atualizado_ms=? WHERE status='AGUARDANDO' AND quando_ms < ?").bind(agora, agora - 7 * 86400000).run().catch(() => {});
