@@ -9158,7 +9158,7 @@ Botão só com texto = resposta.` })),
         h("span", { class: "todo-v", "aria-hidden": "true", text: "✓" }));
       const meta = [x.tipo === "C" ? (x.hora ? `🕑 ${x.hora}` : "📅 dia todo") : "☑ tarefa",
         x.data && x.data !== hoje && !x.feito && dataCurtaFin(x.data).slice(0, 5), x.local, x.quem && "com " + x.quem, x.responsavel_nome && "👤 " + x.responsavel_nome,
-        x.checklist && x.checklist.length ? `${x.checklist.filter(c => c.ok).length}/${x.checklist.length} itens` : "", x.google && "Google Agenda"].filter(Boolean).join(" · ");
+        x.checklist && x.checklist.length ? `${x.checklist.filter(c => c.ok).length}/${x.checklist.length} itens` : "", x.google && "Google Agenda", x.mstodo && "To Do"].filter(Boolean).join(" · ");
       li.append(bola, h("div", { class: "todo-txt", role: "button", tabindex: "0", onclick: () => abrir(x), onkeydown: e => { if (e.key === "Enter") abrir(x); } },
         h("span", { class: "todo-titulo" }, seloPrio(x.prioridade), " ", x.titulo),
         h("span", { class: "todo-meta", text: meta }),
@@ -9815,6 +9815,37 @@ Botão só com texto = resposta.` })),
       })();
       return caixa;
     }
+    // Microsoft To Do pela API: as tarefas de todas as listas entram aqui; as da DENIA vão para a lista "DENIA".
+    function cartaoMsTodo() {
+      const titulo = () => h("h3", { style: "margin:0 0 6px", text: "Microsoft To Do (nos dois sentidos)" });
+      const caixa = h("section", { class: "cartao vidro gagenda" }, titulo(), h("p", { class: "sub", text: "Carregando…" }));
+      (async () => {
+        let g; try { g = await adm("mstodo"); } catch (e) { g = { erro: e.message }; }
+        if (!vivo()) return;
+        const conectar = () => { location.href = `/api/orgs/${estado.org.id}/adm/mstodo/conectar`; };
+        if (!g.conectado) return trocar(caixa, titulo(),
+          h("p", { class: "sub", text: "Conecte a sua conta da Microsoft (Outlook, Hotmail ou do trabalho) e a DENIA puxa as tarefas de todas as suas listas do To Do para as Tarefas daqui. As tarefas criadas na DENIA (no painel, no WhatsApp, no Telegram ou por voz) vão para a lista “DENIA” do To Do. Concluiu, mudou o prazo ou apagou de um lado, muda do outro. A cada 2 minutos, sem custo." }),
+          g.configurado === false ? h("p", { class: "sub", text: "⚠️ Falta configurar a conexão com a Microsoft no servidor (MS_CLIENT_ID e MS_CLIENT_SECRET)." }) : null,
+          g.erro ? h("p", { class: "sub", text: "⚠️ " + g.erro }) : null,
+          h("div", { class: "acoes" }, g.configurado === false ? null : botao("Conectar Microsoft To Do", conectar, "btn-primario")));
+        const trazer = h("input", { type: "checkbox", checked: Boolean(g.trazer) });
+        trazer.addEventListener("change", async () => { try { await adm("mstodo/trazer", { metodo: "POST", corpo: { trazer: trazer.checked } }); aviso(trazer.checked ? "As tarefas novas do To Do vão entrar nesta empresa." : "As tarefas novas do To Do não entram mais nesta empresa.", "ok"); } catch (e) { aviso(e.message, "erro"); trazer.checked = !trazer.checked; } });
+        trocar(caixa, titulo(),
+          h("p", { class: "gagenda-ok", text: `${g.erro ? "⚠️" : "✅"} Conectado${g.email ? " — " + g.email : ""}` }),
+          h("p", { class: "sub", text: g.erro ? g.erro : g.ultimo_ms ? `Última sincronização: ${quando(g.ultimo_ms)} · ${g.enviados || 0} enviada(s) ao To Do · ${g.trazidos || 0} trazida(s) de lá` : "A primeira sincronização acontece em até 2 minutos." }),
+          h("label", { class: "fin-check" }, trazer, " Trazer as tarefas do To Do para esta empresa"),
+          h("p", { class: "sub", text: "Usa a mesma conta em várias empresas? Deixe ligado em só uma, senão as suas tarefas aparecem em todas." }),
+          h("div", { class: "acoes" },
+            botao("Sincronizar agora", async () => { try { const x = await adm("mstodo/sincronizar", { metodo: "POST" }); aviso(`Pronto: ${x.enviados} enviada(s), ${x.trazidos} trazida(s), ${x.removidos} removida(s).`, "ok"); navegar(); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario"),
+            g.erro ? botao("Reconectar", conectar, "btn-primario") : null,
+            botao("Desconectar", async () => {
+              if (!(await modal({ titulo: "Desconectar o Microsoft To Do?", conteudo: "A DENIA para de enviar e de trazer tarefas. As tarefas que vieram do To Do saem daqui (continuam no To Do); as criadas na DENIA ficam aqui.", confirmar: "Desconectar", perigo: true }))) return;
+              const limpar = await modal({ titulo: "Apagar a lista “DENIA” do To Do?", conteudo: "Quer apagar do To Do a lista “DENIA” com as tarefas que a DENIA colocou lá?", confirmar: "Sim, apagar de lá", cancelar: "Não, deixar lá" });
+              try { await adm("mstodo/desconectar", { metodo: "POST", corpo: { limpar: Boolean(limpar) } }); aviso("Microsoft To Do desconectado.", "ok"); navegar(); } catch (e) { aviso(e.message, "erro"); }
+            }, "btn-secundario")));
+      })();
+      return caixa;
+    }
     const link = h("div", {});
     const mostrarLink = caminho => trocar(link, h("p", { class: "sub", text: "Assine este endereço no celular (iPhone: Ajustes → Calendário → Contas → Adicionar conta → Outra → Adicionar calendário assinado; Google Agenda: Outras agendas → Do URL). Os alarmes chegam também no relógio." }),
       h("div", { class: "compor" }, h("input", { class: "entrada", type: "text", readonly: true, value: location.origin + caminho }), botao("Copiar", () => copiar(location.origin + caminho), "btn-secundario")),
@@ -9839,6 +9870,7 @@ Botão só com texto = resposta.` })),
           h("label", { class: "fin-check" }, resumo, " Mandar o resumo do dia"), h("div", { class: "fin-duas" }, campo("Hora (Brasília)", hora), campo("Para", emails)),
           h("div", { class: "acoes" }, botao("Salvar", salvar, "btn-primario"))),
         cartaoGoogleAgenda(),
+        cartaoMsTodo(),
         h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 6px", text: "Trazer o Google Agenda (só leitura)" }),
           h("p", { class: "sub", text: "Alternativa sem login: no computador, abra o Google Agenda → Configurações → clique na sua agenda → Integrar agenda → copie o \"Endereço secreto no formato iCal\" e cole aqui. A DENIA traz os eventos a cada 15 minutos, mas não envia nada para o Google. Com a conexão acima, isto não é necessário." }),
           campo("Endereço secreto (iCal)", gcal), statusG,
