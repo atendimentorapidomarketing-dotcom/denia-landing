@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
-const VERSAO = "34.23.0";
+const VERSAO = "34.24.0";
 const SCHEMA_VERSAO = "33.6.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -67,6 +67,9 @@ const TEL_TESTE_CLIENTE = "0000000000000";
 // Travas contra rajadas: nenhuma situação (bug, loop, falha de banco) pode
 // fazer a DENIA mandar mensagens sem parar.
 const LIMITES_ENVIO = { porTelefone2min: 4, porTelefone10min: 10, porTelefoneHora: 25, global10min: 150 };
+// Profissional parceiro recebe o pedido, as fotos do cliente e recados de vários atendimentos: a trava dele é mais larga
+// (continua existindo contra repetição sem fim).
+const LIMITES_ENVIO_PROFISSIONAL = { porTelefone2min: 10, porTelefone10min: 25, porTelefoneHora: 60 };
 const LIMITE_ALERTAS_HORA = 12;
 
 // ----------------------------------------------------------------------------
@@ -1656,7 +1659,7 @@ function criarSaida(c) {
     if (sobram(c) < 6) return await adiarEnvio(c, to, corpo, "limite de chamadas desta execução");
     if (await numeroBloqueado(c, to)) return { ok: false, bloqueado: true, erro: "Número bloqueado: a DENIA não envia nada a este contato." };
     const bloqueio = await verificarLimites(c, to);
-    if (bloqueio) { console.warn("Envio bloqueado:", bloqueio); return { ok: false, bloqueado: true, erro: bloqueio }; }
+    if (bloqueio) { console.warn("Envio bloqueado:", bloqueio); return { ok: false, bloqueado: true, trava: true, erro: bloqueio }; }
     gastar(c);
     const r = await metaPost(env, corpo);
     if (!r.ok && /too many subrequests|subrequest/i.test(String(r.erro || ""))) return await adiarEnvio(c, to, corpo, r.erro);
@@ -1727,9 +1730,10 @@ async function verificarLimites(c, to) {
       SUM(CASE WHEN criado_ms > ? THEN 1 ELSE 0 END) g10
     FROM d30_saidas WHERE criado_ms > ?`).bind(tel, desde(120000), tel, desde(600000), tel, desde(600000), desde(3600000)).first();
   const n2 = Number(t?.n2 || 0), n10 = Number(t?.n10 || 0), n60 = Number(t?.n60 || 0), g10 = Number(t?.g10 || 0);
+  const L = prestadorPorTelefone(tel) ? LIMITES_ENVIO_PROFISSIONAL : LIMITES_ENVIO;
   let motivo = "";
   if (g10 >= LIMITES_ENVIO.global10min) motivo = `limite geral: ${g10} mensagens em 10 min`;
-  else if (n2 >= LIMITES_ENVIO.porTelefone2min || n10 >= LIMITES_ENVIO.porTelefone10min || n60 >= LIMITES_ENVIO.porTelefoneHora) motivo = `limite por contato (${tel}): ${n2} em 2 min, ${n10} em 10 min, ${n60} em 1 h`;
+  else if (n2 >= L.porTelefone2min || n10 >= L.porTelefone10min || n60 >= L.porTelefoneHora) motivo = `limite por contato (${tel}): ${n2} em 2 min, ${n10} em 10 min, ${n60} em 1 h`;
   if (!motivo) return null;
   await alertarEquipe(c, `TRAVA DE SEGURANÇA: envios automáticos bloqueados — ${motivo}. Verifique a conversa; nada mais será enviado a esse contato até a contagem baixar.`, "limite:" + (g10 >= LIMITES_ENVIO.global10min ? "geral" : tel) + ":" + Math.floor(agora / 3600000));
   return motivo;
@@ -2910,7 +2914,11 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
   const p = escolhido || PRESTADORES.find(x => x.area === area && !tentados.has(x.id));
   if (!p) {
     await mudarEtapa(c, caso, "EQUIPE");
-    await alertarEquipe(c, `Sem prestador disponível para ${CATEGORIAS[area]?.rotulo} (caso #${caso.casoId}, cliente ${nomeCli}). A equipe precisa assumir.`, "semprest:" + caso.casoId, caso.casoId);
+    const hist = (await c.db.prepare("SELECT prestador_id, prestador_nome, status FROM d30_consultas WHERE caso_id=? ORDER BY id").bind(caso.casoId).all().catch(() => null))?.results || [];
+    const MOTIVO = { FALHA: "a mensagem não chegou (WhatsApp sem conversa aberta há 24 h ou erro de envio)", EXPIRADA: "não respondeu a tempo", RECUSADA: "não pode pegar", ENCERRADA: "consulta encerrada" };
+    const daArea = PRESTADORES.filter(x => x.area === area);
+    const linhasEq = daArea.map(x => { const k = [...hist].reverse().find(h => h.prestador_id === x.id); return `• ${x.nome} — ${x.telefone}${k ? ` (${MOTIVO[k.status] || String(k.status).toLowerCase()})` : ""}`; });
+    await alertarEquipe(c, `Nenhum profissional de ${CATEGORIAS[area]?.rotulo || area} conseguiu receber/pegar o caso #${caso.casoId} (cliente ${nomeCli}: ${txt(caso.fatos.problema || caso.fatos.servico, 120)}${caso.fatos.bairro ? ", " + caso.fatos.bairro : ""}). Chame um deles pelo celular:\n${linhasEq.join("\n") || "(nenhum cadastrado nesta área)"}`, "semprest:" + caso.casoId, caso.casoId);
     return { texto: "Um momento, por favor.", fixa: true };
   }
   const agora = c.agora();
@@ -2931,6 +2939,14 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
     if (!r.viaTemplate) await encaminharMidiasAoPrestador(c, { ...ins, message_id: r.id });
     await evento(c, caso.casoId, "CONSULTA_ENVIADA", `${p.nome} (${p.area})`, { messageId: r.id });
+    return { texto: "Vou verificar o valor e a disponibilidade e já te retorno.", fixa: true };
+  }
+  if (r.trava) {
+    // Trava de segurança (muitos envios seguidos para ele): não conta como "não atende" — sai em alguns minutos.
+    await c.db.prepare("INSERT INTO d30_agendados(consulta_id,caso_id,para,texto,inicial,status,criado_ms) VALUES(?,?,?,?,1,'PENDENTE',?)").bind(ins.id, caso.casoId, ins.prestador_tel, linhas.join("\n"), c.agora()).run();
+    await atualizarConsulta(c, ins.id, { status: "AGENDADA_ENVIO" });
+    await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
+    await evento(c, caso.casoId, "CONSULTA_ADIADA_TRAVA", `${p.nome}: ${r.erro} — sai sozinha em alguns minutos`).catch(() => { });
     return { texto: "Vou verificar o valor e a disponibilidade e já te retorno.", fixa: true };
   }
   if (r.agendado) {
@@ -4240,6 +4256,7 @@ async function processarAgendados(c) {
     const equipe = await c.db.prepare("SELECT 1 ok FROM mensagens WHERE empresa_id=? AND caso_id=? AND UPPER(origem)='HUMANO' AND criado_em >= ? LIMIT 1").bind(EMPRESA_ID, a.caso_id, desde).first().catch(() => null);
     if (equipe) { await c.db.prepare("UPDATE d30_agendados SET status='CANCELADO' WHERE id=?").bind(a.id).run(); continue; }
     const r = await enviarAgoraAoPrestador(c, { consulta, caso, texto: a.texto, chave: "agendado:" + a.id, inicial: a.inicial === 1 });
+    if (r.trava) continue; // trava de segurança: tenta de novo no próximo minuto (expira em 16 h)
     await c.db.prepare("UPDATE d30_agendados SET status=? WHERE id=?").bind(r.ok ? "ENVIADO" : "FALHA", a.id).run();
     if (r.ok && a.inicial === 1) {
       await atualizarConsulta(c, consulta.id, { status: "ENVIADA", message_id: r.id });

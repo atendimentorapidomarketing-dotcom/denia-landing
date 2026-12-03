@@ -443,7 +443,7 @@ test("V30.2 — aparelho ligado no 220 V NUNCA vai para o eletricista", async ()
   await a.cliente(CLI, "Liguei meu micro-ondas na tomada 220v e queimou");
   assert.equal(a.para(WILLIAM).length, 0, "eletricista não recebe");
   assert.doesNotMatch(a.ultimoPara(CLI), /^Vou verificar o valor/);
-  assert.ok(a.telegram.some(t => /não tenho certeza|Sem prestador/.test(t)), "equipe é avisada");
+  assert.ok(a.telegram.some(t => /não tenho certeza|Nenhum profissional/.test(t)), "equipe é avisada");
 });
 
 test("V30.2 — geladeira queimada no 220 V vai para a assistência técnica, não para o eletricista", async () => {
@@ -462,7 +462,7 @@ test("V30.2 — categoria incerta: não consulta ninguém, equipe decide", async
   a.llmCliente = () => decisao({ resposta: "Certo.", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { bairro: "Méier" } });
   await a.cliente(CLI, "Méier");
   assert.equal(a.enviados.filter(e => e.to !== CLI).length, 0, "nenhum prestador consultado");
-  assert.ok(a.telegram.some(t => /Sem prestador disponível para Pequenos reparos/.test(t)), "agora ela sabe que é pequeno reparo; falta só cadastrar quem faz");
+  assert.ok(a.telegram.some(t => /Nenhum profissional de Pequenos reparos/.test(t)), "agora ela sabe que é pequeno reparo; falta só cadastrar quem faz");
 });
 
 test("V30.2 — cliente antigo: perfil, histórico e jeito das atendentes entram no contexto", async () => {
@@ -2355,4 +2355,30 @@ test("Recado guardado para o cliente há mais de 24 h não sai dias depois", asy
   await a.cliente(CLI, "tudo bem?");
   assert.doesNotMatch(a.para(CLI).map(e => e.texto).join("\n"), /R\$ 300/, "recado velho não é entregue");
   assert.equal(a.DB.q("SELECT status FROM d30_guardadas")[0].status, "EXPIRADA");
+});
+
+test("Trava de segurança no profissional: a consulta não vira 'sem profissional' — fica programada e sai quando a contagem baixa", async () => {
+  const QEZIA = "5521998652205";
+  const a = await criarAmbiente();
+  await a.cliente(CLI2, "oi"); // cria as tabelas
+  for (let i = 0; i < 10; i++) a.DB.db.prepare("INSERT INTO d30_saidas(telefone,criado_ms) VALUES(?,?)").run(QEZIA, a.agora - 1000);
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "marcenaria", problema: "armário sob medida", bairro: "Tijuca" } });
+  await a.cliente(CLI, "Quero um armário sob medida na Tijuca", { nome: "Paula" });
+  assert.equal(a.para(QEZIA).length, 0, "a trava segurou o envio");
+  assert.equal(a.para("5521993781381").length, 0, "não pula para o outro marceneiro por causa da trava");
+  assert.match(a.ultimoPara(CLI), /verificar o valor e a disponibilidade/);
+  assert.ok(![...a.telegram, ...(await a.avisos())].some(t => /Nenhum profissional|Sem prestador/.test(t)));
+  a.avancar(3 * 60000); await a.cron();
+  assert.match(a.ultimoPara(QEZIA) || "", /armário sob medida/, "saiu sozinha depois que a contagem baixou");
+});
+
+test("Profissional parceiro: pedido + fotos + recados seguidos não disparam a trava (limite maior que o de cliente)", async () => {
+  const QEZIA = "5521998652205";
+  const a = await criarAmbiente();
+  await a.cliente(CLI, "oi");
+  for (let i = 0; i < 6; i++) a.DB.db.prepare("INSERT INTO d30_saidas(telefone,criado_ms) VALUES(?,?)").run(QEZIA, a.agora - 1000);
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "marcenaria", problema: "armário sob medida", bairro: "Tijuca" } });
+  await a.cliente(CLI2, "Quero um armário sob medida na Tijuca");
+  assert.match(a.ultimoPara(QEZIA) || "", /armário sob medida/);
+  assert.ok(![...a.telegram, ...(await a.avisos())].some(t => /TRAVA DE SEGURANÇA/.test(t)));
 });
