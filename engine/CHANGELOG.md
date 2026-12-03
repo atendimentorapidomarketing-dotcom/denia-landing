@@ -1,5 +1,14 @@
 # Changelog — DENIA Engine
 
+## 34.24.0 — 2026-12-03
+
+### Corrigido — trava de segurança no profissional e "sem profissional disponível"
+- Profissional parceiro tem trava mais larga (10 em 2 min, 25 em 10 min, 60 por hora): o pedido, as fotos do
+  cliente e os recados de vários atendimentos não disparam mais a trava. Cliente continua com 4/10/25.
+- Pedido barrado pela trava não conta mais como falha do profissional (que levava ao próximo e, sem mais
+  ninguém, a "sem prestador"): fica programado e sai sozinho quando a contagem baixa.
+- Sem profissional: a equipe recebe a lista da área com nome, telefone e o que aconteceu com cada um.
+
 ## 34.23.0 — 2026-12-03
 
 ### Corrigido — WhatsApp: cliente certo, profissional certo, nada fora de hora
