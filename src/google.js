@@ -19,6 +19,7 @@ const ESCOPO_ADS = "https://www.googleapis.com/auth/adwords"; // Google Ads (só
 const escoposPedidos = (env, extra) => [ESCOPO, ...(/sc/.test(extra || "") ? [ESCOPO_SC] : []), ...(/ads/.test(extra || "") && String(env.GOOGLE_ADS_DEVELOPER_TOKEN || "").trim() ? [ESCOPO_ADS] : [])].join(" ");
 const VALIDADE_STATE_MS = 15 * 60000;
 const SINCRONIZAR_A_CADA_MS = 10 * 60000; // avaliações: a cada 10 minutos
+const SINCRONIZAR_RAPIDO_MS = 2 * 60000; // com a resposta automática ligada: a cada 2 minutos (só as novas)
 const DESEMPENHO_A_CADA_MS = 6 * 3600000; // desempenho: a cada 6 horas (o Google consolida com dias de atraso)
 const API_CONTAS = "https://mybusinessaccountmanagement.googleapis.com/v1";
 const API_INFO = "https://mybusinessbusinessinformation.googleapis.com/v1";
@@ -943,18 +944,25 @@ export async function sincronizarConta(env, k, conta, { forcarDesempenho = true,
   return { avaliacoes_novas: av.novas, avaliacoes_total: av.total, avaliacoes_lidas: av.lidas, avaliacoes_removidas: av.removidas, completo: av.completo, desempenho };
 }
 
-// Cron: a cada 10 minutos traz as avaliações novas; o desempenho, a cada 6 horas.
+// Cron: a cada 10 minutos traz as avaliações novas (a cada 2 minutos quando a empresa deixou a DENIA responder
+// sozinha, para a resposta sair logo depois que o cliente posta); o desempenho, a cada 6 horas.
 export async function sincronizarGooglePendentes(env, k) {
   if (!googleConfigurada(env)) return { sincronizadas: 0 };
   await garantir(env);
-  const contas = (await env.DB.prepare(`SELECT g.*, (SELECT COUNT(*) FROM plt_mk_avaliacoes a WHERE a.org_id=g.org_id AND a.marca_id=g.marca_id AND a.google_id IS NOT NULL AND a.removida_ms IS NULL) AS na_denia
-    FROM plt_mk_google g WHERE g.sincronizado_ms IS NULL OR g.sincronizado_ms < ? ORDER BY g.sincronizado_ms LIMIT 5`).bind(k.agora(env) - SINCRONIZAR_A_CADA_MS).all())?.results || [];
+  const agoraMs = k.agora(env);
+  const naDenia = "(SELECT COUNT(*) FROM plt_mk_avaliacoes a WHERE a.org_id=g.org_id AND a.marca_id=g.marca_id AND a.google_id IS NOT NULL AND a.removida_ms IS NULL) AS na_denia";
+  const contas = (await env.DB.prepare(`SELECT g.*, ${naDenia} FROM plt_mk_google g LEFT JOIN plt_mk_config cfg ON cfg.org_id=g.org_id
+    WHERE g.sincronizado_ms IS NULL OR g.sincronizado_ms < ? OR (COALESCE(cfg.avaliacoes_auto,'DESLIGADO')<>'DESLIGADO' AND g.sincronizado_ms < ?)
+    ORDER BY g.sincronizado_ms LIMIT 8`).bind(agoraMs - SINCRONIZAR_A_CADA_MS, agoraMs - SINCRONIZAR_RAPIDO_MS).all()
+    // Sem a configuração do marketing ainda (banco novo): segue no ritmo normal.
+    .catch(() => env.DB.prepare(`SELECT g.*, ${naDenia} FROM plt_mk_google g WHERE g.sincronizado_ms IS NULL OR g.sincronizado_ms < ? ORDER BY g.sincronizado_ms LIMIT 5`).bind(agoraMs - SINCRONIZAR_A_CADA_MS).all()))?.results || [];
   let n = 0, completas = 0;
   for (const c of contas) {
     // Faltando avaliações (perfil grande, leitura interrompida) ou uma vez por dia: continua a leitura completa,
-    // em partes, uma conta por rodada. Nas outras rodadas, só as novas.
-    const faltam = c.sync_token || c.total_google == null || Number(c.na_denia) < Number(c.total_google) || !c.completo_ms || c.completo_ms < k.agora(env) - 86400000;
-    const completa = faltam && completas === 0;
+    // em partes, uma conta por rodada. Nas outras rodadas (e sempre na volta rápida de 2 minutos), só as novas.
+    const lenta = !c.sincronizado_ms || c.sincronizado_ms < agoraMs - SINCRONIZAR_A_CADA_MS;
+    const faltam = c.sync_token || c.total_google == null || Number(c.na_denia) < Number(c.total_google) || !c.completo_ms || c.completo_ms < agoraMs - 86400000;
+    const completa = lenta && faltam && completas === 0;
     if (completa) completas++;
     try { await sincronizarConta(env, k, c, { forcarDesempenho: false, completa, continuar: Boolean(completa && c.sync_token) }); n++; }
     catch (e) {
