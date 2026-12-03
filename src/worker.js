@@ -23,6 +23,7 @@
 import { NUCLEO_VERSAO, impressaoDoNucleo } from "./nucleo.js";
 import { apiMarketing, apiAssistente, analisarAvaliacoesPendentes, relatoriosDaSemana, medirPosicoesDaSemana } from "./marketing.js";
 import { retornoMeta, servirMidiaPublica, publicarPendentes } from "./meta.js";
+import { retornoMicrosoft } from "./mstodo.js";
 import { retornoGoogle, sincronizarGooglePendentes, vigiarPerfis, enviarRelatoriosPdf, geogridAgendados } from "./google.js";
 import { comOrgUso, comRecurso, descarregarUso } from "./uso.js";
 import { DDL_TEMPORADA, ALTERS_TEMPORADA, rotasTemporada, icalPublico, webhookChannex, sincronizarTemporada, desligarInadimplentes, lembrarEstoque, limpezaPublica, avaliacoesDoCron } from "./temporada.js";
@@ -30,7 +31,7 @@ import { openaiBruto } from "./marketing.js";
 import { traduzirPendentes, traducoesDoIdioma, progressoDaTraducao, traduzirAgora } from "./traducao.js";
 import { rotasFinanceiro, financeiroDoCron } from "./financeiro.js";
 import { rotasApresentacao } from "./apresentacao.js";
-import { rotasAdmin, adminDoCron, icalAdmin, consolidadoAdmin, agendaGeral, agendaEmTexto } from "./administracao.js";
+import { rotasAdmin, adminDoCron, icalAdmin, consolidadoAdmin, agendaGeral, agendaEmTexto, garantirAdmin } from "./administracao.js";
 import { DDL_PROBLEMAS, rotasProblemas, registrarProblema, resolverProblema, limparProblemas, problemasAbertos } from "./problemas.js";
 import { rotasPush, avisosNoCelular, pushAgenda } from "./push.js";
 import { DDL_ZAP, webhookZap, rotasZap, webhookTelegram, segredoTelegram, tokenTelegramPlataforma, processarCampanhas, posVendaChatbot, lembrarAgenda, brutoRelatorioZap, avisarTelegramDaEmpresa , enviarModeloZap, zapEquipe, modelosAgendaZap, MODELOS_AGENDA } from "./zap.js";
@@ -43,7 +44,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.74.0";
+const VERSAO = "3.75.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -1507,6 +1508,7 @@ async function api(request, env, caminho, ctx) {
   // Volta do Login do Facebook: chega sem a sessão (cookie SameSite=Strict); vale pelo state assinado.
   if (caminho === "/api/meta/retorno" && metodo === "GET") return retornoMeta(request, env, kitBase(env));
   if (caminho === "/api/google/retorno" && metodo === "GET") return retornoGoogle(request, env, kitBase(env));
+  if (caminho === "/api/microsoft/retorno" && metodo === "GET") { await garantirAdmin(env); return retornoMicrosoft(request, env, kitBase(env)); }
   // A IA do atendimento (número da oficina) repassa o que a equipe escreveu: se for comando da agenda, a plataforma trata.
   if (caminho === "/api/agenda/zap-comando" && metodo === "POST") return agendaPelaIA(request, env);
 

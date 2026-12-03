@@ -9,6 +9,7 @@ export { CATEGORIAS_PERFIL };
 import { gerarPdf } from "./pdf.js";
 import { conectarAgendaGoogle } from "./google.js";
 import { cronAgendaGoogle, sincronizarAgendaGoogle, desconectarAgendaGoogle } from "./gagenda.js";
+import { DDL_MSTODO, ALTERS_MSTODO, conectarMsTodo, sincronizarMsTodo, desconectarMsTodo, cronMsTodo, msTodoConfigurado } from "./mstodo.js";
 import { gerarXlsx } from "./planilha.js";
 import { notificarUsuarios } from "./push.js";
 import { AREAS_EQUIPE, rotasAgendaEquipe, cronAgendaEquipe, registrarHistorico, concluirItem, prioridadeValida, escopoValido, categoriaValida, repeticaoValida, diferencas, avisarMudanca, avisarPessoasZap, itensDoDia, textoDoDiaEquipe, situacaoDe, PRIORIDADES, CATEGORIAS_AGENDA, confirmarConta } from "./agendaequipe.js";
@@ -97,6 +98,9 @@ export async function garantirAdmin(env) {
   await garantirFinanceiro(env); // cria fin_lanc com as colunas de conta, locatário e valor pago
   for (const s of DDL_ADMIN) await env.DB.prepare(s).run();
   for (const s of ALTERS_ADMIN) await env.DB.prepare(s).run().catch(() => { });
+  // Microsoft To Do: colunas antes do gatilho que as usa.
+  for (const s of ALTERS_MSTODO) await env.DB.prepare(s).run().catch(() => { });
+  for (const s of DDL_MSTODO) await env.DB.prepare(s).run();
   prontos.add(env.DB);
 }
 
@@ -1138,7 +1142,7 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
       WHERE a.org_id=? AND (${ver === "feitas" ? "0" : "(a.feito=0 AND a.data <= ?)"} OR ${feitoQuando("a")})${filtroA} ORDER BY a.data, COALESCE(a.hora,'99:99') LIMIT 800`).bind(orgId, ...(ver === "feitas" ? [] : [ateAberto]), desdeFeito, diaDesde, ...am).all()).results || [];
     const base = x => ({ id: x.id, titulo: x.titulo, feito: Boolean(x.feito), feito_por: x.feito_por || null, feito_ms: x.feito_ms || (x.feito_em ? Date.parse(x.feito_em + "T15:00:00Z") : null), feito_em: x.feito_em || null, prioridade: prioridadeValida(x.prioridade), responsavel_nome: x.responsavel_nome || null, obs: x.obs || null, criado_por: x.criado_por || null });
     const itens = [
-      ...ts.map(t => ({ ...base(t), tipo: "T", data: t.prazo || null, hora: null, checklist: (() => { try { return JSON.parse(t.checklist || "[]"); } catch { return []; } })() })),
+      ...ts.map(t => ({ ...base(t), tipo: "T", data: t.prazo || null, hora: null, mstodo: t.origem === "mstodo" || Boolean(t.ms_id), checklist: (() => { try { return JSON.parse(t.checklist || "[]"); } catch { return []; } })() })),
       ...cs.map(a => ({ ...base(a), tipo: "C", data: a.data, hora: a.hora || null, local: a.local || null, quem: a.quem || null, google: a.origem === "google" }))
     ];
     return json({ hoje, agora: ms, eu: euP.id, ver, itens });
@@ -1611,6 +1615,29 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
       return json(r);
     }
   }
+  // ----- Microsoft To Do pela API (nos dois sentidos)
+  if (area === "mstodo") {
+    const g = await env.DB.prepare("SELECT org_id, email, trazer, ultimo_ms, erro, enviados, trazidos, criado_ms FROM adm_mstodo WHERE org_id=?").bind(orgId).first();
+    if (metodo === "GET" && !partes[1]) return json({ configurado: msTodoConfigurado(env), conectado: Boolean(g), ...(g || {}) });
+    if (metodo === "GET" && partes[1] === "conectar") return conectarMsTodo(request, env, k, orgId, k.sessao?.usuario?.id || null);
+    if (!g) return json({ erro: "O Microsoft To Do não está conectado nesta empresa." }, 409);
+    if (metodo === "POST" && partes[1] === "sincronizar") {
+      const c = await env.DB.prepare("SELECT * FROM adm_mstodo WHERE org_id=?").bind(orgId).first();
+      const r = await sincronizarMsTodo(env, k, c, ms);
+      return r.erro ? json({ erro: r.erro }, 502) : json({ ok: true, ...r });
+    }
+    if (metodo === "POST" && partes[1] === "trazer") {
+      const { c, erro } = await corpo(); if (erro) return erro;
+      await env.DB.prepare("UPDATE adm_mstodo SET trazer=?, ultimo_ms=NULL WHERE org_id=?").bind(c.trazer ? 1 : 0, orgId).run();
+      return json({ ok: true });
+    }
+    if (metodo === "POST" && partes[1] === "desconectar") {
+      const { c } = await corpo();
+      const r = await desconectarMsTodo(env, k, orgId, Boolean(c?.limpar));
+      if (k.auditar) await k.auditar(env, request, k.sessao, orgId, "adm.mstodo.desconectar", g.email || "");
+      return json(r);
+    }
+  }
   if (area === "gcal" && partes[1] === "sincronizar" && metodo === "POST") {
     const c = await config();
     if (!c.gcal_url) return json({ erro: "Cole primeiro o endereço secreto do Google Agenda em Ajustes." }, 400);
@@ -1647,6 +1674,8 @@ export async function adminDoCron(env, k) {
     await reservasNoFinanceiro(env, org_id, ms).catch(e => console.error("adm reservas", e?.message));
   // Google Agenda conectado pela API: nos dois sentidos, a cada 2 minutos.
   await cronAgendaGoogle(env, k).catch(e => console.error("google agenda", e?.message));
+  // Microsoft To Do conectado: nos dois sentidos, a cada 2 minutos.
+  await cronMsTodo(env, k).catch(e => console.error("microsoft to do", e?.message));
   // Google Agenda pelo endereço .ics (só leitura): traz os eventos a cada 15 minutos.
   for (const c of (await env.DB.prepare("SELECT org_id, gcal_url FROM adm_config WHERE gcal_url IS NOT NULL AND COALESCE(gcal_ms,0) < ? AND org_id NOT IN (SELECT org_id FROM adm_gcal) LIMIT 10").bind(ms - 15 * 60000).all()).results || [])
     await sincronizarGoogle(env, c.org_id, c.gcal_url, ms).catch(e => console.error("adm google", e?.message));
