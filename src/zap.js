@@ -126,6 +126,14 @@ async function gravarMsg(z, direcao, origem, texto, wamid, status, erro) {
   await z.env.DB.prepare("INSERT OR IGNORE INTO plt_zap_msgs(org_id,telefone,direcao,origem,texto,wamid,status,erro,criado_ms) VALUES(?,?,?,?,?,?,?,?,?)")
     .bind(z.org, z.tel, direcao, origem, cortar(texto, 4000), wamid || null, status || null, erro || null, z.agora).run();
 }
+// Visto azul + "digitando…" (a Meta tira o indicador sozinha quando a resposta chega ou após 25 s).
+function lidaEDigitando(z, wamid) {
+  if (z.sim || !wamid || z.cfg?.mostrar_digitando === false) return;
+  tokenDa(z).then(token => token && fetch(`${GRAPH}/${encodeURIComponent(z.conta.phone_number_id)}/messages`, {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ messaging_product: "whatsapp", status: "read", message_id: wamid, typing_indicator: { type: "text" } }), signal: AbortSignal.timeout(8000)
+  })).catch(() => { });
+}
 async function enviar(z, corpo, textoLog, origem = "ROBO") {
   if (z.sim) { z.registro.push({ texto: textoLog, interativo: corpo.type === "interactive" ? corpo.interactive : null, ...(corpo.type === "image" ? { imagem: corpo.image.link } : {}) }); return true; }
   if (z.enviadas >= 6) return false; // nunca mais que 6 mensagens por mensagem recebida
@@ -888,6 +896,8 @@ async function receberMensagem(env, k, conta, msg, nome) {
     }
     if (Number((await env.DB.prepare("SELECT pausado_ate FROM plt_zap_contatos WHERE org_id=? AND telefone=?").bind(z.org, tel).first())?.pausado_ate || 0) > k.agora(env)) return; // a equipe assumiu enquanto esperava
   }
+  // Como uma pessoa: marca como lida (os dois tiques azuis) e mostra "digitando…" enquanto prepara a resposta.
+  lidaEDigitando(z, wamid);
   if (!e.acao && await respostaPosVenda(z, texto)) return;
   if (!e.acao && await retornoChatbot(z, texto)) return;
   await responder(z, texto, e.acao);
@@ -2106,6 +2116,58 @@ async function rotasZapExtra(request, env, k, orgId, papel, r, { json, ler, prec
     if (VERT.includes(corpo.vertical)) p.vertical = corpo.vertical;
     try { const { conta, token } = await comConta(); await graphZap(token, "POST", `${encodeURIComponent(conta.phone_number_id)}/whatsapp_business_profile`, p); await k.auditar(env, request, k.sessao, orgId, "WHATSAPP", "Atualizou o perfil comercial do WhatsApp"); return json({ ok: true }); }
     catch (e) { return falhou(e); }
+  }
+
+  // Links e QR codes com mensagem pronta (wa.me/message/…): o cliente aponta a câmera e a conversa abre com o texto escrito.
+  if (r === "qrcodes" && metodo === "GET") {
+    try {
+      const { conta, token } = await comConta();
+      const d = await graphZap(token, "GET", `${encodeURIComponent(conta.phone_number_id)}/message_qr_codes?limit=100`);
+      return json({ codigos: (d.data || []).map(q => ({ codigo: q.code, mensagem: q.prefilled_message || "", link: q.deep_link_url || "" })) });
+    } catch (e) { return falhou(e); }
+  }
+  if (r === "qrcodes" && metodo === "POST") {
+    const negado = precisa("ADMIN"); if (negado) return negado;
+    const { corpo, erro } = await ler(); if (erro) return erro;
+    const codigo = String(corpo.codigo || "");
+    if (codigo && !/^[A-Za-z0-9_-]{3,40}$/.test(codigo)) return json({ erro: "Código inválido." }, 400);
+    try {
+      const { conta, token } = await comConta();
+      if (corpo.excluir) {
+        if (!codigo) return json({ erro: "Código inválido." }, 400);
+        await graphZap(token, "DELETE", `${encodeURIComponent(conta.phone_number_id)}/message_qr_codes/${encodeURIComponent(codigo)}`);
+        await k.auditar(env, request, k.sessao, orgId, "WHATSAPP", "Apagou um QR code do WhatsApp");
+        return json({ ok: true });
+      }
+      const mensagem = String(corpo.mensagem || "").trim();
+      if (!mensagem) return json({ erro: "Escreva a mensagem que já vem pronta para o cliente." }, 400);
+      if (mensagem.length > 140) return json({ erro: "A Meta aceita até 140 letras na mensagem pronta." }, 400);
+      const d = await graphZap(token, "POST", `${encodeURIComponent(conta.phone_number_id)}/message_qr_codes`, { prefilled_message: mensagem, ...(codigo ? { code: codigo } : { generate_qr_image: "SVG" }) });
+      await k.auditar(env, request, k.sessao, orgId, "WHATSAPP", codigo ? "Mudou um QR code do WhatsApp" : "Criou um QR code do WhatsApp");
+      return json({ ok: true, codigo: d.code || codigo, link: d.deep_link_url || "" });
+    } catch (e) { return falhou(e); }
+  }
+  // Bloqueio na Meta: o número não consegue mais mandar mensagem nem ligar (vale para quem falou nas últimas 24 h).
+  if (r === "bloqueios" && metodo === "GET") {
+    try {
+      const { conta, token } = await comConta();
+      const d = await graphZap(token, "GET", `${encodeURIComponent(conta.phone_number_id)}/block_users?limit=100`);
+      return json({ bloqueados: (d.data || []).map(b => ({ telefone: String(b.wa_id || b.user || "").replace(/\D/g, "") })).filter(b => b.telefone) });
+    } catch (e) { return falhou(e); }
+  }
+  if (r === "bloqueios" && metodo === "POST") {
+    const negado = precisa("ADMIN"); if (negado) return negado;
+    const { corpo, erro } = await ler(); if (erro) return erro;
+    const tel = digitos(corpo.telefone);
+    if (tel.length < 10 || tel.length > 15) return json({ erro: "Coloque o número completo, com DDI e DDD (ex.: 5521999998888)." }, 400);
+    try {
+      const { conta, token } = await comConta();
+      const d = await graphZap(token, corpo.desbloquear ? "DELETE" : "POST", `${encodeURIComponent(conta.phone_number_id)}/block_users`, { messaging_product: "whatsapp", block_users: [{ user: tel }] });
+      const falha = d?.block_users?.failed_users?.[0];
+      if (falha) return json({ erro: "A Meta não bloqueou: " + cortar(falha.errors?.[0]?.message || "só dá para bloquear quem mandou mensagem nas últimas 24 horas.", 200) }, 409);
+      await k.auditar(env, request, k.sessao, orgId, "WHATSAPP", `${corpo.desbloquear ? "Desbloqueou" : "Bloqueou"} no WhatsApp o número final ${tel.slice(-4)}`);
+      return json({ ok: true });
+    } catch (e) { return falhou(e); }
   }
 
   // Saúde do número: qualidade, limite de conversas por dia, verificação, e as falhas recentes por motivo.

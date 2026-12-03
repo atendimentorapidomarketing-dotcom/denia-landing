@@ -2595,6 +2595,49 @@ test("WhatsApp — perfil comercial, saúde, modelos, clientes com etiqueta, cam
   } finally { globalThis.fetch = f0; }
 });
 
+test("WhatsApp — QR codes com mensagem pronta, bloqueio na Meta e visto azul com 'digitando…'", async () => {
+  const p = await criarPlataforma();
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const org = (await p.req("/api/admin/organizacoes", { metodo: "POST", quem: "admin", corpo: { nome: "Loja QR" } })).dados.id;
+  const PN = "777000333444";
+  const chamadas = [];
+  p.meta = (url, metodo) => {
+    if (url.includes(`/${PN}?fields=`)) return { display_phone_number: "+55 21 97777-0000", verified_name: "Loja QR", quality_rating: "GREEN" };
+    if (url.includes("/message_qr_codes")) { chamadas.push({ url, metodo, corpo: JSON.parse(p.ultimoCorpo || "{}") }); return metodo === "GET" ? { data: [{ code: "ABC123", prefilled_message: "Quero orçamento", deep_link_url: "https://wa.me/message/ABC123" }] } : metodo === "DELETE" ? { success: true } : { code: "NOVO1", prefilled_message: "Oi", deep_link_url: "https://wa.me/message/NOVO1" }; }
+    if (url.includes("/block_users")) { chamadas.push({ url, metodo, corpo: JSON.parse(p.ultimoCorpo || "{}") }); return metodo === "GET" ? { data: [{ wa_id: "5521911112222" }] } : { block_users: { added_users: [{ input: "5521911112222" }] } }; }
+    if (url.endsWith(`/${PN}/messages`)) { chamadas.push({ url, metodo, corpo: JSON.parse(p.ultimoCorpo || "{}") }); return { messages: [{ id: "wamid.x" }] }; }
+    return {};
+  };
+  const f0 = globalThis.fetch;
+  globalThis.fetch = (url, op = {}) => { if (String(url).startsWith("https://graph.facebook.com/")) p.ultimoCorpo = op.body; return f0(url, op); };
+  try {
+    const con = await p.req(`/api/orgs/${org}/zap/conta`, { metodo: "POST", quem: "admin", corpo: { phone_number_id: PN, waba_id: "", token: "EAAT" + "q".repeat(60) } });
+    assert.equal(con.status, 200, JSON.stringify(con.dados));
+    const l = (await p.req(`/api/orgs/${org}/zap/qrcodes`, { quem: "admin" })).dados;
+    assert.deepEqual(l.codigos[0], { codigo: "ABC123", mensagem: "Quero orçamento", link: "https://wa.me/message/ABC123" });
+    assert.equal((await p.req(`/api/orgs/${org}/zap/qrcodes`, { metodo: "POST", quem: "admin", corpo: { mensagem: "x".repeat(141) } })).status, 400, "até 140 letras");
+    const novo = (await p.req(`/api/orgs/${org}/zap/qrcodes`, { metodo: "POST", quem: "admin", corpo: { mensagem: "Oi" } })).dados;
+    assert.equal(novo.link, "https://wa.me/message/NOVO1");
+    assert.equal(chamadas.find(c => c.metodo === "POST" && c.url.includes("message_qr_codes")).corpo.prefilled_message, "Oi");
+    assert.equal((await p.req(`/api/orgs/${org}/zap/qrcodes`, { metodo: "POST", quem: "admin", corpo: { codigo: "../x", excluir: true } })).status, 400, "código inválido");
+    assert.equal((await p.req(`/api/orgs/${org}/zap/qrcodes`, { metodo: "POST", quem: "admin", corpo: { codigo: "ABC123", excluir: true } })).status, 200);
+    assert.ok(chamadas.some(c => c.metodo === "DELETE" && c.url.endsWith("/message_qr_codes/ABC123")));
+    // Bloqueio.
+    assert.equal((await p.req(`/api/orgs/${org}/zap/bloqueios`, { quem: "admin" })).dados.bloqueados[0].telefone, "5521911112222");
+    assert.equal((await p.req(`/api/orgs/${org}/zap/bloqueios`, { metodo: "POST", quem: "admin", corpo: { telefone: "123" } })).status, 400);
+    assert.equal((await p.req(`/api/orgs/${org}/zap/bloqueios`, { metodo: "POST", quem: "admin", corpo: { telefone: "+55 (21) 91111-2222" } })).status, 200);
+    assert.deepEqual(chamadas.find(c => c.metodo === "POST" && c.url.endsWith("/block_users")).corpo.block_users, [{ user: "5521911112222" }]);
+    // Mensagem do cliente: a DENIA marca como lida e mostra "digitando…".
+    await p.req("/api/orgs/" + org + "/zap/modelo", { metodo: "POST", quem: "admin", corpo: { tipo: "servicos" } });
+    chamadas.length = 0;
+    await webhookZap(p, PN, { from: "5521955556666", type: "text", text: { body: "oi" } });
+    await new Promise(r => setTimeout(r, 50));
+    const lida = chamadas.find(c => c.corpo.status === "read");
+    assert.ok(lida, "marca como lida");
+    assert.deepEqual(lida.corpo.typing_indicator, { type: "text" });
+  } finally { globalThis.fetch = f0; }
+});
+
 test("Temporada — importar todos os anúncios da conta (Channex): só os do grupo da empresa, com reservas futuras", async () => {
   const p = await criarPlataforma({ CHANNEX_API_KEY: "cx_teste", CHANNEX_STAGING: "1" });
   p.env.__agora = () => Date.parse("2026-10-16T12:00:00Z");

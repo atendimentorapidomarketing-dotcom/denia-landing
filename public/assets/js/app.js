@@ -2664,6 +2664,40 @@
           h("strong", { text: d.nome || "Empresa" }), h("span", { class: "sub", text: d.numero || "" }), h("p", { text: p.about || "" }), h("p", { class: "sub", text: p.description || "" }),
           h("ul", { class: "lista-simples" }, p.address ? h("li", { text: p.address }) : null, p.email ? h("li", { text: p.email }) : null, ...(p.websites || []).map(w => h("li", { text: w })))),
         h("p", { class: "sub", text: "A foto do perfil e o nome exibido mudam no Gerenciador do WhatsApp (business.facebook.com → WhatsApp Manager → Números de telefone). Troca de nome passa por aprovação da Meta." }))));
+    // QR codes e links com mensagem pronta.
+    const adm = pode("ADMIN");
+    const corpoQ = h("div", {}, carregando());
+    const desenharQ = async () => {
+      let q; try { q = await zap("qrcodes", { fresco: true }); } catch (e) { trocar(corpoQ, h("p", { class: "nota nota-alerta", text: e.message })); return; }
+      const lista = q.codigos || [];
+      const msg = h("input", { class: "entrada", maxlength: "140", placeholder: "Ex.: Olá! Vi o cartaz na loja e quero um orçamento." });
+      trocar(corpoQ, lista.length ? h("div", { class: "grade grade-auto" }, lista.map(c => {
+        const img = h("img", { alt: "QR code do WhatsApp", src: qrSvgUrl(c.link), style: "width:150px;height:150px;display:block;margin:0 auto 8px;background:#fff;border-radius:10px;padding:6px" });
+        const ed = h("input", { class: "entrada", maxlength: "140", value: c.mensagem, readOnly: !adm });
+        return h("div", { class: "cartao", style: "padding:12px" }, img, campo("Mensagem pronta", ed),
+          h("p", { class: "sub", style: "overflow-wrap:anywhere;margin:4px 0" }, h("a", { href: c.link, target: "_blank", rel: "noopener", text: c.link })),
+          h("div", { class: "acoes" }, botao("Copiar link", () => copiar(c.link), "btn-secundario btn-pequeno"),
+            h("a", { class: "btn btn-secundario btn-pequeno", href: img.src, download: `qr-whatsapp-${c.codigo}.svg` }, "Baixar QR"),
+            adm ? botao("Salvar texto", async (_e, b) => { b.disabled = true; try { await zap("qrcodes", { metodo: "POST", corpo: { codigo: c.codigo, mensagem: ed.value } }); aviso("Mensagem do QR atualizada.", "ok"); } catch (e) { aviso(e.message, "erro"); } finally { b.disabled = false; } }, "btn-secundario btn-pequeno") : null,
+            adm ? botao("Apagar", async (_e, b) => { if (!confirm("Apagar este QR code? Quem tiver o cartaz impresso não vai mais conseguir usar.")) return; b.disabled = true; try { await zap("qrcodes", { metodo: "POST", corpo: { codigo: c.codigo, excluir: true } }); desenharQ(); } catch (e) { aviso(e.message, "erro"); b.disabled = false; } }, "btn-secundario btn-pequeno") : null));
+      })) : h("p", { class: "sub", text: "Nenhum QR code criado ainda." }),
+      adm ? h("div", { class: "linha-form", style: "align-items:end;margin-top:12px" }, campo("Nova mensagem pronta (até 140 letras)", msg), botao("Criar QR code", async (_e, b) => { b.disabled = true; try { await zap("qrcodes", { metodo: "POST", corpo: { mensagem: msg.value } }); aviso("QR code criado.", "ok"); desenharQ(); } catch (e) { aviso(e.message, "erro"); b.disabled = false; } }, "btn-primario")) : null);
+    };
+    // Bloqueio na Meta (o número não consegue mais mandar mensagem).
+    const corpoB = h("div", {}, carregando());
+    const desenharB = async () => {
+      let b0; try { b0 = await zap("bloqueios", { fresco: true }); } catch (e) { trocar(corpoB, h("p", { class: "nota nota-alerta", text: e.message })); return; }
+      const tel = h("input", { class: "entrada", inputmode: "tel", placeholder: "5521999998888" });
+      const muda = async (numeroTel, desbloquear, b) => { b.disabled = true; try { await zap("bloqueios", { metodo: "POST", corpo: { telefone: numeroTel, desbloquear } }); aviso(desbloquear ? "Número desbloqueado." : "Número bloqueado na Meta.", "ok"); desenharB(); } catch (e) { aviso(e.message, "erro"); b.disabled = false; } };
+      trocar(corpoB, (b0.bloqueados || []).length ? h("ul", { class: "lista-simples" }, b0.bloqueados.map(x => h("li", { style: "display:flex;gap:10px;align-items:center;justify-content:space-between" }, h("span", { text: "+" + x.telefone }), adm ? botao("Desbloquear", (_e, b) => muda(x.telefone, true, b), "btn-secundario btn-pequeno") : null))) : h("p", { class: "sub", text: "Nenhum número bloqueado na Meta." }),
+        adm ? h("div", { class: "linha-form", style: "align-items:end;margin-top:10px" }, campo("Número (com DDI e DDD)", tel), botao("Bloquear", (_e, b) => { if (confirm("Bloquear este número? Ele não vai mais conseguir mandar mensagem para a empresa.")) muda(tel.value, false, b); }, "btn-perigo")) : null);
+    };
+    area.append(
+      h("section", { class: "cartao vidro", style: "margin-top:18px" }, h("h3", { style: "margin-top:0", text: "QR codes e links com mensagem pronta" }),
+        h("p", { class: "dica", text: "Para cartaz, cartão de visita, vitrine ou anúncio: o cliente aponta a câmera e a conversa abre com a mensagem já escrita. Cada QR mostra de onde o cliente veio." }), corpoQ),
+      h("section", { class: "cartao vidro", style: "margin-top:18px" }, h("h3", { style: "margin-top:0", text: "Bloqueados no WhatsApp" }),
+        h("p", { class: "dica", text: "Bloqueio de verdade, na Meta: o número não consegue mais mandar mensagem nem ligar. A Meta só deixa bloquear quem falou com a empresa nas últimas 24 horas. Para só calar o robô, use Números bloqueados em Mensagens e IA." }), corpoB));
+    desenharQ(); desenharB();
   }
   async function abaZapSaude(area, vivo) {
     let d;
