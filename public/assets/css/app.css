@@ -1817,10 +1817,10 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 @media (hover: none) { .busca-menu-atalho { display: none; } }
 
 /* ---------- Luz que acompanha o mouse / o dedo ---------- */
-/* Fica por cima de tudo, sem bloquear cliques: no claro tinge de azul (multiply), no escuro acende (screen). */
+/* Fica por cima de tudo, sem bloquear cliques: no claro é um halo azul translúcido, no escuro acende (screen). */
 .luz-app { position: fixed; left: 0; top: 0; width: 560px; height: 560px; margin: -280px 0 0 -280px; border-radius: 50%; pointer-events: none; z-index: 9000; opacity: 0; transition: opacity .6s ease, width .3s, height .3s, margin .3s; will-change: transform;
-  background: radial-gradient(circle, rgba(140, 185, 255, .55) 0%, rgba(150, 140, 255, .28) 34%, transparent 68%); filter: blur(28px); mix-blend-mode: multiply; }
-.luz-app.ativa { opacity: .75; }
+  background: radial-gradient(circle, rgba(37, 99, 235, .30) 0%, rgba(99, 102, 241, .16) 34%, transparent 68%); filter: blur(24px); mix-blend-mode: normal; }
+.luz-app.ativa { opacity: .9; }
 .luz-app.toque { width: 320px; height: 320px; margin: -160px 0 0 -160px; }
 :root[data-theme="dark"] .luz-app { background: radial-gradient(circle, rgba(110, 165, 255, .30) 0%, rgba(120, 100, 255, .14) 34%, transparent 68%); mix-blend-mode: screen; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .luz-app { background: radial-gradient(circle, rgba(110, 165, 255, .30) 0%, rgba(120, 100, 255, .14) 34%, transparent 68%); mix-blend-mode: screen; } }
@@ -1830,13 +1830,24 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .vidro:hover::after, .metrica:hover::after { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .luz-app { display: none; } }
 
-/* ---------- Rosto da DENIA (no lugar da bolinha) ---------- */
-.denia-orbe span, .voz-orbe span { background: url("/assets/img/denia-avatar.webp") center / cover no-repeat, radial-gradient(circle at 35% 35%, #e6faff, #4f8cff 45%, #8b5cf6 80%); }
-.denia-orbe span { width: 36px; height: 36px; animation: none; box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), 0 0 0 4px rgba(79, 140, 255, .55), 0 0 18px rgba(79, 140, 255, .7); }
-.voz-orbe span { width: 128px; height: 128px; animation: none; box-shadow: 0 0 0 3px rgba(255, 255, 255, .9), 0 0 0 7px rgba(79, 140, 255, .45), 0 0 50px rgba(79, 140, 255, .7); }
+/* ---------- Rosto da DENIA na reunião por vídeo ---------- */
 .voz-orbe[data-estado="falando"] span { animation: pulsarOrbe 1.4s ease-in-out infinite; }
 
 .rosto-foto { position: absolute; inset: 0; height: 100%; aspect-ratio: auto; filter: none; }
 .rosto-foto { overflow: hidden; }
 .rosto-foto canvas { width: 100%; height: 100%; display: block; object-fit: cover; transform-origin: 50% 60%; will-change: transform; }
 .reuniao-palco:not(.ligada) .rosto-foto { opacity: 1; }
+
+/* Tabelas largas rolam de lado dentro do cartão (no celular, sem cortar colunas). */
+.tabela-rolagem { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.tabela-rolagem > table { min-width: 100%; }
+.chk-lista > li { min-width: 0; }
+@media (max-width: 640px) {
+  .chk-item { flex-wrap: wrap; }
+  .chk-item > div { flex-basis: calc(100% - 90px); }
+}
+.grade > *, .prb-item > div { min-width: 0; }
+.prb-item strong { overflow-wrap: anywhere; }
+.prb-lista > li { min-width: 0; }
+.prb-item .acoes { flex-wrap: wrap; }
+.prb-item .acoes .btn { white-space: normal; max-width: 100%; text-align: center; }
