@@ -44,7 +44,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.77.0";
+const VERSAO = "3.78.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -186,6 +186,7 @@ const DDL = [
   `CREATE TABLE IF NOT EXISTS plt_integracoes (org_id INTEGER PRIMARY KEY, engine_url TEXT, token_cifrado TEXT, atualizado_ms INTEGER, atualizado_por TEXT)`,
   `CREATE TABLE IF NOT EXISTS plt_auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER, usuario_id INTEGER, email TEXT, acao TEXT NOT NULL, detalhe TEXT, ip TEXT, criado_ms INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS plt_idx_auditoria_org ON plt_auditoria(org_id, id)`,
+  `CREATE INDEX IF NOT EXISTS plt_idx_auditoria_ms ON plt_auditoria(criado_ms)`,
   `CREATE TABLE IF NOT EXISTS plt_tentativas (chave TEXT PRIMARY KEY, n INTEGER NOT NULL, ate INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS plt_redefinicoes (token_hash TEXT PRIMARY KEY, usuario_id INTEGER NOT NULL, expira_ms INTEGER NOT NULL, usado INTEGER NOT NULL DEFAULT 0, criado_ms INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS plt_contatos (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT, email TEXT, empresa TEXT, telefone TEXT, assunto TEXT, mensagem TEXT, ip TEXT, lido INTEGER NOT NULL DEFAULT 0, criado_ms INTEGER NOT NULL)`,
@@ -268,11 +269,64 @@ async function garantirSchema(env) {
   schemaPronto = true;
 }
 
+// Pedidos que já têm um registro escrito à mão (com detalhe melhor): o registro automático não repete.
+const pedidosAuditados = new WeakSet();
 async function auditar(env, request, sessao, orgId, acao, detalhe = "") {
   try {
+    if (request && typeof request === "object") pedidosAuditados.add(request);
+    const geral = sessao?.usuario?.super_admin ? " · pelo administrador geral" : "";
     await env.DB.prepare("INSERT INTO plt_auditoria(org_id,usuario_id,email,acao,detalhe,ip,criado_ms) VALUES(?,?,?,?,?,?,?)")
-      .bind(orgId ?? null, sessao?.usuario?.id ?? null, sessao?.usuario?.email ?? null, acao, txt(detalhe, 400), ipDe(request), agora(env)).run();
+      .bind(orgId ?? null, sessao?.usuario?.id ?? null, sessao?.usuario?.email ?? null, acao, txt(detalhe, 400 - geral.length) + geral, ipDe(request), agora(env)).run();
   } catch (e) { console.error("auditoria", e?.message); }
+}
+// ----- Auditoria automática: toda mudança feita no painel (ou pela DENIA a pedido de alguém) fica registrada,
+// com quem, quando, em que área e o principal do que foi enviado. Leituras e conversas com a assistente não entram.
+const AREA_DA_ROTA = { engine: "IA_WHATSAPP", zap: "WHATSAPP", mk: "MARKETING", fin: "FINANCEIRO", os: "OS", adm: "ADMINISTRACAO", tp: "TEMPORADA", membros: "EQUIPE", assistente: "ASSISTENTE", relatorio: "RELATORIO", plano: "PLANO", voz: "VOZ", integracao: "INTEGRACAO" };
+const NAO_AUDITAR = /^(assistente\/(?!executar$)|voz\/(falar|ouvir|transcrever)|.*\/(sugerir|previa|preview|simular|calcular|ler|lidas?|marcar-lida|contexto)$)/;
+const CAMPOS_AUDITORIA = ["acao", "tipo", "titulo", "descricao", "nome", "email", "papel", "status", "data", "valor", "categoria", "campo", "marca_id", "post_id"];
+export function resumoDaMudanca(metodo, rota, corpo) {
+  const verbo = metodo === "DELETE" ? "Apagou" : metodo === "PUT" || metodo === "PATCH" ? "Alterou" : "Salvou";
+  const caminho = rota.split("?")[0].split("/").map(p => /^\d+$/.test(p) ? "#" + p : p.replace(/[-_]/g, " ")).join(" › ");
+  const partes = [];
+  const c = corpo && typeof corpo === "object" ? (corpo.acao && typeof corpo.acao === "object" ? { ...corpo.acao, ...corpo } : corpo) : null;
+  if (c) for (const k of CAMPOS_AUDITORIA) {
+    const v = c[k];
+    if (v == null || v === "" || typeof v === "object") continue;
+    if (k === "acao" && typeof c.acao === "object") continue;
+    partes.push(`${k}: ${String(v).replace(/\s+/g, " ").slice(0, 80)}`);
+  }
+  return `${verbo} em ${caminho}${partes.length ? ` (${partes.slice(0, 6).join("; ")})` : ""}`;
+}
+async function auditoriaAutomatica(env, request, sessao, orgId, rota, resposta, copia) {
+  try {
+    const metodo = request.method;
+    if (["GET", "HEAD", "OPTIONS"].includes(metodo) || !resposta || resposta.status >= 400) return;
+    if (pedidosAuditados.has(request) || NAO_AUDITAR.test(rota)) return;
+    let corpo = null;
+    if (copia && /json/i.test(copia.headers.get("content-type") || "")) corpo = await copia.json().catch(() => null);
+    const area = AREA_DA_ROTA[rota.split("/")[0]] || "PAINEL";
+    await auditar(env, request, sessao, orgId, area, resumoDaMudanca(metodo, rota, corpo));
+  } catch (e) { console.error("auditoria automática", e?.message); }
+}
+// Lista da auditoria com filtros (pessoa, área, período, texto) e paginação; org_id nulo = todas as empresas.
+async function listaAuditoria(env, q, orgId) {
+  const onde = [], args = [];
+  if (orgId) { onde.push("a.org_id=?"); args.push(orgId); }
+  else if (/^\d{1,12}$/.test(q.get("empresa") || "")) { onde.push("a.org_id=?"); args.push(Number(q.get("empresa"))); }
+  if (q.get("email")) { onde.push("a.email=?"); args.push(txt(q.get("email"), 254)); }
+  if (q.get("area")) { onde.push("a.acao=?"); args.push(txt(q.get("area"), 40)); }
+  const dia = v => /^\d{4}-\d{2}-\d{2}$/.test(v || "");
+  if (dia(q.get("de"))) { onde.push("a.criado_ms>=?"); args.push(Date.parse(q.get("de") + "T03:00:00Z")); }
+  if (dia(q.get("ate"))) { onde.push("a.criado_ms<?"); args.push(Date.parse(q.get("ate") + "T03:00:00Z") + 86400000); }
+  if (q.get("q")) { onde.push("(a.detalhe LIKE ? OR a.email LIKE ?)"); const t = "%" + txt(q.get("q"), 80).replace(/[%_]/g, "") + "%"; args.push(t, t); }
+  if (/^\d{1,15}$/.test(q.get("antes") || "")) { onde.push("a.id<?"); args.push(Number(q.get("antes"))); }
+  const limite = Math.max(20, Math.min(1000, Number(q.get("limite")) || 200));
+  const w = onde.length ? "WHERE " + onde.join(" AND ") : "";
+  const r = await env.DB.prepare(`SELECT a.id, a.org_id, o.nome empresa, a.email, a.acao, a.detalhe, a.ip, a.criado_ms FROM plt_auditoria a LEFT JOIN plt_organizacoes o ON o.id=a.org_id ${w} ORDER BY a.id DESC LIMIT ?`).bind(...args, limite + 1).all();
+  const eventos = r?.results || [];
+  const pessoas = (await env.DB.prepare(`SELECT DISTINCT email FROM plt_auditoria WHERE email IS NOT NULL ${orgId ? "AND org_id=?" : ""} ORDER BY email LIMIT 500`).bind(...(orgId ? [orgId] : [])).all())?.results?.map(x => x.email) || [];
+  const areas = (await env.DB.prepare(`SELECT DISTINCT acao FROM plt_auditoria ${orgId ? "WHERE org_id=?" : ""} ORDER BY acao LIMIT 200`).bind(...(orgId ? [orgId] : [])).all())?.results?.map(x => x.acao) || [];
+  return { eventos: eventos.slice(0, limite), mais: eventos.length > limite, pessoas, areas };
 }
 
 // ---------------------------------------------------------------------------
@@ -1427,8 +1481,7 @@ async function apiOrg(request, env, sessao, orgId, resto, ctx) {
   }
   if (resto === "auditoria" && metodo === "GET") {
     if (!pode(papel, "ADMIN")) return json({ erro: "Sem permissão." }, 403);
-    const r = await env.DB.prepare("SELECT id,email,acao,detalhe,ip,criado_ms FROM plt_auditoria WHERE org_id=? ORDER BY id DESC LIMIT 300").bind(orgId).all();
-    return json({ eventos: r?.results || [] });
+    return json(await listaAuditoria(env, new URL(request.url).searchParams, orgId));
   }
   return json({ erro: "Rota não encontrada." }, 404);
 }
@@ -1651,7 +1704,17 @@ async function api(request, env, caminho, ctx) {
     const mes = /^\d{4}-(0[1-9]|1[0-2])$/.test(new URL(request.url).searchParams.get("mes") || "") ? new URL(request.url).searchParams.get("mes") : null;
     return json({ empresas: await consolidadoAdmin(env, orgs, mes, agora(env)) });
   }
-  if ((m = caminho.match(/^\/api\/orgs\/(\d{1,12})\/(.+)$/))) return apiOrg(request, env, sessao, Number(m[1]), m[2], ctx);
+  // Administrador geral: auditoria de todas as empresas, com os mesmos filtros.
+  if (caminho === "/api/admin/auditoria" && metodo === "GET") {
+    if (!u.super_admin) return json({ erro: "Sem permissão." }, 403);
+    return json(await listaAuditoria(env, new URL(request.url).searchParams, null));
+  }
+  if ((m = caminho.match(/^\/api\/orgs\/(\d{1,12})\/(.+)$/))) {
+    const copia = !["GET", "HEAD", "OPTIONS"].includes(metodo) ? request.clone() : null;
+    const resposta = await apiOrg(request, env, sessao, Number(m[1]), m[2], ctx);
+    await auditoriaAutomatica(env, request, sessao, Number(m[1]), m[2], resposta, copia);
+    return resposta;
+  }
   return json({ erro: "Rota não encontrada." }, 404);
 }
 
