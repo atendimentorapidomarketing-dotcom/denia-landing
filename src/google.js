@@ -112,6 +112,12 @@ async function chamar(metodo, url, token, corpo) {
   if (!r.ok) { const e = new Error(explicarErro(d, r.status)); e.status = r.status; if (/insufficient.*scope|SCOPE_INSUFFICIENT/i.test(JSON.stringify(d))) e.codigo = "RECONECTAR"; throw e; }
   return d;
 }
+// Lista oficial de categorias do Google, em português do Brasil, filtrada pelo nome.
+export async function buscarCategoriasGoogle(token, busca) {
+  const q = new URLSearchParams({ regionCode: "BR", languageCode: "pt-BR", view: "BASIC", pageSize: "15", filter: `displayName=${busca}` });
+  const d = await chamar("GET", `${API_INFO}/categories?${q}`, token);
+  return (d.categories || []).map(x => ({ id: x.name, nome: x.displayName || x.name }));
+}
 async function trocarToken(env, params) {
   registrarUso(orgDoUso(env), "google", "login", params.grant_type === "refresh_token" ? "renovar acesso" : "conectar");
   const r = await fetch("https://oauth2.googleapis.com/token", {
@@ -1406,9 +1412,21 @@ async function rotasGoogleExtra(request, env, k, orgId, papel, resto, url) {
       const proximos = [...feriadosNacionais(ano), ...feriadosNacionais(ano + 1)].filter(f => f.ms >= hojeMs && f.ms <= hojeMs + 120 * 86400000).map(f => ({ nome: f.nome, data: isoDia(new Date(f.ms)) }));
       return json({ conectada: true, perfil: {
         titulo: info.title || conta.local_titulo, descricao: info.profile?.description || "", telefone: info.phoneNumbers?.primaryPhone || "", site: info.websiteUri || "",
-        categoria: info.categories?.primaryCategory?.displayName || "", horarios: info.regularHours?.periods || [], feriados: info.specialHours?.specialHourPeriods || [],
+        categoria: info.categories?.primaryCategory?.displayName || "", categoria_id: info.categories?.primaryCategory?.name || "",
+        categorias_extras: (info.categories?.additionalCategories || []).map(x => ({ id: x.name, nome: x.displayName || x.name })), horarios: info.regularHours?.periods || [], feriados: info.specialHours?.specialHourPeriods || [],
         avaliar: info.metadata?.newReviewUri || "", maps: info.metadata?.mapsUri || conta.maps_uri || "", cidade: info.storefrontAddress?.locality || "",
         servicos: (info.serviceItems || []).map(x => x.freeFormServiceItem ? { nome: x.freeFormServiceItem.label?.displayName || "", descricao: x.freeFormServiceItem.label?.description || "", livre: true } : { nome: String(x.structuredServiceItem?.serviceTypeId || "").replace(/^job_type_id:/, "").replace(/_/g, " "), descricao: x.structuredServiceItem?.description || "", livre: false, id: x.structuredServiceItem?.serviceTypeId }) }, proximos_feriados: proximos });
+    } catch (e) { return erroJson(e); }
+  }
+  // Categorias do Google (a lista oficial): busca pelo nome em português para trocar a principal ou acrescentar adicionais.
+  if (resto === "google/categorias" && metodo === "GET") {
+    const conta = await marcaDe();
+    if (!conta) return json({ conectada: false, categorias: [] });
+    const busca = String(url.searchParams.get("busca") || "").replace(/["\\]/g, "").trim().slice(0, 60);
+    if (busca.length < 2) return json({ erro: "Diga o nome da categoria." }, 400);
+    try {
+      const token = await tokenDa(env, k, conta);
+      return json({ conectada: true, categorias: await buscarCategoriasGoogle(token, busca) });
     } catch (e) { return erroJson(e); }
   }
   if (resto === "google/perfil" && metodo === "POST") {
@@ -1438,9 +1456,23 @@ async function rotasGoogleExtra(request, env, k, orgId, papel, resto, url) {
       const sp = c.feriados.filter(x => dataG(x.data)).slice(0, 60).map(x => x.fechado ? { startDate: dataG(x.data), closed: true } : (hora(x.abre) && hora(x.fecha) ? { startDate: dataG(x.data), openTime: hora(x.abre), closeTime: hora(x.fecha) } : null)).filter(Boolean);
       local.specialHours = { specialHourPeriods: sp }; mascara.push("specialHours");
     }
-    if (!mascara.length && !Array.isArray(c.servicos)) return json({ erro: "Nada para mudar." }, 400);
+    const mudaCategorias = typeof c.categoria_principal === "string" || Array.isArray(c.categorias_extras);
+    if (!mascara.length && !Array.isArray(c.servicos) && !mudaCategorias) return json({ erro: "Nada para mudar." }, 400);
     try {
       const token = await tokenDa(env, k, conta);
+      if (mudaCategorias) {
+        // O Google troca as categorias juntas: a principal e até 9 adicionais (só ids da lista oficial).
+        const idOk = v => /^categories\/gcid:[a-z0-9_]{2,80}$/.test(String(v || ""));
+        const atual = await chamar("GET", `${API_INFO}/${conta.local_nome}?readMask=categories`, token);
+        const principal = typeof c.categoria_principal === "string" && c.categoria_principal ? c.categoria_principal : atual.categories?.primaryCategory?.name;
+        if (!idOk(principal)) return json({ erro: "Categoria principal inválida. Escolha uma da lista do Google." }, 400);
+        const extras = Array.isArray(c.categorias_extras) ? c.categorias_extras.map(String) : (atual.categories?.additionalCategories || []).map(x => x.name);
+        if (extras.some(x => !idOk(x))) return json({ erro: "Uma das categorias adicionais não é da lista do Google." }, 400);
+        const unicas = [...new Set(extras)].filter(x => x !== principal);
+        if (unicas.length > 9) return json({ erro: "O Google aceita no máximo 9 categorias adicionais." }, 400);
+        local.categories = { primaryCategory: { name: principal }, additionalCategories: unicas.map(name => ({ name })) };
+        mascara.push("categories");
+      }
       if (Array.isArray(c.servicos)) {
         // Serviços escritos por você (livres) ficam na categoria principal; os do catálogo do Google são mantidos como estão.
         const atual = await chamar("GET", `${API_INFO}/${conta.local_nome}?readMask=categories,serviceItems`, token);
