@@ -5322,3 +5322,35 @@ test("Auditoria: toda mudança fica registrada sozinha, com filtros; o administr
   await p.req("/api/orgs/1/fin/lancamentos", { quem: "admin" });
   assert.equal(p.env.DB.q("SELECT COUNT(*) n FROM plt_auditoria")[0].n, antes);
 });
+
+test("Avaliações 5★ no automático: a rodada rápida de 1 minuto busca e responde, sem esperar a rodada completa", async () => {
+  const p = await criarPlataforma({ OPENAI_API_KEY: "sk-teste", GOOGLE_CLIENT_ID: "cliente.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "segredo-google" });
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const marca = (await p.req("/api/orgs/1/mk/marcas", { metodo: "POST", quem: "admin", corpo: { nome: "Oficina Rápida" } })).dados.id;
+  const publicadas = [];
+  let reviews = [];
+  p.google = (url, metodo, corpo) => {
+    if (url.startsWith("https://oauth2.googleapis.com/token")) return { access_token: "ya29.r", refresh_token: "1//r", expires_in: 3599 };
+    if (url.includes("/v1/accounts?")) return { accounts: [{ name: "accounts/9" }] };
+    if (url.includes("/accounts/9/locations?")) return { locations: [{ name: "locations/9", title: "Oficina Rápida" }] };
+    if (url.includes("/reviews/") && metodo === "PUT") { publicadas.push({ url, comment: corpo.comment }); return {}; }
+    if (url.includes("/reviews?")) return { totalReviewCount: reviews.length, reviews };
+    return { multiDailyMetricTimeSeries: [] };
+  };
+  p.openai = () => ({ output: [{ content: [{ type: "output_text", text: JSON.stringify({ sentimento: "OTIMA", urgencia: "BAIXA", precisa_humano: false, viola_politica: false, resposta: "Obrigada pela avaliação!" }) }] }] });
+  const ida = await p.req(`/api/orgs/1/mk/google/conectar?marca=${marca}`, { quem: "admin" });
+  const state = new URL(ida.r.headers.get("location")).searchParams.get("state");
+  const nonce = (await (await p.req(`/api/google/retorno?code=abc&state=${encodeURIComponent(state)}`)).r.text()).match(/\/app#\/marcas\/google-([A-Za-z0-9_-]+)/)[1];
+  await p.req("/api/orgs/1/mk/google/escolher", { metodo: "POST", quem: "admin", corpo: { n: nonce, local_id: "locations/9" } });
+  await p.req("/api/orgs/1/mk/config/avaliacoes", { metodo: "POST", quem: "admin", corpo: { modo: "CINCO" } });
+  // O cliente posta agora; a última busca foi há 3 minutos (a rodada completa, de 10 em 10, ainda não buscaria).
+  reviews = [
+    { reviewId: "cinco", reviewer: { displayName: "Lia" }, starRating: "FIVE", comment: "Excelente atendimento!", createTime: new Date().toISOString() },
+    { reviewId: "quatro", reviewer: { displayName: "Leo" }, starRating: "FOUR", comment: "Bom.", createTime: new Date().toISOString() }];
+  p.env.DB.prepare("UPDATE plt_mk_google SET sincronizado_ms=?, completo_ms=?").bind(Date.now() - 3 * 60000, Date.now()).run();
+  const mod = await import("../src/worker.js");
+  { const pend = []; await mod.default.scheduled({ cron: "* * * * *" }, p.env, { waitUntil: pr => pend.push(pr) }); await Promise.all(pend); }
+  assert.deepEqual(publicadas.map(x => x.url.match(/reviews\/(\w+)\/reply$/)[1]), ["cinco"], "só a de 5 estrelas sai sozinha");
+  const st = p.env.DB.q("SELECT google_id, status FROM plt_mk_avaliacoes WHERE marca_id=? ORDER BY google_id", marca);
+  assert.deepEqual(st.map(x => [x.google_id, x.status]), [["cinco", "RESPONDIDA"], ["quatro", "PENDENTE"]]);
+});

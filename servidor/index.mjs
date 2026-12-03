@@ -169,7 +169,7 @@ export async function iniciar(op = {}) {
 
   // Tarefas automáticas: IA do WhatsApp a cada minuto, plataforma a cada 5 minutos (como na Cloudflare).
   const desligadas = /^(desligadas|0|false|nao|não)$/i.test(ambiente.DENIA_TAREFAS || "");
-  const rodando = { plataforma: false, engine: false };
+  const rodando = { plataforma: false, engine: false, rapido: false };
   async function rodarAgendado(qual, worker, env, cron) {
     if (rodando[qual]) return false;
     rodando[qual] = true;
@@ -217,6 +217,8 @@ export async function iniciar(op = {}) {
     const feito = {};
     if (agora - situacao.tiques.engine >= 50000) feito.engine = rodarAgendado("engine", engine, envEngine, "* * * * *");
     if (agora - situacao.tiques.plataforma >= 4.5 * 60000) feito.plataforma = rodarAgendado("plataforma", plataforma, envPlataforma, "*/5 * * * *");
+    // Nos minutos entre as rodadas completas: só o que tem pressa (avaliações do Google com resposta automática).
+    else if (!rodando.plataforma && agora - (situacao.tiques.rapido || 0) >= 50000) feito.rapido = rodarAgendado("rapido", plataforma, envPlataforma, "* * * * *");
     if (agora - (situacao.ultimaLimpezaKv || 0) > 3600000) { situacao.ultimaLimpezaKv = agora; try { abertos.kv.limparVencidos(); } catch { } }
     for (const k of Object.keys(feito)) feito[k] = await feito[k];
     try { const c = copiaDeSeguranca(); if (c) { feito.copia = c; log("Cópia de segurança:", c.join(", ")); } } catch (e) { anotarErro("cópia de segurança", e); }
