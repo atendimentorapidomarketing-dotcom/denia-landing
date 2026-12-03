@@ -3366,6 +3366,61 @@ test("Google: serviços e fotos pelo perfil (foto vai por link assinado; serviç
   assert.equal((await p.req("/api/orgs/1/mk/google/foto", { metodo: "POST", quem: "admin", corpo: { marca_id: marca, dados: "aGVsbG8=" } })).status, 400, "só JPG/PNG");
 });
 
+test("Google: atributos, botões de agendar/pedir e apagar foto, como no painel do Google", async () => {
+  const p = await criarPlataforma({ GOOGLE_CLIENT_ID: "cliente.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "segredo-google" });
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const marca = (await p.req("/api/orgs/1/mk/marcas", { metodo: "POST", quem: "admin", corpo: { nome: "Reforma Tudo RT" } })).dados.id;
+  const ida = await p.req(`/api/orgs/1/mk/google/conectar?marca=${marca}`, { quem: "admin" });
+  const state = new URL(ida.r.headers.get("location")).searchParams.get("state");
+  const feitas = [];
+  p.google = (url, metodo, corpo) => {
+    if (url.startsWith("https://oauth2.googleapis.com/token")) return { access_token: "ya29.a", refresh_token: "1//p", expires_in: 3599 };
+    if (url.includes("/v1/accounts?")) return { accounts: [{ name: "accounts/111" }] };
+    if (url.includes("/accounts/111/locations?")) return { locations: [{ name: "locations/1", title: "Reforma Tudo RT" }] };
+    if (url.includes("/reviews?")) return { reviews: [] };
+    if (metodo !== "GET") feitas.push({ url, metodo, corpo });
+    if (url.includes("/v1/attributes?parent=")) return { attributeMetadata: [
+      { parent: "attributes/has_wheelchair_accessible_entrance", valueType: "BOOL", displayName: "Entrada acessível", groupDisplayName: "Acessibilidade" },
+      { parent: "attributes/pay_mobile_nfc", valueType: "BOOL", displayName: "Pagamento por celular", groupDisplayName: "Pagamentos" },
+      { parent: "attributes/url_appointment", valueType: "URL", displayName: "Link de agendamento", groupDisplayName: "Links" },
+      { parent: "attributes/velho", valueType: "BOOL", displayName: "Velho", deprecated: true }] };
+    if (url.endsWith("/locations/1/attributes")) return { name: "locations/1/attributes", attributes: [{ name: "attributes/has_wheelchair_accessible_entrance", valueType: "BOOL", values: [true] }] };
+    if (metodo === "PATCH" && url.includes("/locations/1/attributes?attributeMask=")) return { name: "locations/1/attributes" };
+    if (url.includes("/placeActionLinks?pageSize")) return { placeActionLinks: [{ name: "locations/1/placeActionLinks/a1", uri: "https://agenda.exemplo.com", placeActionType: "APPOINTMENT", isEditable: true }] };
+    if (url.includes("/placeActionTypeMetadata?")) return { placeActionTypeMetadata: [{ placeActionType: "APPOINTMENT", displayName: "Agendar" }, { placeActionType: "SHOP_ONLINE", displayName: "Comprar" }] };
+    if (metodo === "POST" && url.endsWith("/locations/1/placeActionLinks")) return { name: "locations/1/placeActionLinks/a2" };
+    if (metodo === "DELETE") return {};
+    return { error: { code: 404, message: "inesperado " + url } };
+  };
+  const nonce = (await (await p.req(`/api/google/retorno?code=abc&state=${encodeURIComponent(state)}`)).r.text()).match(/\/app#\/marcas\/google-([A-Za-z0-9_-]+)/)[1];
+  await p.req("/api/orgs/1/mk/google/escolher", { metodo: "POST", quem: "admin", corpo: { n: nonce, local_id: "locations/1" } });
+  // Atributos: lista só os válidos, com o valor atual.
+  const at = (await p.req(`/api/orgs/1/mk/google/atributos?marca=${marca}`, { quem: "admin" })).dados.atributos;
+  assert.equal(at.length, 3, "o atributo descontinuado não aparece");
+  assert.equal(at.find(a => a.nome.endsWith("wheelchair_accessible_entrance")).valor, true);
+  const sa = await p.req("/api/orgs/1/mk/google/atributos", { metodo: "POST", quem: "admin", corpo: { marca_id: marca, atributos: [{ nome: "attributes/pay_mobile_nfc", tipo: "BOOL", valor: true }, { nome: "attributes/url_appointment", tipo: "URL", valor: "https://agenda.exemplo.com" }] } });
+  assert.equal(sa.status, 200, JSON.stringify(sa.dados));
+  const pa = feitas.find(x => x.metodo === "PATCH");
+  assert.match(decodeURIComponent(pa.url), /attributeMask=attributes\/pay_mobile_nfc,attributes\/url_appointment/);
+  assert.deepEqual(pa.corpo.attributes[0], { name: "attributes/pay_mobile_nfc", valueType: "BOOL", values: [true] });
+  assert.deepEqual(pa.corpo.attributes[1].uriValues, [{ uri: "https://agenda.exemplo.com" }]);
+  assert.equal((await p.req("/api/orgs/1/mk/google/atributos", { metodo: "POST", quem: "admin", corpo: { marca_id: marca, atributos: [{ nome: "attributes/url_appointment", tipo: "URL", valor: "javascript:alert(1)" }] } })).status, 400, "só links https");
+  assert.equal((await p.req("/api/orgs/1/mk/google/atributos", { metodo: "POST", quem: "admin", corpo: { marca_id: marca, atributos: [{ nome: "../../accounts", tipo: "BOOL", valor: true }] } })).status, 400, "nome de atributo inválido é recusado");
+  // Botões de ação.
+  const li = (await p.req(`/api/orgs/1/mk/google/links?marca=${marca}`, { quem: "admin" })).dados;
+  assert.equal(li.links[0].tipo, "APPOINTMENT"); assert.equal(li.tipos.length, 2);
+  const nl = await p.req("/api/orgs/1/mk/google/links", { metodo: "POST", quem: "admin", corpo: { marca_id: marca, tipo: "SHOP_ONLINE", url: "https://loja.exemplo.com" } });
+  assert.equal(nl.status, 200, JSON.stringify(nl.dados));
+  assert.equal(feitas.find(x => x.metodo === "POST" && x.url.endsWith("/placeActionLinks")).corpo.placeActionType, "SHOP_ONLINE");
+  assert.equal((await p.req("/api/orgs/1/mk/google/links", { metodo: "POST", quem: "admin", corpo: { marca_id: marca, excluir: "locations/999/placeActionLinks/x" } })).status, 400, "não apaga botão de outro perfil");
+  assert.equal((await p.req("/api/orgs/1/mk/google/links", { metodo: "POST", quem: "admin", corpo: { marca_id: marca, excluir: "locations/1/placeActionLinks/a1" } })).status, 200);
+  // Fotos: só apaga as deste perfil.
+  assert.equal((await p.req("/api/orgs/1/mk/google/foto/excluir", { metodo: "POST", quem: "admin", corpo: { marca_id: marca, id: "accounts/222/locations/5/media/1" } })).status, 400);
+  const ap = await p.req("/api/orgs/1/mk/google/foto/excluir", { metodo: "POST", quem: "admin", corpo: { marca_id: marca, id: "accounts/111/locations/1/media/9" } });
+  assert.equal(ap.status, 200, JSON.stringify(ap.dados));
+  assert.ok(feitas.some(x => x.metodo === "DELETE" && x.url.endsWith("/v4/accounts/111/locations/1/media/9")));
+});
+
 test("Instagram: 'O que funciona' e checagem do perfil calculados com os números reais das publicações", async () => {
   const p = await criarPlataforma({ META_APP_ID: "123456", META_APP_SECRET: "segredo-do-app" });
   await p.entrar("admin", ADMIN, SENHA_ADMIN);

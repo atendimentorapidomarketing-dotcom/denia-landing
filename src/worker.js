@@ -43,7 +43,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.70.0";
+const VERSAO = "3.71.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -53,9 +53,10 @@ const COOKIE = "__Host-denia_sessao";
 const SESSAO_MS = 8 * 60 * 60 * 1000;
 const MAX_TENTATIVAS = 5;
 const BLOQUEIO_MS = 15 * 60 * 1000;
-// PBKDF2: o número fica gravado com cada senha, então pode subir no futuro sem
-// invalidar as senhas antigas. 20 mil cabe no limite de CPU do plano gratuito.
-const PBKDF2_ITER = 20000;
+// PBKDF2: o número fica gravado com cada senha, então pode subir sem invalidar as antigas;
+// cada senha antiga é refeita com o número novo no próximo login certo (servidor Node, sem limite de CPU).
+const PBKDF2_ITER = 310000;
+const iterSenha = env => Math.max(1000, Number(env?.SENHA_ITERACOES) || PBKDF2_ITER);
 const PAPEIS = ["OWNER", "ADMIN", "AGENTE", "VISUALIZADOR", "REVISOR", "CONTADOR"];
 const NIVEL = { VISUALIZADOR: 1, AGENTE: 2, ADMIN: 3, OWNER: 4 };
 const NOME_PAPEL = { OWNER: "Proprietário", ADMIN: "Administrador", AGENTE: "Atendente", VISUALIZADOR: "Somente leitura", REVISOR: "Revisor de aprendizados", CONTADOR: "Contador (financeiro, só leitura)" };
@@ -405,8 +406,15 @@ async function entrar(request, env) {
   } else if (emailValido(email)) {
     const u = await env.DB.prepare("SELECT * FROM plt_usuarios WHERE email=?").bind(email).first();
     if (u && u.ativo && u.senha_hash) {
-      const h = await hashSenha(senha, u.senha_salt, u.senha_iter || PBKDF2_ITER);
-      if (iguaisSeguro(h.hash, u.senha_hash)) usuario = u;
+      const h = await hashSenha(senha, u.senha_salt, u.senha_iter || 20000);
+      if (iguaisSeguro(h.hash, u.senha_hash)) {
+        usuario = u;
+        // Senha guardada com proteção antiga: refaz com o número de rodadas atual (só dá para fazer agora, com a senha em mãos).
+        if ((u.senha_iter || 20000) < iterSenha(env)) {
+          const novo = await hashSenha(senha, null, iterSenha(env));
+          await env.DB.prepare("UPDATE plt_usuarios SET senha_hash=?, senha_salt=?, senha_iter=? WHERE id=?").bind(novo.hash, novo.salt, novo.iter, u.id).run().catch(() => {});
+        }
+      }
     } else if (!u) {
       usuario = await loginLegado(env, email, senha);
     }
@@ -471,7 +479,7 @@ async function cadastrar(request, env) {
     || await env.DB.prepare("SELECT 1 FROM users WHERE lower(email)=?").bind(email).first().catch(() => null);
   if (existe || (admin && admin.email === email)) return json({ erro: "Já existe uma conta com este e-mail. Use a opção Entrar." }, 409);
   await env.DB.prepare(`INSERT INTO plt_tentativas(chave,n,ate) VALUES(?,1,?) ON CONFLICT(chave) DO UPDATE SET n = CASE WHEN plt_tentativas.ate < ? THEN 1 ELSE plt_tentativas.n + 1 END, ate = excluded.ate`).bind(chave, agora(env) + 3600000, agora(env)).run();
-  const h = await hashSenha(senha, null, PBKDF2_ITER);
+  const h = await hashSenha(senha, null, iterSenha(env));
   const u = await env.DB.prepare("INSERT INTO plt_usuarios(email,nome,senha_hash,senha_salt,senha_iter,super_admin,ativo,origem,email_confirmado,criado_ms) VALUES(?,?,?,?,?,0,1,'CADASTRO',0,?) RETURNING *").bind(email, nome, h.hash, h.salt, h.iter, agora(env)).first();
   const o = await criarEmpresa(env, empresa);
   const plano = PLANOS_PADRAO[String(corpo.plano || "")] ? String(corpo.plano) : "start";
@@ -546,7 +554,7 @@ async function redefinirSenha(request, env) {
   if (!r || r.usado || agora(env) > r.expira_ms) return json({ erro: "Este link expirou ou já foi usado. Peça um novo em \"Esqueceu a senha?\"." }, 400);
   const fraca = senhaForte(corpo.nova);
   if (fraca) return json({ erro: fraca }, 400);
-  const h = await hashSenha(String(corpo.nova), null, PBKDF2_ITER);
+  const h = await hashSenha(String(corpo.nova), null, iterSenha(env));
   await env.DB.batch([
     env.DB.prepare("UPDATE plt_usuarios SET senha_hash=?, senha_salt=?, senha_iter=?, trocar_senha=0, email_confirmado=1, sessao_versao=sessao_versao+1 WHERE id=?").bind(h.hash, h.salt, h.iter, r.usuario_id),
     env.DB.prepare("UPDATE plt_redefinicoes SET usado=1 WHERE usuario_id=?").bind(r.usuario_id)
@@ -573,16 +581,16 @@ async function receberContato(request, env) {
 // continuam valendo. No primeiro acesso, a conta passa para o formato novo.
 async function loginLegado(env, email, senha) {
   const tem = await env.DB.prepare("SELECT 1 ok FROM sqlite_master WHERE type='table' AND name='users'").first().catch(() => null);
-  if (!tem) { await hashSenha(senha, null, PBKDF2_ITER); return null; }
+  if (!tem) { await hashSenha(senha, null, iterSenha(env)); return null; }
   const l = await env.DB.prepare("SELECT * FROM users WHERE lower(email)=?").bind(email).first().catch(() => null);
-  if (!l?.password_salt || !l?.password_hash) { await hashSenha(senha, null, PBKDF2_ITER); return null; }
+  if (!l?.password_salt || !l?.password_hash) { await hashSenha(senha, null, iterSenha(env)); return null; }
   const k = await crypto.subtle.importKey("raw", enc.encode(senha), "PBKDF2", false, ["deriveBits"]);
   const salt = Uint8Array.from(String(l.password_salt).match(/.{1,2}/g) || [], x => parseInt(x, 16));
   const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 30000 }, k, 256);
   const hex = Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2, "0")).join("");
   if (!iguaisSeguro(hex, String(l.password_hash).toLowerCase())) return null;
   const papel = String(l.role || "").toUpperCase();
-  const h = await hashSenha(senha, null, PBKDF2_ITER);
+  const h = await hashSenha(senha, null, iterSenha(env));
   const u = await env.DB.prepare("INSERT INTO plt_usuarios(email,nome,senha_hash,senha_salt,senha_iter,super_admin,ativo,origem,criado_ms) VALUES(?,?,?,?,?,?,1,'LEGADO',?) RETURNING *")
     .bind(email, txt(l.name, 120) || null, h.hash, h.salt, h.iter, papel === "SUPER_ADMIN" ? 1 : 0, agora(env)).first();
   if (papel !== "SUPER_ADMIN") {
@@ -1195,7 +1203,7 @@ async function apiOrg(request, env, sessao, orgId, resto, ctx) {
     const o = await env.DB.prepare("SELECT nome FROM plt_organizacoes WHERE id=?").bind(orgId).first();
     if (String(corpo.nome || "").trim().toLowerCase() !== String(o?.nome || "").trim().toLowerCase()) return json({ erro: "Digite o nome da empresa exatamente como aparece para confirmar." }, 400);
     const usr = await env.DB.prepare("SELECT senha_hash, senha_salt, senha_iter FROM plt_usuarios WHERE id=?").bind(sessao.usuario.id).first();
-    if (usr?.senha_hash) { const hh = await hashSenha(String(corpo.senha || "").slice(0, 200), usr.senha_salt, usr.senha_iter || PBKDF2_ITER); if (!iguaisSeguro(hh.hash, usr.senha_hash)) return json({ erro: "Senha incorreta." }, 400); }
+    if (usr?.senha_hash) { const hh = await hashSenha(String(corpo.senha || "").slice(0, 200), usr.senha_salt, usr.senha_iter || 20000); if (!iguaisSeguro(hh.hash, usr.senha_hash)) return json({ erro: "Senha incorreta." }, 400); }
     const em = await agendarExclusao(env, orgId, agora(env));
     await auditar(env, request, sessao, orgId, "EXCLUSAO_AGENDADA", `Pediu a exclusão da empresa; os dados serão apagados em ${new Date(em - 3 * 3600000).toISOString().slice(0, 16).replace("T", " ")}`);
     for (const para of await responsaveisDa(env, orgId)) await enviarEmail(env, para, `DENIA — exclusão da empresa ${o.nome} agendada`, `A exclusão da empresa "${o.nome}" e de todos os seus dados foi pedida por ${sessao.usuario.email}.\n\nOs dados serão apagados definitivamente em 7 dias. Para desistir, entre no painel e toque em "Cancelar a exclusão" (Conta e segurança → Dados da empresa).`).catch(() => { });
@@ -1321,7 +1329,7 @@ async function apiOrg(request, env, sessao, orgId, resto, ctx) {
     let senha = "";
     if (!u) {
       senha = senhaTemporaria();
-      const h = await hashSenha(senha, null, PBKDF2_ITER);
+      const h = await hashSenha(senha, null, iterSenha(env));
       u = await env.DB.prepare("INSERT INTO plt_usuarios(email,nome,senha_hash,senha_salt,senha_iter,ativo,trocar_senha,criado_ms) VALUES(?,?,?,?,?,1,1,?) RETURNING *").bind(email, nome || null, h.hash, h.salt, h.iter, agora(env)).first();
     }
     const ja = await env.DB.prepare("SELECT 1 FROM plt_membros WHERE org_id=? AND usuario_id=?").bind(orgId, u.id).first();
@@ -1331,7 +1339,7 @@ async function apiOrg(request, env, sessao, orgId, resto, ctx) {
     // as sessões antigas caem; quem criou sem ser dono do e-mail perde o acesso.
     if (u.email_confirmado === 0 && !u.super_admin) {
       senha = senhaTemporaria();
-      const h = await hashSenha(senha, null, PBKDF2_ITER);
+      const h = await hashSenha(senha, null, iterSenha(env));
       u = await env.DB.prepare("UPDATE plt_usuarios SET senha_hash=?, senha_salt=?, senha_iter=?, trocar_senha=1, email_confirmado=1, sessao_versao=sessao_versao+1 WHERE id=? RETURNING *").bind(h.hash, h.salt, h.iter, u.id).first();
     }
     const naEquipe = Number((await env.DB.prepare("SELECT COUNT(*) n FROM plt_membros WHERE org_id=?").bind(orgId).first())?.n || 0);
@@ -1371,7 +1379,7 @@ async function apiOrg(request, env, sessao, orgId, resto, ctx) {
       const outras = Number((await env.DB.prepare("SELECT COUNT(*) n FROM plt_membros WHERE usuario_id=? AND org_id<>?").bind(alvo.id, orgId).first())?.n || 0);
       if (outras && !sessao.usuario.super_admin) return json({ erro: "Esta pessoa também participa de outra empresa; peça ao administrador geral para gerar uma nova senha." }, 403);
       const senha = senhaTemporaria();
-      const h = await hashSenha(senha, null, PBKDF2_ITER);
+      const h = await hashSenha(senha, null, iterSenha(env));
       await env.DB.prepare("UPDATE plt_usuarios SET senha_hash=?, senha_salt=?, senha_iter=?, trocar_senha=1, sessao_versao=sessao_versao+1 WHERE id=?").bind(h.hash, h.salt, h.iter, alvo.id).run();
       await auditar(env, request, sessao, orgId, "EQUIPE", `Gerou nova senha para ${alvo.email}`);
       return json({ ok: true, senha_temporaria: senha });
@@ -1522,12 +1530,12 @@ async function api(request, env, caminho, ctx) {
     if (corpo.acao === "senha") {
       if (!u.tem_senha) return json({ erro: "A senha do administrador geral é o secret PLATFORM_ADMIN_PASSWORD, na Cloudflare." }, 400);
       const atual = await env.DB.prepare("SELECT senha_hash, senha_salt, senha_iter FROM plt_usuarios WHERE id=?").bind(u.id).first();
-      const h = await hashSenha(String(corpo.atual || "").slice(0, 200), atual.senha_salt, atual.senha_iter || PBKDF2_ITER);
+      const h = await hashSenha(String(corpo.atual || "").slice(0, 200), atual.senha_salt, atual.senha_iter || 20000);
       if (!iguaisSeguro(h.hash, atual.senha_hash)) return json({ erro: "A senha atual não confere." }, 400);
       const fraca = senhaForte(corpo.nova);
       if (fraca) return json({ erro: fraca }, 400);
       if (String(corpo.nova) === String(corpo.atual)) return json({ erro: "A nova senha precisa ser diferente da atual." }, 400);
-      const n = await hashSenha(String(corpo.nova), null, PBKDF2_ITER);
+      const n = await hashSenha(String(corpo.nova), null, iterSenha(env));
       const novo = await env.DB.prepare("UPDATE plt_usuarios SET senha_hash=?, senha_salt=?, senha_iter=?, trocar_senha=0, sessao_versao=sessao_versao+1 WHERE id=? RETURNING id, sessao_versao").bind(n.hash, n.salt, n.iter, u.id).first();
       await auditar(env, request, sessao, null, "SENHA", "Trocou a própria senha");
       return json({ ok: true }, 200, { "set-cookie": cookieSessao(await criarCookie(env, novo), SESSAO_MS / 1000) });

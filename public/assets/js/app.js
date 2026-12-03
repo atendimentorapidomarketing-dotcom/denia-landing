@@ -7740,7 +7740,53 @@ Botão só com texto = resposta.` })),
       doCatalogo.length ? h("p", { class: "sub", text: `Do catálogo do Google (continuam como estão): ${doCatalogo.map(x => x.nome).join(", ")}.` }) : null, listaS,
       adm ? h("div", { class: "acoes" }, botao("Adicionar serviço", () => { servs.push({ nome: "", descricao: "" }); desenharS(); }, "btn-secundario"), botao("Salvar serviços no Google", (_e, b) => salvarG({ servicos: servs.filter(x => String(x.nome).trim()) }, b, "Serviços atualizados no Google."), "btn-primario")) : null);
     // Fotos
-    const NOMES_FOTO = { ADDITIONAL: "Foto", COVER: "Capa", LOGO: "Logo", EXTERIOR: "Fachada", INTERIOR: "Ambiente", PRODUCT: "Produto", AT_WORK: "Trabalhando", TEAM: "Equipe" };
+    // Atributos (comodidades, acessibilidade, pagamentos): o Google diz quais valem para a categoria deste perfil.
+    const corpoA = h("div", {}, carregando());
+    const cAtrib = h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Atributos e comodidades" }),
+      h("p", { class: "dica", text: "Wi-Fi, acessibilidade, formas de pagamento, atendimento no local, links de cardápio ou agendamento… O que estiver marcado aparece no perfil e ajuda a aparecer em buscas como \"aceita Pix\" ou \"com acessibilidade\"." }), corpoA);
+    mk(`google/atributos?marca=${marca.id}`).then(r => {
+      const lista = r.atributos || [];
+      if (!lista.length) { trocar(corpoA, h("p", { class: "sub", text: "O Google não oferece atributos para a categoria deste perfil." })); return; }
+      const grupos = new Map(); for (const a2 of lista) { if (!grupos.has(a2.grupo)) grupos.set(a2.grupo, []); grupos.get(a2.grupo).push(a2); }
+      const campos = [];
+      const blocos = [...grupos].map(([g, itens]) => h("details", { class: "cartao", style: "padding:10px 14px;margin:0 0 8px" }, h("summary", { style: "cursor:pointer;font-weight:700", text: `${g} (${itens.length})` }),
+        h("div", { class: "formulario", style: "margin-top:10px" }, itens.map(a2 => {
+          let el;
+          if (a2.tipo === "BOOL") el = h("select", { class: "entrada", disabled: !adm }, [["", "Não informar"], ["sim", "Sim"], ["nao", "Não"]].map(([v, n]) => h("option", { value: v, text: n, selected: a2.valor === true ? v === "sim" : a2.valor === false ? v === "nao" : v === "" })));
+          else if (a2.tipo === "ENUM") el = h("select", { class: "entrada", disabled: !adm }, [h("option", { value: "", text: "Não informar" }), ...a2.opcoes.map(o => h("option", { value: o.valor, text: o.nome, selected: a2.valor === o.valor }))]);
+          else if (a2.tipo === "URL") el = h("input", { class: "entrada", type: "url", value: a2.valor || "", placeholder: "https://", readOnly: !adm });
+          else el = h("div", { class: "acoes", style: "flex-wrap:wrap" }, a2.opcoes.map(o => h("label", { class: "selo", style: "cursor:pointer;gap:6px" }, h("input", { type: "checkbox", value: o.valor, checked: (a2.valor || []).includes(o.valor), disabled: !adm }), o.nome)));
+          campos.push({ a2, el });
+          return campo(a2.titulo, el);
+        }))));
+      const valorDe = ({ a2, el }) => a2.tipo === "BOOL" ? (el.value === "" ? null : el.value === "sim") : a2.tipo === "REPEATED_ENUM" ? [...el.querySelectorAll("input:checked")].map(i => i.value) : el.value;
+      const igual = (x, y) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
+      trocar(corpoA, ...blocos, adm ? h("div", { class: "acoes" }, botao("Salvar atributos no Google", async (_e, b) => {
+        const mudados = campos.filter(c2 => !igual(valorDe(c2), c2.a2.valor) && !(c2.a2.tipo === "URL" && !valorDe(c2) && !c2.a2.valor));
+        if (!mudados.length) { aviso("Nada mudou.", "info"); return; }
+        b.disabled = true;
+        try {
+          await mk("google/atributos", { metodo: "POST", corpo: { marca_id: marca.id, atributos: mudados.map(c2 => ({ nome: c2.a2.nome, tipo: c2.a2.tipo, valor: valorDe(c2), opcoes: c2.a2.opcoes.map(o => o.valor) })) } });
+          mudados.forEach(c2 => { c2.a2.valor = valorDe(c2); });
+          aviso(`${mudados.length} atributo(s) enviado(s) ao Google. Ele pode levar alguns minutos para mostrar.`, "ok");
+        } catch (e) { aviso(e.message, "erro"); } finally { b.disabled = false; }
+      }, "btn-primario")) : null);
+    }).catch(e => trocar(corpoA, h("p", { class: "nota nota-alerta", text: e.message })));
+    // Botões de ação: agendar, reservar, pedir online, comprar (aparecem na Busca e no Maps).
+    const corpoL = h("div", {}, carregando());
+    const cLinks = h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Botões de agendar e pedir" }),
+      h("p", { class: "dica", text: "Coloque o link do seu agendamento, reserva, cardápio para pedir ou loja. O Google mostra como botão no perfil (por exemplo \"Agendar\" ou \"Pedir on-line\")." }), corpoL);
+    const desenharLinks = () => mk(`google/links?marca=${marca.id}`, { fresco: true }).then(r => {
+      const tipos = r.tipos || [], nomeTipo = t => (tipos.find(x => x.tipo === t) || {}).nome || t;
+      const lista = (r.links || []).length ? h("ul", { class: "prb-lista" }, r.links.map(l => h("li", { class: "prb-item" }, h("div", {}, h("strong", { text: nomeTipo(l.tipo) + (l.preferido ? " · principal" : "") }), h("p", { class: "sub", style: "margin:2px 0 0;overflow-wrap:anywhere", text: l.url + (l.editavel ? "" : " (de um parceiro do Google, não dá para mudar aqui)") }),
+        adm && l.editavel ? h("div", { class: "acoes" }, botao("Tirar", async (_e, b) => { if (!confirm("Tirar este botão do perfil no Google?")) return; b.disabled = true; try { await mk("google/links", { metodo: "POST", corpo: { marca_id: marca.id, excluir: l.id } }); aviso("Botão tirado.", "ok"); desenharLinks(); } catch (e) { aviso(e.message, "erro"); b.disabled = false; } }, "btn-secundario btn-pequeno")) : null)))) : h("p", { class: "sub", text: "Nenhum botão de ação no perfil ainda." });
+      const tipo = h("select", { class: "entrada" }, tipos.length ? tipos.map(t => h("option", { value: t.tipo, text: t.nome })) : h("option", { value: "", text: "O Google não oferece botões para esta categoria" }));
+      const link = h("input", { class: "entrada", type: "url", placeholder: "https://" }), principal = h("input", { type: "checkbox" });
+      trocar(corpoL, lista, adm && tipos.length ? h("div", { class: "linha-form", style: "align-items:end;margin-top:10px" }, campo("Tipo do botão", tipo), campo("Link", link), h("label", { style: "display:flex;gap:6px;align-items:center" }, principal, "Principal"),
+        botao("Adicionar ao Google", async (_e, b) => { b.disabled = true; try { await mk("google/links", { metodo: "POST", corpo: { marca_id: marca.id, tipo: tipo.value, url: link.value.trim(), preferido: principal.checked } }); aviso("Botão adicionado ao perfil.", "ok"); desenharLinks(); } catch (e) { aviso(e.message, "erro"); b.disabled = false; } }, "btn-primario")) : null);
+    }).catch(e => trocar(corpoL, h("p", { class: "nota nota-alerta", text: e.message })));
+    desenharLinks();
+    const NOMES_FOTO = { ADDITIONAL: "Foto", COVER: "Capa", LOGO: "Logo", EXTERIOR: "Fachada", INTERIOR: "Ambiente", PRODUCT: "Produto", AT_WORK: "Trabalhando", TEAM: "Equipe", FOOD_AND_DRINK: "Comida e bebida", MENU: "Cardápio", COMMON_AREA: "Área comum", ROOMS: "Quartos" };
     const gradeF = h("div", { class: "grade grade-4" }, carregando());
     const catF = h("select", { class: "entrada" }, Object.entries(NOMES_FOTO).map(([v, n]) => h("option", { value: v, text: n })));
     const arqF = h("input", { type: "file", accept: "image/jpeg,image/png", multiple: true });
@@ -7754,10 +7800,11 @@ Botão só com texto = resposta.` })),
     mk(`google/fotos?marca=${marca.id}`).then(r => {
       const fotos = (r.fotos || []).filter(x => x.tipo !== "VIDEO").slice(0, 24);
       trocar(gradeF, ...(fotos.length ? fotos.map(x => h("figure", { class: "cartao", style: "margin:0;padding:8px" }, h("img", { src: x.url, alt: NOMES_FOTO[x.categoria] || "Foto", loading: "lazy", style: "width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px" }),
-        h("figcaption", { class: "sub", text: `${NOMES_FOTO[x.categoria] || "Foto"} · ${x.quando ? new Date(x.quando).toLocaleDateString(LOCALE) : ""}${x.vistas ? " · " + numero(x.vistas) + " visualizações" : ""}` }))) : [h("p", { class: "sub", text: "Nenhuma foto no perfil ainda." })]));
+        h("figcaption", { class: "sub", text: `${NOMES_FOTO[x.categoria] || "Foto"} · ${x.quando ? new Date(x.quando).toLocaleDateString(LOCALE) : ""}${x.vistas ? " · " + numero(x.vistas) + " visualizações" : ""}` }),
+        adm ? botao("Apagar do Google", async (_e, b) => { if (!confirm("Apagar esta foto do perfil no Google? Não dá para desfazer.")) return; b.disabled = true; try { await mk("google/foto/excluir", { metodo: "POST", corpo: { marca_id: marca.id, id: x.id } }); b.closest("figure").remove(); aviso("Foto apagada do Google.", "ok"); } catch (e) { aviso(e.message, "erro"); b.disabled = false; } }, "btn-secundario btn-pequeno") : null)) : [h("p", { class: "sub", text: "Nenhuma foto no perfil ainda." })]));
     }).catch(e => trocar(gradeF, h("p", { class: "nota nota-alerta", text: e.message })));
     trocar(area, h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0", text: p.titulo }), h("p", { class: "sub", style: "margin:4px 0 0", text: `${p.categoria || "Sem categoria"}${p.cidade ? " · " + p.cidade : ""} · as mudanças vão direto para o Google e ficam registradas na Auditoria.` }),
-      p.maps ? h("div", { class: "acoes", style: "margin-top:10px" }, h("a", { class: "btn btn-secundario btn-pequeno", href: p.maps, target: "_blank", rel: "noopener" }, "Ver no Google Maps")) : null), cDesc, cCont, cHor, cFer, cServ, cFotos,
+      p.maps ? h("div", { class: "acoes", style: "margin-top:10px" }, h("a", { class: "btn btn-secundario btn-pequeno", href: p.maps, target: "_blank", rel: "noopener" }, "Ver no Google Maps")) : null), cDesc, cCont, cHor, cFer, cServ, cAtrib, cLinks, cFotos,
       adm ? null : h("p", { class: "nota", text: "Somente administradores mudam o perfil no Google." }));
   }
 

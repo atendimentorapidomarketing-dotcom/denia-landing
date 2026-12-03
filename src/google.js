@@ -24,6 +24,7 @@ const API_CONTAS = "https://mybusinessaccountmanagement.googleapis.com/v1";
 const API_INFO = "https://mybusinessbusinessinformation.googleapis.com/v1";
 const API_V4 = "https://mybusiness.googleapis.com/v4";
 const API_DESEMPENHO = "https://businessprofileperformance.googleapis.com/v1";
+const API_ACOES = "https://mybusinessplaceactions.googleapis.com/v1";
 const ESTRELAS = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };
 const IDIOMA_GOOGLE = { "pt-BR": "pt-BR", en: "en", es: "es", de: "de", it: "it", fr: "fr", ja: "ja", hi: "hi" };
 
@@ -87,6 +88,7 @@ function apiGoogleDe(url) {
   if (u.includes("webmasters") || u.includes("searchconsole")) return "search_console";
   if (u.includes("googleads.googleapis.com")) return "ads";
   if (u.includes("places.googleapis.com")) return "lugares";
+  if (u.includes("mybusinessplaceactions")) return "botoes";
   return "avaliacoes";
 }
 function operacaoGoogle(metodo, url) {
@@ -1495,6 +1497,116 @@ async function rotasGoogleExtra(request, env, k, orgId, papel, resto, url) {
       if (r.name) await env.DB.prepare("UPDATE plt_mk_midias SET google_id=? WHERE id=?").bind(String(r.name).slice(0, 300), n.id).run();
       await k.auditar(env, request, k.sessao, orgId, "MARKETING", `Enviou foto ao Google (${conta.local_titulo}, ${categoria})`).catch(() => {});
       return json({ ok: true, id: r.name || null, nome_arquivo: nomeArq, descricao: seo.descricao });
+    } catch (e) { return erroJson(e); }
+  }
+  if (resto === "google/foto/excluir" && metodo === "POST") {
+    if (!pode(papel, "ADMIN")) return json({ erro: "Somente administradores apagam fotos do Google." }, 403);
+    const c = await corpoDe().catch(e => e);
+    if (c instanceof Error) return json({ erro: c.message }, 400);
+    const conta = await contaGoogleDe(env, orgId, Number(c.marca_id));
+    if (!conta) return json({ erro: "Conecte o Google deste perfil primeiro." }, 409);
+    const id = String(c.id || "");
+    // Só apaga mídia deste perfil (o nome da mídia começa pelo caminho do local).
+    if (!id.startsWith(caminhoV4(conta) + "/media/") || /[^A-Za-z0-9/_.-]/.test(id)) return json({ erro: "Foto inválida." }, 400);
+    try {
+      const token = await tokenDa(env, k, conta);
+      await chamar("DELETE", `${API_V4}/${id}`, token);
+      await k.auditar(env, request, k.sessao, orgId, "MARKETING", `Apagou foto do Google (${conta.local_titulo})`).catch(() => {});
+      return json({ ok: true });
+    } catch (e) { return erroJson(e); }
+  }
+  // ----- Atributos do perfil (comodidades, acessibilidade, formas de pagamento, "fundado por mulheres"...).
+  // A lista de atributos possíveis depende da categoria e do país; o Google informa quais valem para este local.
+  if (resto === "google/atributos" && metodo === "GET") {
+    const conta = await marcaDe();
+    if (!conta) return json({ conectada: false });
+    try {
+      const token = await tokenDa(env, k, conta);
+      const meta = []; let pg = "";
+      for (let i = 0; i < 5; i++) {
+        const d = await chamar("GET", `${API_INFO}/attributes?parent=${encodeURIComponent(conta.local_nome)}&languageCode=pt-BR&pageSize=200${pg ? "&pageToken=" + encodeURIComponent(pg) : ""}`, token);
+        meta.push(...(d.attributeMetadata || [])); if (!d.nextPageToken) break; pg = d.nextPageToken;
+      }
+      const atual = await chamar("GET", `${API_INFO}/${conta.local_nome}/attributes`, token).catch(() => ({}));
+      const valores = new Map((atual.attributes || []).map(a => [a.name, a]));
+      const lista = meta.filter(m => !m.deprecated && ["BOOL", "ENUM", "URL", "REPEATED_ENUM"].includes(m.valueType)).map(m => {
+        const v = valores.get(m.parent) || {};
+        const valor = m.valueType === "URL" ? (v.uriValues || []).map(u => u.uri)[0] || ""
+          : m.valueType === "REPEATED_ENUM" ? (v.repeatedEnumValue?.setValues || [])
+          : (v.values || [])[0] ?? null;
+        return { nome: m.parent, titulo: m.displayName || m.parent.replace(/^attributes\//, ""), grupo: m.groupDisplayName || "Outros", tipo: m.valueType,
+          opcoes: (m.valueMetadata || []).map(o => ({ valor: o.value, nome: o.displayName || String(o.value) })), valor };
+      });
+      return json({ conectada: true, atributos: lista });
+    } catch (e) { return erroJson(e); }
+  }
+  if (resto === "google/atributos" && metodo === "POST") {
+    if (!pode(papel, "ADMIN")) return json({ erro: "Somente administradores mudam o perfil no Google." }, 403);
+    const { corpo: c, erro: erroC } = await k.lerCorpo(request, 60000);
+    if (erroC) return erroC;
+    const conta = await contaGoogleDe(env, orgId, Number(c.marca_id));
+    if (!conta) return json({ erro: "Conecte o Google deste perfil primeiro." }, 409);
+    const itens = (Array.isArray(c.atributos) ? c.atributos : []).filter(a => /^attributes\/[a-z0-9_]{2,80}$/.test(String(a?.nome || ""))).slice(0, 80);
+    if (!itens.length) return json({ erro: "Nada para mudar." }, 400);
+    const atributos = [];
+    for (const a of itens) {
+      if (a.tipo === "BOOL") { if (a.valor === null || a.valor === undefined || a.valor === "") continue; atributos.push({ name: a.nome, valueType: "BOOL", values: [Boolean(a.valor)] }); }
+      else if (a.tipo === "ENUM") { if (!a.valor) continue; atributos.push({ name: a.nome, valueType: "ENUM", values: [String(a.valor).slice(0, 80)] }); }
+      else if (a.tipo === "URL") {
+        const u = String(a.valor || "").trim();
+        if (u && !/^https:\/\/[^\s]+\.[^\s]+$/.test(u)) return json({ erro: "Os links precisam começar com https://" }, 400);
+        atributos.push({ name: a.nome, valueType: "URL", uriValues: u ? [{ uri: u.slice(0, 500) }] : [] });
+      } else if (a.tipo === "REPEATED_ENUM") {
+        const set = (Array.isArray(a.valor) ? a.valor : []).map(x => String(x).slice(0, 80)).slice(0, 40);
+        const todos = (Array.isArray(a.opcoes) ? a.opcoes : []).map(x => String(x).slice(0, 80)).slice(0, 60);
+        atributos.push({ name: a.nome, valueType: "REPEATED_ENUM", repeatedEnumValue: { setValues: set, unsetValues: todos.filter(x => !set.includes(x)) } });
+      }
+    }
+    if (!atributos.length) return json({ erro: "Nada para mudar." }, 400);
+    try {
+      const token = await tokenDa(env, k, conta);
+      const mascara = atributos.map(a => a.name).join(",");
+      await chamar("PATCH", `${API_INFO}/${conta.local_nome}/attributes?attributeMask=${encodeURIComponent(mascara)}`, token, { name: `${conta.local_nome}/attributes`, attributes: atributos });
+      await k.auditar(env, request, k.sessao, orgId, "MARKETING", `Mudou atributos no Google (${conta.local_titulo}): ${atributos.length}`).catch(() => {});
+      return json({ ok: true, mudou: atributos.length });
+    } catch (e) { return erroJson(e); }
+  }
+  // ----- Botões de ação do perfil (agendar, reservar, pedir online, comprar): links que aparecem na Busca e no Maps.
+  if (resto === "google/links" && metodo === "GET") {
+    const conta = await marcaDe();
+    if (!conta) return json({ conectada: false });
+    try {
+      const token = await tokenDa(env, k, conta);
+      const [lista, tipos] = await Promise.all([
+        chamar("GET", `${API_ACOES}/${conta.local_nome}/placeActionLinks?pageSize=50`, token),
+        chamar("GET", `${API_ACOES}/placeActionTypeMetadata?languageCode=pt-BR&filter=${encodeURIComponent("location=" + conta.local_nome)}&pageSize=50`, token).catch(() => ({}))
+      ]);
+      return json({ conectada: true,
+        links: (lista.placeActionLinks || []).map(l => ({ id: l.name, url: l.uri, tipo: l.placeActionType, editavel: l.isEditable !== false, preferido: Boolean(l.isPreferred), de: l.providerType || "" })),
+        tipos: (tipos.placeActionTypeMetadata || []).map(t => ({ tipo: t.placeActionType, nome: t.displayName || t.placeActionType })) });
+    } catch (e) { return erroJson(e); }
+  }
+  if (resto === "google/links" && metodo === "POST") {
+    if (!pode(papel, "ADMIN")) return json({ erro: "Somente administradores mudam o perfil no Google." }, 403);
+    const c = await corpoDe().catch(e => e);
+    if (c instanceof Error) return json({ erro: c.message }, 400);
+    const conta = await contaGoogleDe(env, orgId, Number(c.marca_id));
+    if (!conta) return json({ erro: "Conecte o Google deste perfil primeiro." }, 409);
+    try {
+      const token = await tokenDa(env, k, conta);
+      if (c.excluir) {
+        const id = String(c.excluir);
+        if (!id.startsWith(conta.local_nome + "/placeActionLinks/") || /[^A-Za-z0-9/_.-]/.test(id)) return json({ erro: "Link inválido." }, 400);
+        await chamar("DELETE", `${API_ACOES}/${id}`, token);
+        await k.auditar(env, request, k.sessao, orgId, "MARKETING", `Tirou botão de ação do Google (${conta.local_titulo})`).catch(() => {});
+        return json({ ok: true });
+      }
+      const url = String(c.url || "").trim(), tipo = String(c.tipo || "");
+      if (!/^https:\/\/[^\s]+\.[^\s]+$/.test(url)) return json({ erro: "O link precisa começar com https://" }, 400);
+      if (!/^[A-Z_]{3,40}$/.test(tipo)) return json({ erro: "Escolha o tipo do botão." }, 400);
+      const r = await chamar("POST", `${API_ACOES}/${conta.local_nome}/placeActionLinks`, token, { uri: url.slice(0, 500), placeActionType: tipo, isPreferred: Boolean(c.preferido) });
+      await k.auditar(env, request, k.sessao, orgId, "MARKETING", `Criou botão de ação no Google (${conta.local_titulo}, ${tipo})`).catch(() => {});
+      return json({ ok: true, id: r.name || null });
     } catch (e) { return erroJson(e); }
   }
   // ----- Pré-análise de qualquer empresa (prospecção): busca pelo nome, escolhe e analisa, com concorrentes e categorias.
