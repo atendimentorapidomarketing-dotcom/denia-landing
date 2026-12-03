@@ -5300,3 +5300,25 @@ test("Post no Google: só vira Publicado quando o Google confirma que está no a
   await cron();
   assert.equal(linha(e).status, "APROVADO"); assert.match(linha(e).google.erro, /desconectado antes de confirmar/);
 });
+
+test("Auditoria: toda mudança fica registrada sozinha, com filtros; o administrador geral vê todas as empresas", async () => {
+  const p = await criarPlataforma();
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const lanc = await p.req("/api/orgs/1/fin/lancamentos", { metodo: "POST", quem: "admin", corpo: { tipo: "ENTRADA", descricao: "Serviço de pintura", valor: "350,00", data: "2026-12-01" } });
+  assert.ok(lanc.r.status < 400, JSON.stringify(lanc.dados));
+  await p.req("/api/orgs/1/fin/lancamentos", { metodo: "POST", quem: "admin", corpo: { tipo: "QUALQUER", descricao: "" } }); // recusado: não entra
+  const aud = (await p.req("/api/orgs/1/auditoria?area=FINANCEIRO", { quem: "admin" })).dados;
+  assert.equal(aud.eventos.length, 1, JSON.stringify(aud.eventos));
+  assert.match(aud.eventos[0].detalhe, /Salvou em fin › lancamentos .*descricao: Serviço de pintura/);
+  assert.match(aud.eventos[0].detalhe, /pelo administrador geral/);
+  assert.ok(aud.pessoas.includes(ADMIN) && aud.areas.includes("FINANCEIRO"));
+  const busca = (await p.req("/api/orgs/1/auditoria?q=pintura", { quem: "admin" })).dados;
+  assert.equal(busca.eventos.length, 1);
+  const todas = (await p.req("/api/admin/auditoria?q=pintura", { quem: "admin" })).dados;
+  assert.equal(todas.eventos[0].org_id, 1);
+  assert.ok(todas.eventos[0].empresa);
+  // Ler não registra nada.
+  const antes = p.env.DB.q("SELECT COUNT(*) n FROM plt_auditoria")[0].n;
+  await p.req("/api/orgs/1/fin/lancamentos", { quem: "admin" });
+  assert.equal(p.env.DB.q("SELECT COUNT(*) n FROM plt_auditoria")[0].n, antes);
+});

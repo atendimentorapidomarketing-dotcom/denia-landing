@@ -1899,18 +1899,56 @@
   // Auditoria
   // ---------------------------------------------------------------------------
 
-  const NOME_ACAO = { CONVERSA: "Conversa", ATENDIMENTO: "Atendimento", TREINAMENTO: "Treinamento", APRENDIZADO: "Aprendizado", IMPORTACAO: "Importação", PAUSA_GERAL: "Pausa geral", GUIA: "Guia de lojas", WHATSAPP: "WhatsApp", CHATBOT: "Chatbot", EQUIPE: "Equipe", INTEGRACAO: "Integração", EMPRESA: "Empresa" };
+  const NOME_ACAO = { CONVERSA: "Conversa", ATENDIMENTO: "Atendimento", TREINAMENTO: "Treinamento", APRENDIZADO: "Aprendizado", IMPORTACAO: "Importação", PAUSA_GERAL: "Pausa geral", GUIA: "Guia de lojas", WHATSAPP: "WhatsApp", CHATBOT: "Chatbot", EQUIPE: "Equipe", INTEGRACAO: "Integração", EMPRESA: "Empresa",
+    IA_WHATSAPP: "IA do WhatsApp", MARKETING: "Marketing e Google", FINANCEIRO: "Financeiro", OS: "Ordens de serviço", ADMINISTRACAO: "Administração", TEMPORADA: "Temporada", ASSISTENTE: "DENIA (assistente)", RELATORIO: "Relatório", PLANO: "Plano", VOZ: "Voz", PAINEL: "Painel", LOGIN: "Entrada", SEGURANCA: "Segurança" };
+  // Auditoria: quem fez o quê, quando e onde — com filtros, "carregar mais" e planilha. O administrador geral vê todas as empresas.
   async function paginaAuditoria(el, _p, vivo) {
-    el.appendChild(cabeca("Auditoria", "Tudo o que foi feito pelo painel nesta empresa: quem fez, o quê e quando."));
+    const geral = Boolean(estado.eu.usuario.super_admin);
+    let todas = false;
+    try { todas = geral && sessionStorage.getItem("denia_aud_todas") === "1"; } catch { /* sem armazenamento */ }
+    el.appendChild(cabeca("Auditoria", "Tudo o que foi feito na plataforma: quem fez, o quê, quando e de onde. Cada mudança é registrada sozinha, inclusive as feitas pela DENIA a pedido de alguém."));
+    const f = { email: h("select", { class: "entrada" }), area: h("select", { class: "entrada" }), de: h("input", { class: "entrada", type: "date" }), ate: h("input", { class: "entrada", type: "date" }), q: h("input", { class: "entrada", placeholder: "Buscar no que foi feito" }) };
+    const empresa = geral ? h("select", { class: "entrada" }, [["esta", `Só ${estado.org ? estado.org.nome : "esta empresa"}`], ["todas", "Todas as empresas"]].map(([v, n]) => h("option", { value: v, selected: (v === "todas") === todas, text: n }))) : null;
     const area = h("div", {}, carregando());
+    let eventos = [], mais = false, preenchido = false;
+    const url = antes => {
+      const q = new URLSearchParams();
+      for (const k of ["email", "area", "de", "ate", "q"]) if (f[k].value) q.set(k, f[k].value);
+      if (antes) q.set("antes", antes);
+      return todas ? `/api/admin/auditoria?${q}` : `/api/orgs/${estado.org.id}/auditoria?${q}`;
+    };
+    function desenhar() {
+      const linhas = eventos.map(x => h("tr", {}, h("td", { text: quando(x.criado_ms) }), todas ? h("td", { text: x.empresa || "—" }) : null, h("td", { text: x.email || "DENIA (automático)" }), h("td", { text: NOME_ACAO[x.acao] || x.acao }), h("td", { text: x.detalhe || "—" }), h("td", { class: "sub", text: x.ip || "" })));
+      area.replaceChildren(eventos.length ? h("div", { class: "tabela-caixa" }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", { text: "Quando" }), todas ? h("th", { text: "Empresa" }) : null, h("th", { text: "Pessoa" }), h("th", { text: "Área" }), h("th", { text: "O que foi feito" }), h("th", { text: "IP" }))),
+        h("tbody", {}, linhas))) : h("div", { class: "cartao vidro" }, vazio("Nada encontrado", "Mude os filtros ou o período.")),
+        mais ? h("div", { class: "acoes", style: "justify-content:center;margin-top:10px" }, botao("Carregar mais", async (_e, b) => { b.disabled = true; await buscar(eventos[eventos.length - 1].id); }, "btn-secundario")) : null);
+    }
+    async function buscar(antes) {
+      if (!antes) area.replaceChildren(carregando());
+      try {
+        const r = await api(url(antes));
+        if (!vivo()) return;
+        eventos = antes ? eventos.concat(r.eventos || []) : (r.eventos || []); mais = Boolean(r.mais);
+        if (!preenchido || !antes) {
+          const manter = (sel, itens, rotulo, nome) => { const v = sel.value; sel.replaceChildren(h("option", { value: "", text: rotulo }), ...itens.map(x => h("option", { value: x, selected: x === v, text: nome ? nome(x) : x }))); };
+          manter(f.email, r.pessoas || [], "Todas as pessoas"); manter(f.area, r.areas || [], "Todas as áreas", x => NOME_ACAO[x] || x); preenchido = true;
+        }
+        desenhar();
+      } catch (e) { if (vivo()) falha(area, e); }
+    }
+    const planilha = () => baixarCsv(`auditoria-${todas ? "todas-as-empresas" : (estado.org ? estado.org.slug || estado.org.id : "")}.csv`,
+      [["Quando", ...(todas ? ["Empresa"] : []), "Pessoa", "Área", "O que foi feito", "IP"], ...eventos.map(x => [new Date(x.criado_ms).toLocaleString(LOCALE), ...(todas ? [x.empresa || ""] : []), x.email || "DENIA (automático)", NOME_ACAO[x.acao] || x.acao, x.detalhe || "", x.ip || ""])]);
+    for (const k of ["email", "area", "de", "ate"]) f[k].addEventListener("change", () => buscar());
+    let atraso; f.q.addEventListener("input", () => { clearTimeout(atraso); atraso = setTimeout(() => buscar(), 400); });
+    if (empresa) empresa.addEventListener("change", () => { todas = empresa.value === "todas"; try { sessionStorage.setItem("denia_aud_todas", todas ? "1" : "0"); } catch { /* sem armazenamento */ } f.email.value = ""; f.area.value = ""; preenchido = false; buscar(); });
+    el.appendChild(h("section", { class: "cartao vidro formulario" },
+      h("div", { class: "linha-form" }, empresa ? campo("Empresa", empresa) : null, campo("Pessoa", f.email), campo("Área", f.area)),
+      h("div", { class: "linha-form" }, campo("De", f.de), campo("Até", f.ate), campo("Buscar", f.q)),
+      h("div", { class: "acoes" }, botao("Baixar planilha", planilha, "btn-secundario"),
+        h("span", { class: "sub", text: "A planilha leva o que está na tela; use “Carregar mais” para incluir registros mais antigos." }))));
     el.appendChild(area);
-    let ev;
-    try { ev = (await org("auditoria")).eventos || []; }
-    catch (e) { if (vivo()) falha(area, e); return; }
-    if (!vivo()) return;
-    area.replaceChildren(ev.length ? h("div", { class: "tabela-caixa" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", { text: "Quando" }), h("th", { text: "Pessoa" }), h("th", { text: "Área" }), h("th", { text: "O que foi feito" }))),
-      h("tbody", {}, ev.map(x => h("tr", {}, h("td", { text: quando(x.criado_ms) }), h("td", { text: x.email || "—" }), h("td", { text: NOME_ACAO[x.acao] || x.acao }), h("td", { text: x.detalhe || "—" })))))) : h("div", { class: "cartao vidro" }, vazio("Nada registrado ainda", "")));
+    await buscar();
   }
 
   // ---------------------------------------------------------------------------
@@ -2066,6 +2104,11 @@
         } catch (e) { aviso(e.message, "erro"); }
       }, "btn-primario"))));
     const lista = estado.eu.organizacoes;
+    el.appendChild(h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 6px", text: "Visão de todas as empresas" }),
+      h("p", { class: "sub", style: "margin:0 0 10px", text: "Você entra em qualquer empresa com acesso total (Abrir painel). Para acompanhar todas juntas:" }),
+      h("div", { class: "acoes" },
+        botao("Auditoria de todas as empresas", () => { try { sessionStorage.setItem("denia_aud_todas", "1"); } catch { /* sem armazenamento */ } location.hash = "#/auditoria"; }, "btn-primario"),
+        botao("Financeiro de todas (faturamento do mês)", () => { location.hash = "#/admin/empresas"; }, "btn-secundario"))));
     el.appendChild(h("div", { class: "tabela-caixa" }, h("table", {},
       h("thead", {}, h("tr", {}, h("th", { text: "Empresa" }), h("th", { text: "IA" }), h("th", { text: "Plano" }), h("th", { text: "Situação" }), h("th", { text: "" }))),
       h("tbody", {}, lista.map(o => h("tr", {},
