@@ -739,7 +739,7 @@ test("Voz ao vivo — chave temporária com ferramentas, pesquisa na internet, e
   assert.deepEqual([r.dados.chave, r.dados.url], ["ek_temporaria", "https://api.openai.com/v1/realtime/calls"], "o navegador recebe só uma chave temporária");
   assert.ok(!JSON.stringify(r.dados).includes("sk-proj"), "a chave de verdade nunca vai para o navegador");
   assert.equal(sessao.audio.input.turn_detection.type, "semantic_vad", "detecta sozinho quando a pessoa terminou de falar");
-  assert.deepEqual(sessao.tools.map(t => t.name), ["criar_semana", "criar_post", "aprovar_posts", "publicar_post", "treinar", "pausar_ia", "google_resumo", "atualizar_google", "responder_avaliacoes", "relatorio_google", "pesquisar_web", "tp_resumo", "tp_precos", "tp_disponibilidade", "tp_config", "tp_estoque", "tp_nota", "tp_cotacao", "tp_mercado", "adm_compromisso", "adm_tarefa", "adm_agenda", "dados_do_painel"]);
+  assert.deepEqual(sessao.tools.map(t => t.name), ["criar_semana", "criar_post", "aprovar_posts", "publicar_post", "treinar", "pausar_ia", "google_resumo", "atualizar_google", "responder_avaliacoes", "relatorio_google", "google_perfil", "google_perfil_mudar", "pesquisar_web", "tp_resumo", "tp_precos", "tp_disponibilidade", "tp_config", "tp_estoque", "tp_nota", "tp_cotacao", "tp_mercado", "adm_compromisso", "adm_tarefa", "adm_agenda", "dados_do_painel"]);
   assert.match(sessao.instructions, /Clínica Sol/);
   assert.match(sessao.instructions, /IA do WhatsApp/);
   assert.doesNotMatch(sessao.instructions, /REUNIÃO POR VÍDEO/, "a voz comum não vira reunião");

@@ -1733,6 +1733,11 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .gx-periodos { display: flex; flex-wrap: wrap; gap: 6px; }
 .gx-chip { padding: 7px 14px; border-radius: 999px; border: 1px solid var(--borda-forte); background: var(--superficie); color: inherit; font: 600 13px/1 Inter, system-ui, sans-serif; cursor: pointer; }
 .gx-chip.ativo { background: var(--gx-1); border-color: var(--gx-1); color: #fff; }
+.gx-chip .btn-link { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.gx-opcoes { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; margin-top: 12px; }
+.gx-datas { display: flex; flex-wrap: wrap; gap: 10px; }
+.gx-sel { display: grid; gap: 4px; font-size: 12px; color: var(--texto-2); }
+.gx-sel select, .gx-sel input { padding: 7px 10px; border-radius: 10px; border: 1px solid var(--borda-forte); background: var(--superficie); color: var(--texto); font: 500 13px/1.2 Inter, system-ui, sans-serif; }
 .gx-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; }
 .gx-kpi { position: relative; display: grid; gap: 3px; padding: 14px 14px 10px; border-radius: 16px; border: 1px solid var(--borda); overflow: hidden; }
 .gx-kpi-nome { font-size: 13px; color: var(--texto-2); }

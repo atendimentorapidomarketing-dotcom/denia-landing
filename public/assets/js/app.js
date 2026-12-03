@@ -7417,16 +7417,25 @@ Botão só com texto = resposta.` })),
       ["Mensagens", l => val(l, "mensagens"), "Conversas iniciadas pelo perfil."],
       ["Reservas", l => val(l, "reservas"), "Reservas feitas pelo Google."]
     ].filter(([nome, f]) => !["Mensagens", "Reservas"].includes(nome) || soma(linhas, f) > 0);
-    const PERIODOS = [[7, "7 dias"], [30, "30 dias"], [90, "90 dias"], [180, "6 meses"], [365, "12 meses"]];
-    let dias = 30;
-    try { dias = Number(localStorage.getItem("denia_gx_periodo")) || 30; } catch { /* sem armazenamento */ }
+    // Período livre: atalhos, mês/ano corrente, tudo o que o Google guarda (18 meses) ou datas escolhidas.
+    const PERIODOS = [["7", "7 dias"], ["28", "28 dias"], ["30", "30 dias"], ["90", "90 dias"], ["180", "6 meses"], ["365", "12 meses"], ["tudo", "18 meses (tudo)"], ["mes", "Este mês"], ["mes_ant", "Mês passado"], ["ano", "Este ano"], ["pers", "Escolher datas"]];
+    const COMPS = [["anterior", "Período anterior"], ["ano", "Mesmo período do ano passado"], ["nada", "Sem comparação"]];
+    const AGRS = [["auto", "Automático"], ["dia", "Dia"], ["semana", "Semana"], ["mes", "Mês"]];
+    const ler = (k, padrao, ok) => { try { const v = localStorage.getItem(k); return v && ok(v) ? v : padrao; } catch { return padrao; } };
+    const gravar = (k, v) => { try { localStorage.setItem(k, v); } catch { /* sem armazenamento */ } };
+    let per = ler("denia_gx_periodo", "30", v => PERIODOS.some(x => x[0] === v));
+    let comp = ler("denia_gx_comp", "anterior", v => COMPS.some(x => x[0] === v));
+    let agr = ler("denia_gx_agr", "auto", v => AGRS.some(x => x[0] === v));
+    const primeiraData = linhas[0][0], ultimaData = linhas[linhas.length - 1][0];
+    let de = ler("denia_gx_de", primeiraData, v => /^\d{4}-\d{2}-\d{2}$/.test(v)), ate = ler("denia_gx_ate", ultimaData, v => /^\d{4}-\d{2}-\d{2}$/.test(v));
     const chips = h("div", { class: "gx-periodos" });
+    const opcoes = h("div", { class: "gx-opcoes" });
     const corpo = h("div", { class: "gx-exec-corpo" });
     caixa.append(h("section", { class: "cartao vidro gx-exec-topo" },
       h("div", { class: "gx-exec-cab" },
         h("div", {}, h("h3", { style: "margin:0", text: "Painel do perfil" }),
-          h("p", { class: "sub", style: "margin:4px 0 0", text: `Números oficiais do Google até ${dataCurtaFin(linhas[linhas.length - 1][0])}. O Google publica com alguns dias de atraso.` })),
-        chips)), corpo);
+          h("p", { class: "sub", style: "margin:4px 0 0", text: `Números oficiais do Google de ${dataCurtaFin(primeiraData)} a ${dataCurtaFin(ultimaData)}. O Google guarda só os últimos 18 meses e publica com alguns dias de atraso.` })),
+        chips), opcoes), corpo);
     const varTxt = v => `${v >= 0 ? "▲" : "▼"} ${nf1.format(Math.abs(Math.round(v * 10) / 10))}%`;
     function mini(valores) {
       const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
@@ -7438,57 +7447,86 @@ Botão só com texto = resposta.` })),
       }
       return svg;
     }
+    // Índice da primeira linha com data >= d (as linhas vêm dia a dia, em ordem).
+    const idx = d => { const i = linhas.findIndex(l => l[0] >= d); return i < 0 ? linhas.length : i; };
+    const ateI = d => { let i = linhas.length - 1; while (i >= 0 && linhas[i][0] > d) i--; return i; };
+    const mesAntes = m => { const [y, mm] = m.split("-").map(Number); return mm === 1 ? `${y - 1}-12` : `${y}-${String(mm - 1).padStart(2, "0")}`; };
+    function faixa() {
+      const n = linhas.length;
+      if (per === "tudo") return [0, n - 1];
+      if (per === "mes") return [idx(ultimaData.slice(0, 7) + "-01"), n - 1];
+      if (per === "mes_ant") { const m = mesAntes(ultimaData.slice(0, 7)); return [idx(m + "-01"), idx(ultimaData.slice(0, 7) + "-01") - 1]; }
+      if (per === "ano") return [idx(ultimaData.slice(0, 4) + "-01-01"), n - 1];
+      if (per === "pers") { const x = de <= ate ? [de, ate] : [ate, de]; return [idx(x[0]), ateI(x[1])]; }
+      const d = Math.min(Number(per) || 30, n); return [n - d, n - 1];
+    }
+    const sel = (lista, atual, rotulo, mudar) => h("label", { class: "gx-sel" }, h("span", { text: rotulo }),
+      h("select", { onchange: e => mudar(e.target.value) }, lista.map(([v, n]) => h("option", { value: v, selected: v === atual, text: n }))));
     function desenhar() {
-      chips.replaceChildren(...PERIODOS.map(([nd, rot]) => h("button", { type: "button", class: "gx-chip" + (nd === dias ? " ativo" : ""), "aria-pressed": nd === dias ? "true" : "false",
-        onclick: () => { dias = nd; try { localStorage.setItem("denia_gx_periodo", String(nd)); } catch { /* sem armazenamento */ } desenhar(); } }, rot)));
-      const n = Math.min(dias, linhas.length);
-      const modo = n <= 31 ? "dia" : "semana";
-      const atual = linhas.slice(-n), anterior = linhas.length >= 2 * n ? linhas.slice(-2 * n, -n) : null;
-      const iAno = linhas.length - 364 - n; // mesmo período do ano anterior (364 dias: mesmo dia da semana)
-      const ano = iAno >= 0 ? linhas.slice(iAno, iAno + n) : null;
+      chips.replaceChildren(...PERIODOS.map(([k, rot]) => h("button", { type: "button", class: "gx-chip" + (k === per ? " ativo" : ""), "aria-pressed": k === per ? "true" : "false",
+        onclick: () => { per = k; gravar("denia_gx_periodo", k); desenhar(); } }, rot)));
+      const data = (valor, mudar) => h("input", { type: "date", value: valor, min: primeiraData, max: ultimaData, onchange: e => { if (e.target.value) { mudar(e.target.value); desenhar(); } } });
+      opcoes.replaceChildren(
+        per === "pers" ? h("div", { class: "gx-datas" }, h("label", { class: "gx-sel" }, h("span", { text: "De" }), data(de, v => { de = v; gravar("denia_gx_de", v); })),
+          h("label", { class: "gx-sel" }, h("span", { text: "Até" }), data(ate, v => { ate = v; gravar("denia_gx_ate", v); }))) : "",
+        sel(COMPS, comp, "Comparar com", v => { comp = v; gravar("denia_gx_comp", v); desenhar(); }),
+        sel(AGRS, agr, "Agrupar por", v => { agr = v; gravar("denia_gx_agr", v); desenhar(); }));
+      const [i0, i1] = faixa();
+      const atual = linhas.slice(i0, Math.max(i0, i1 + 1));
+      if (!atual.length) { corpo.replaceChildren(h("p", { class: "sub", text: "Não há números do Google nesse período. Escolha datas dentro dos últimos 18 meses." })); return; }
+      const n = atual.length;
+      const modo = agr !== "auto" ? agr : n <= 31 ? "dia" : n <= 190 ? "semana" : "mes";
+      const anterior = comp === "anterior" && i0 >= n ? linhas.slice(i0 - n, i0) : null;
+      const iAno = i0 - 364; // mesmo período do ano anterior (364 dias: mesmo dia da semana)
+      const ano = comp !== "nada" && iAno >= 0 ? linhas.slice(iAno, iAno + n) : null;
+      const base = comp === "ano" ? ano : anterior; // a comparação principal dos cartões
+      const nomeBase = comp === "ano" ? "ano passado" : "antes";
+      const nomeP = `${dataCurtaFin(atual[0][0])} a ${dataCurtaFin(atual[n - 1][0])} (${n} ${n === 1 ? "dia" : "dias"})`;
       function agrupar(fatia, f, rotulosDe) {
         const g = new Map();
         // Semanas contadas a partir do fim: a última é sempre completa; uma semana incompleta no começo sai do gráfico.
         fatia.forEach((l, i) => {
-          const d = l[0], k = modo === "dia" ? i : Math.floor((fatia.length - 1 - i) / 7);
+          const d = l[0], k = modo === "dia" ? i : modo === "mes" ? d.slice(0, 7) : Math.floor((fatia.length - 1 - i) / 7);
           if (!g.has(k)) g.set(k, { ini: d, fim: d, valor: 0, n: 0 });
           const o = g.get(k); o.fim = d; o.valor += f(l); o.n++;
         });
-        const lista = [...g.values()].filter(o => modo === "dia" || o.n === 7).map(o => ({ rotulo: modo === "dia" ? dataCompleta(o.ini) : modo === "mes" ? nomeMesUi(o.ini.slice(0, 7)) : `${dataCurta(o.ini)} – ${dataCurta(o.fim)}`, curto: modo === "mes" ? mesCurtoG(o.ini.slice(0, 7)) : dataCurta(o.ini), valor: o.valor }));
+        const lista = [...g.values()].filter(o => modo !== "semana" || o.n === 7).map(o => ({ rotulo: modo === "dia" ? dataCompleta(o.ini) : modo === "mes" ? nomeMesUi(o.ini.slice(0, 7)) : `${dataCurta(o.ini)} – ${dataCurta(o.fim)}`, curto: modo === "mes" ? mesCurtoG(o.ini.slice(0, 7)) : dataCurta(o.ini), valor: o.valor }));
         return rotulosDe ? lista.map((p, i) => ({ ...p, curto: rotulosDe[i] ? rotulosDe[i].curto : p.curto })) : lista;
       }
       const cartoes = METRICAS_P.map(([nome, f, ajuda]) => {
-        const a = soma(atual, f), b = anterior ? soma(anterior, f) : null, c = ano ? soma(ano, f) : null;
+        const a = soma(atual, f), b = base ? soma(base, f) : null, c = comp === "anterior" && ano ? soma(ano, f) : null;
         const v = b ? (a / b - 1) * 100 : null, vy = c ? (a / c - 1) * 100 : null;
         return h("div", { class: "gx-kpi vidro", title: ajuda },
           h("span", { class: "gx-kpi-nome", text: nome }),
           h("strong", { text: numero(a) }),
           v != null && a === b ? h("span", { class: "gx-kpi-var", text: "= sem mudança" })
             : v != null ? h("span", { class: "gx-kpi-var " + (v >= 0 ? "sobe" : "desce"), text: `${varTxt(v)} · ${a - b >= 0 ? "+" : "−"}${numero(Math.abs(a - b))}` })
-            : h("span", { class: "gx-kpi-var", text: b === 0 && a > 0 ? "novo no período" : "sem período anterior" }),
-          h("small", { text: [b != null ? `antes: ${numero(b)}` : "", vy != null ? `ano passado: ${varTxt(vy)}` : ""].filter(Boolean).join(" · ") }),
+            : h("span", { class: "gx-kpi-var", text: comp === "nada" ? "" : b === 0 && a > 0 ? "novo no período" : comp === "ano" ? "sem dados do ano passado" : "sem período anterior" }),
+          h("small", { text: [b != null ? `${nomeBase}: ${numero(b)}` : "", vy != null ? `ano passado: ${varTxt(vy)}` : ""].filter(Boolean).join(" · ") }),
           mini(agrupar(atual, f).map(x => x.valor)));
       });
       const tA = soma(atual, imp) ? soma(atual, acoes) / soma(atual, imp) * 100 : 0;
-      const tB = anterior && soma(anterior, imp) ? soma(anterior, acoes) / soma(anterior, imp) * 100 : null;
+      const tB = base && soma(base, imp) ? soma(base, acoes) / soma(base, imp) * 100 : null;
       cartoes.push(h("div", { class: "gx-kpi vidro", title: "Calculada pela DENIA: ações (ligar, rota, site, mensagens, reservas) ÷ visualizações. Não é a conversão comercial do Google." },
         h("span", { class: "gx-kpi-nome", text: "Taxa de interação" }), h("strong", { text: `${nf1.format(Math.round(tA * 10) / 10)}%` }),
         tB != null ? h("span", { class: "gx-kpi-var " + (tA >= tB ? "sobe" : "desce"), text: `${tA >= tB ? "▲" : "▼"} ${nf1.format(Math.abs(Math.round((tA - tB) * 10) / 10))} p.p.` }) : h("span", { class: "gx-kpi-var", text: "" }),
         h("small", { text: "métrica calculada pela DENIA" }), mini(agrupar(atual, l => imp(l) ? acoes(l) / imp(l) * 100 : 0).map(x => x.valor))));
-      const nomeP = PERIODOS.find(p => p[0] === dias)[1];
-      const compA = agrupar(atual, imp), compB = anterior ? agrupar(anterior, imp, compA) : null;
+      const compA = agrupar(atual, imp), compB = base && base.length === n ? agrupar(base, imp, compA) : null;
+      const porQue = modo === "semana" ? ", por semana" : modo === "mes" ? ", por mês" : ", dia a dia";
       const blocosP = [
         h("div", { class: "gx-kpis" }, cartoes),
         h("div", { class: "grade grade-2" },
-          cartao("Visualizações: Pesquisa × Maps", `Últimos ${nomeP}${modo === "semana" ? ", por semana" : ", dia a dia"}. A altura total é o número de visualizações.`,
+          cartao("Visualizações: Pesquisa × Maps", `${nomeP}${porQue}. A altura total é o número de visualizações.`,
             G.series({ series: [{ nome: "Google Maps", pontos: agrupar(atual, maps) }, { nome: "Pesquisa do Google", pontos: agrupar(atual, pesq) }], empilhar: true, area: true })),
           cartao("De onde vieram as visualizações", "Pesquisa e Maps, no celular e no computador.",
             G.rosca({ fatias: [["Maps no celular", "maps_celular"], ["Pesquisa no celular", "pesquisa_celular"], ["Maps no computador", "maps_computador"], ["Pesquisa no computador", "pesquisa_computador"]].map(([nome, c]) => ({ nome, valor: soma(atual, l => val(l, c)) })) }))),
         cartao("Ações no perfil", "Cliques para ligar, pedidos de rota e cliques no site, na mesma escala.",
           G.series({ series: [{ nome: "Cliques para ligar", pontos: agrupar(atual, l => val(l, "ligacoes")) }, { nome: "Pedidos de rota", pontos: agrupar(atual, l => val(l, "rotas")) }, { nome: "Cliques no site", pontos: agrupar(atual, l => val(l, "cliques_site")) }] }))
       ];
-      if (compB && compB.length === compA.length) blocosP.push(cartao("Este período × período anterior", `Visualizações dos últimos ${nomeP} (linha cheia) e dos ${nomeP} antes deles (tracejada).`,
-        G.series({ series: [{ nome: "Este período", pontos: compA }, { nome: "Período anterior", tracejado: true, pontos: compB }] })));
+      const rotB = comp === "ano" ? "Mesmo período do ano passado" : "Período anterior";
+      if (compB && compB.length === compA.length) blocosP.push(cartao(`Este período × ${rotB.toLowerCase()}`, `Visualizações de ${nomeP} (linha cheia) e de ${dataCurtaFin(base[0][0])} a ${dataCurtaFin(base[n - 1][0])} (tracejada)${porQue}.`,
+        G.series({ series: [{ nome: "Este período", pontos: compA }, { nome: rotB, tracejado: true, pontos: compB }] })));
+      else if (comp !== "nada") blocosP.push(h("p", { class: "sub", text: comp === "ano" ? "Sem comparação com o ano passado: o Google só guarda 18 meses e esse período ficaria fora." : "Sem comparação com o período anterior: ele ficaria antes dos 18 meses que o Google guarda." }));
       corpo.replaceChildren(...blocosP);
     }
     desenhar();
@@ -7574,7 +7612,7 @@ Botão só com texto = resposta.` })),
       const proxMes = (m, k) => { const [a, mm] = m.split("-").map(Number), d0 = new Date(Date.UTC(a, mm - 1 + k, 1)); return d0.toISOString().slice(0, 7); };
       const baseProj = completos.length ? completos[completos.length - 1].mes : ult.mes;
       const projecao = tend.projecao.length && !parcial ? tend.projecao.map((v, k) => ({ rotulo: `${nomeMesUi(proxMes(baseProj, k + 1))} (estimativa)`, curto: mesCurtoG(proxMes(baseProj, k + 1)), valor: v })) : [];
-      blocos.push(cartao("Visualizações por mês (18 meses)", `De ${dataCurtaFin(des.de)} a ${dataCurtaFin(des.ate)}.${parcial ? " O último mês ainda está em andamento." : projecao.length ? " A parte tracejada é uma estimativa pelo ritmo atual, não garantia." : ""}`,
+      blocos.push(cartao("Visualizações por mês", `De ${dataCurtaFin(des.de)} a ${dataCurtaFin(des.ate)}: tudo o que o Google guarda (18 meses).${parcial ? " O último mês ainda está em andamento." : projecao.length ? " A parte tracejada é uma estimativa pelo ritmo atual, não garantia." : ""}`,
         G.series({ series: [{ nome: "Visualizações", pontos: serie("visualizacoes"), projecao }], area: true })));
     } else blocos.push(cartao("Desempenho", "", h("p", { class: "nota nota-alerta", text: d.erro_desempenho ? `O Google não devolveu os números agora: ${d.erro_desempenho}` : "Sem números de desempenho ainda." })));
     const av = d.avaliacoes;
@@ -7655,7 +7693,7 @@ Botão só com texto = resposta.` })),
       ["Fotos e vídeo", "Logo, capa, fachada, equipe, trabalhos feitos. No mínimo 10 fotos e uma nova por semana.", "fotos"],
       ["Avaliações", "Peça avaliação depois de cada atendimento (cartões com QR code em Pedir avaliações) e responda todas — a DENIA sugere e publica a resposta.", "avaliacoes"],
       ["Posts toda semana", "Novidades, ofertas e trabalhos feitos. A DENIA cria e publica.", "posts"],
-      ["Acompanhar", "Gráficos (18 meses), Mapa de posição (agende toda semana), Buscas no Google e o relatório em PDF todo mês.", ""]
+      ["Acompanhar", "Gráficos, Mapa de posição (agende toda semana), Buscas no Google e o relatório em PDF todo mês.", ""]
     ];
     trocar(area, h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Como montar o perfil no Google Maps (e deixá-lo no topo)" }),
       h("p", { class: "sub", text: ch ? `Situação real deste perfil ao lado de cada passo (checagem: nota ${ch.nota ?? ch.checagem?.nota ?? "—"}/100).` : "Conecte o perfil para ver a situação de cada passo." }),
@@ -7775,6 +7813,32 @@ Botão só com texto = resposta.` })),
     const cDesc = h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Descrição" }), h("p", { class: "dica", text: "É o texto que aparece no perfil. Conta o que a empresa faz, onde e para quem. O Google não aceita link, telefone nem preço aqui." }), desc, cont, porQue,
       adm ? h("div", { class: "acoes" }, botao("Escrever com a IA", async (_e, b) => { b.disabled = true; b.textContent = "Escrevendo…"; try { const r = await mk("google/descricao-ia", { metodo: "POST", corpo: { marca_id: marca.id, atual: desc.value, categoria: p.categoria } }); desc.value = r.descricao; contar(); porQue.textContent = r.por_que ? "Por que ficou melhor: " + r.por_que : ""; aviso("Pronto. Confira o texto e clique em Salvar no Google.", "ok"); } catch (e) { aviso(e.message, "erro"); } b.disabled = false; b.textContent = "Escrever com a IA"; }, "btn-secundario"),
         botao("Salvar no Google", (_e, b) => salvarG({ descricao: desc.value }, b, "Descrição atualizada no Google. Pode levar alguns minutos para aparecer."), "btn-primario")) : null);
+    // Categorias: a principal e até 9 adicionais, sempre da lista oficial do Google.
+    let principalC = { id: p.categoria_id || "", nome: p.categoria || "" }, extrasC = (p.categorias_extras || []).map(x => ({ ...x }));
+    const listaC = h("div", { class: "gx-periodos", style: "margin:10px 0" });
+    const achadosC = h("div", { class: "gx-periodos", style: "margin-top:8px" });
+    const buscaC = h("input", { class: "entrada", placeholder: "Ex.: marcenaria, cozinha planejada, dentista…", disabled: !adm });
+    const desenharC = () => listaC.replaceChildren(
+      h("span", { class: "gx-chip ativo", title: "Categoria principal", text: "★ " + (principalC.nome || "sem categoria principal") }),
+      ...extrasC.map(c => h("span", { class: "gx-chip" }, c.nome, adm ? h("button", { type: "button", class: "btn-link", style: "margin-left:6px", title: "Tirar", "aria-label": "Tirar " + c.nome, onclick: () => { extrasC = extrasC.filter(x => x.id !== c.id); desenharC(); } }, "×") : null)));
+    desenharC();
+    const procurarC = async (_e, b) => {
+      if (buscaC.value.trim().length < 2) return aviso("Escreva o nome da categoria.", "erro");
+      b.disabled = true;
+      try {
+        const r = await mk(`google/categorias?marca=${marca.id}&busca=${encodeURIComponent(buscaC.value.trim())}`);
+        achadosC.replaceChildren(...(r.categorias || []).map(c => h("span", { class: "gx-chip" }, c.nome,
+          h("button", { type: "button", class: "btn-link", style: "margin-left:6px", onclick: () => { if (c.id !== principalC.id && !extrasC.some(x => x.id === c.id)) { if (extrasC.length >= 9) return aviso("O Google aceita até 9 categorias adicionais.", "erro"); extrasC.push(c); desenharC(); } } }, "+ adicional"),
+          h("button", { type: "button", class: "btn-link", style: "margin-left:6px", onclick: () => { principalC = c; extrasC = extrasC.filter(x => x.id !== c.id); desenharC(); } }, "★ principal"))));
+        if (!(r.categorias || []).length) achadosC.replaceChildren(h("p", { class: "sub", text: "Nenhuma categoria do Google com esse nome. Tente outra palavra." }));
+      } catch (e) { aviso(e.message, "erro"); } finally { b.disabled = false; }
+    };
+    const cCat = h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Categorias" }),
+      h("p", { class: "dica", text: "A categoria principal é o que mais pesa para aparecer nas buscas. As adicionais (até 9) cobrem os outros serviços. Só valem as categorias da lista do Google." }),
+      listaC,
+      adm ? h("div", { class: "linha-form" }, campo("Procurar categoria do Google", buscaC)) : null,
+      adm ? h("div", { class: "acoes" }, botao("Procurar", procurarC), botao("Salvar categorias no Google", (_e, b) => salvarG({ categoria_principal: principalC.id, categorias_extras: extrasC.map(x => x.id) }, b, "Categorias atualizadas no Google. Ele pode revisar antes de mostrar."), "btn-primario")) : null,
+      achadosC);
     // Contato
     const tel = h("input", { class: "entrada", value: p.telefone, readOnly: !adm, placeholder: "(21) 99999-9999" }), site = h("input", { class: "entrada", value: p.site, readOnly: !adm, placeholder: "https://" });
     const cCont = h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Telefone e site" }), h("div", { class: "linha-form" }, campo("Telefone principal", tel), campo("Site (ou link do WhatsApp/Instagram)", site)),
@@ -7883,7 +7947,7 @@ Botão só com texto = resposta.` })),
         adm ? botao("Apagar do Google", async (_e, b) => { if (!confirm("Apagar esta foto do perfil no Google? Não dá para desfazer.")) return; b.disabled = true; try { await mk("google/foto/excluir", { metodo: "POST", corpo: { marca_id: marca.id, id: x.id } }); b.closest("figure").remove(); aviso("Foto apagada do Google.", "ok"); } catch (e) { aviso(e.message, "erro"); b.disabled = false; } }, "btn-secundario btn-pequeno") : null)) : [h("p", { class: "sub", text: "Nenhuma foto no perfil ainda." })]));
     }).catch(e => trocar(gradeF, h("p", { class: "nota nota-alerta", text: e.message })));
     trocar(area, h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0", text: p.titulo }), h("p", { class: "sub", style: "margin:4px 0 0", text: `${p.categoria || "Sem categoria"}${p.cidade ? " · " + p.cidade : ""} · as mudanças vão direto para o Google e ficam registradas na Auditoria.` }),
-      p.maps ? h("div", { class: "acoes", style: "margin-top:10px" }, h("a", { class: "btn btn-secundario btn-pequeno", href: p.maps, target: "_blank", rel: "noopener" }, "Ver no Google Maps")) : null), cDesc, cCont, cHor, cFer, cServ, cAtrib, cLinks, cFotos,
+      p.maps ? h("div", { class: "acoes", style: "margin-top:10px" }, h("a", { class: "btn btn-secundario btn-pequeno", href: p.maps, target: "_blank", rel: "noopener" }, "Ver no Google Maps")) : null), cCat, cDesc, cCont, cHor, cFer, cServ, cAtrib, cLinks, cFotos,
       adm ? null : h("p", { class: "nota", text: "Somente administradores mudam o perfil no Google." }));
   }
 

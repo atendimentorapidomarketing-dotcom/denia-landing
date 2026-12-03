@@ -1620,9 +1620,107 @@ function marcaPorNome(marcasOrg, nome, obrigatoria = true) {
 const ACOES_TP = ["tp_resumo", "tp_precos", "tp_config", "tp_disponibilidade", "tp_estoque", "tp_nota", "tp_cotacao", "tp_mercado"];
 // Administração: compromissos e tarefas (a DENIA anota na agenda quando a pessoa pede, por voz ou por escrito).
 const ACOES_ADM = ["adm_compromisso", "adm_tarefa", "adm_agenda"];
-const TIPOS_ACAO = ["criar_semana", "criar_post", "aprovar_posts", "publicar_post", "treinar", "pausar_ia", "google_resumo", "atualizar_google", "responder_avaliacoes", "relatorio_google", ...ACOES_TP, ...ACOES_ADM];
-const ACOES_GOOGLE = ["google_resumo", "atualizar_google", "responder_avaliacoes", "relatorio_google"];
+const ACOES_GOOGLE = ["google_resumo", "atualizar_google", "responder_avaliacoes", "relatorio_google", "google_perfil", "google_perfil_mudar"];
+const TIPOS_ACAO = ["criar_semana", "criar_post", "aprovar_posts", "publicar_post", "treinar", "pausar_ia", ...ACOES_GOOGLE, ...ACOES_TP, ...ACOES_ADM];
 // Deixa a ação pronta para a tela executar: marca resolvida, campos conferidos.
+// ----- Perfil do Google pela voz/texto: categorias, descrição, telefone, site, horários, feriados e serviços.
+const DIAS_GBP = { segunda: "MONDAY", terca: "TUESDAY", quarta: "WEDNESDAY", quinta: "THURSDAY", sexta: "FRIDAY", sabado: "SATURDAY", domingo: "SUNDAY" };
+const NOME_DIA_GBP = { MONDAY: "segunda", TUESDAY: "terça", WEDNESDAY: "quarta", THURSDAY: "quinta", FRIDAY: "sexta", SATURDAY: "sábado", SUNDAY: "domingo" };
+const diaGbp = v => { const d = semAcento(v).replace(/-feira$/, "").replace(/\s+feira$/, ""); return DIAS_GBP[d] || (Object.values(DIAS_GBP).includes(String(v).toUpperCase()) ? String(v).toUpperCase() : ""); };
+const horaGbp = v => /^\d{1,2}:\d{2}$/.test(String(v || "")) ? String(v).padStart(5, "0") : "";
+const hhmm = t => t ? `${String(t.hours || 0).padStart(2, "0")}:${String(t.minutes || 0).padStart(2, "0")}` : "00:00";
+export function limparMudancaPerfil(a, txt) {
+  const lista = (v, n) => (Array.isArray(v) ? v : v ? [v] : []).map(x => txt(x, 100)).filter(Boolean).slice(0, n);
+  const o = { confirmado: a.confirmado === true };
+  if (a.categoria_principal) o.categoria_principal = txt(a.categoria_principal, 100);
+  o.adicionar_categorias = lista(a.adicionar_categorias, 9);
+  o.remover_categorias = lista(a.remover_categorias, 9);
+  for (const c of ["descricao", "telefone", "site"]) if (typeof a[c] === "string") o[c] = txt(a[c], c === "descricao" ? 800 : 200);
+  if (Array.isArray(a.horarios)) o.horarios = a.horarios.slice(0, 21).map(x => ({ dia: diaGbp(x?.dia), abre: horaGbp(x?.abre), fecha: horaGbp(x?.fecha), fechado: x?.fechado === true })).filter(x => x.dia && (x.fechado || (x.abre && x.fecha)));
+  if (Array.isArray(a.feriados)) o.feriados = a.feriados.slice(0, 30).map(x => ({ data: /^\d{4}-\d{2}-\d{2}$/.test(String(x?.data || "")) ? x.data : "", abre: horaGbp(x?.abre), fecha: horaGbp(x?.fecha), fechado: x?.fechado === true })).filter(x => x.data && (x.fechado || (x.abre && x.fecha)));
+  if (Array.isArray(a.servicos_adicionar)) o.servicos_adicionar = a.servicos_adicionar.slice(0, 20).map(x => typeof x === "string" ? { nome: txt(x, 140), descricao: "" } : { nome: txt(x?.nome, 140), descricao: txt(x?.descricao, 300) }).filter(x => x.nome);
+  return o;
+}
+const horariosEmTexto = periods => {
+  const por = {};
+  for (const x of periods || []) (por[x.openDay] ||= []).push(`${hhmm(x.openTime)}–${hhmm(x.closeTime)}`);
+  return Object.keys(NOME_DIA_GBP).map(d => `${NOME_DIA_GBP[d]} ${por[d] ? por[d].join(" e ") : "fechado"}`).join("; ");
+};
+// Lê o perfil (google_perfil) ou prepara/aplica a mudança (google_perfil_mudar). Sem confirmado=true só mostra o que vai mudar.
+export async function perfilGooglePorVoz(a, marca, contexto) {
+  const tipo = a.tipo;
+  const falhou = r => r.status >= 400 ? (r.dados?.erro || "Não foi possível fazer agora.") : "";
+  const lido = await contexto.mk("GET", `google/perfil?marca=${marca.id}`);
+  if (falhou(lido)) return { tipo, ok: false, resumo: falhou(lido) };
+  if (!lido.dados?.conectada) return { tipo, ok: false, resumo: `O Google de ${marca.nome} ainda não está conectado (Contas conectadas → Conectar Google).` };
+  const pf = lido.dados.perfil;
+  if (tipo === "google_perfil") {
+    return { tipo, ok: true, abrir: "#/google/editar", resumo: [
+      `Perfil de ${pf.titulo} no Google.`,
+      `Categoria principal: ${pf.categoria || "nenhuma"}. Adicionais: ${(pf.categorias_extras || []).map(x => x.nome).join(", ") || "nenhuma"} (${(pf.categorias_extras || []).length} de 9).`,
+      `Descrição: ${pf.descricao ? pf.descricao.slice(0, 400) : "vazia"}.`,
+      `Telefone: ${pf.telefone || "nenhum"}. Site: ${pf.site || "nenhum"}.`,
+      `Horário: ${horariosEmTexto(pf.horarios)}.`,
+      pf.servicos?.length ? `Serviços: ${pf.servicos.map(x => x.nome).slice(0, 25).join(", ")}.` : "Nenhum serviço cadastrado."
+    ].join("\n") };
+  }
+  const corpo = { marca_id: marca.id }, mudancas = [], problemas = [];
+  // Categorias: o nome falado vira a categoria oficial do Google.
+  const achar = async nome => {
+    const r = await contexto.mk("GET", `google/categorias?marca=${marca.id}&busca=${encodeURIComponent(nome)}`);
+    if (falhou(r)) { problemas.push(falhou(r)); return null; }
+    const cats = r.dados.categorias || [];
+    const c = cats.find(x => semAcento(x.nome) === semAcento(nome)) || cats[0];
+    if (!c) problemas.push(`não achei "${nome}" na lista de categorias do Google`);
+    return c || null;
+  };
+  const extrasAntes = (pf.categorias_extras || []).map(x => x.id);
+  let principal = pf.categoria_id, extras = [...extrasAntes];
+  if (a.categoria_principal) {
+    const c = await achar(a.categoria_principal);
+    if (c && c.id !== principal) { principal = c.id; mudancas.push(`categoria principal: ${pf.categoria || "nenhuma"} → ${c.nome}`); }
+  }
+  for (const nome of a.adicionar_categorias || []) {
+    const c = await achar(nome);
+    if (c && c.id !== principal && !extras.includes(c.id)) { extras.push(c.id); mudancas.push(`acrescentar a categoria ${c.nome}`); }
+  }
+  for (const nome of a.remover_categorias || []) {
+    const c = (pf.categorias_extras || []).find(x => semAcento(x.nome) === semAcento(nome)) || (pf.categorias_extras || []).find(x => semAcento(x.nome).includes(semAcento(nome)));
+    if (c && extras.includes(c.id)) { extras = extras.filter(x => x !== c.id); mudancas.push(`tirar a categoria ${c.nome}`); }
+    else problemas.push(`"${nome}" não está nas categorias adicionais`);
+  }
+  extras = extras.filter(x => x !== principal);
+  if (extras.length > 9) problemas.push(`ficariam ${extras.length} categorias adicionais; o Google aceita 9`);
+  if (principal !== pf.categoria_id || extras.join() !== extrasAntes.join()) { corpo.categoria_principal = principal; corpo.categorias_extras = extras; }
+  if (typeof a.descricao === "string" && a.descricao.trim() !== pf.descricao) { corpo.descricao = a.descricao.trim(); mudancas.push(`descrição nova (${corpo.descricao.length} letras): "${corpo.descricao.slice(0, 220)}${corpo.descricao.length > 220 ? "…" : ""}"`); }
+  if (typeof a.telefone === "string" && a.telefone.trim() !== pf.telefone) { corpo.telefone = a.telefone.trim(); mudancas.push(`telefone: ${pf.telefone || "nenhum"} → ${corpo.telefone || "nenhum"}`); }
+  if (typeof a.site === "string" && a.site.trim() !== pf.site) { corpo.site = a.site.trim(); mudancas.push(`site: ${pf.site || "nenhum"} → ${corpo.site || "nenhum"}`); }
+  if (a.horarios?.length) {
+    // Só os dias citados mudam; os outros continuam como estão.
+    const dias = new Set(a.horarios.map(x => x.dia));
+    const ficam = (pf.horarios || []).filter(x => !dias.has(x.openDay)).map(x => ({ dia: x.openDay, abre: hhmm(x.openTime), fecha: hhmm(x.closeTime) }));
+    corpo.horarios = [...ficam, ...a.horarios.filter(x => !x.fechado).map(x => ({ dia: x.dia, abre: x.abre, fecha: x.fecha }))];
+    mudancas.push("horário: " + [...dias].map(d => { const h = a.horarios.filter(x => x.dia === d && !x.fechado); return `${NOME_DIA_GBP[d]} ${h.length ? h.map(x => `${x.abre}–${x.fecha}`).join(" e ") : "fechado"}`; }).join("; "));
+  }
+  if (a.feriados?.length) {
+    const dataDe = d => d ? `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}` : "";
+    const novas = new Set(a.feriados.map(x => x.data));
+    const ficam = (pf.feriados || []).filter(x => !novas.has(dataDe(x.startDate))).map(x => x.closed ? { data: dataDe(x.startDate), fechado: true } : { data: dataDe(x.startDate), abre: hhmm(x.openTime), fecha: hhmm(x.closeTime) });
+    corpo.feriados = [...ficam, ...a.feriados];
+    mudancas.push("horário especial: " + a.feriados.map(x => `${x.data.split("-").reverse().join("/")} ${x.fechado ? "fechado" : `${x.abre}–${x.fecha}`}`).join("; "));
+  }
+  if (a.servicos_adicionar?.length) {
+    const livres = (pf.servicos || []).filter(x => x.livre).map(x => ({ nome: x.nome, descricao: x.descricao }));
+    const novos = a.servicos_adicionar.filter(x => !livres.some(l => semAcento(l.nome) === semAcento(x.nome)));
+    if (novos.length) { corpo.servicos = [...livres, ...novos]; mudancas.push(`acrescentar serviços: ${novos.map(x => x.nome).join(", ")}`); }
+  }
+  const aviso = problemas.length ? ` Atenção: ${problemas.join("; ")}.` : "";
+  if (!mudancas.length) return { tipo, ok: !problemas.length, resumo: `Nada para mudar no Google de ${marca.nome}.${aviso}` };
+  if (!a.confirmado) return { tipo, ok: true, precisa_confirmar: true, abrir: "#/google/editar", resumo: `Para confirmar — vou mudar no Google de ${marca.nome}: ${mudancas.join("; ")}.${aviso} Posso aplicar?` };
+  const r = await contexto.mk("POST", "google/perfil", corpo);
+  if (falhou(r)) return { tipo, ok: false, resumo: falhou(r) };
+  return { tipo, ok: true, abrir: "#/google/editar", resumo: `Feito no Google de ${marca.nome}: ${mudancas.join("; ")}. O Google pode levar alguns minutos (às vezes dias, se ele revisar) para mostrar.${aviso}` };
+}
 function prepararAcao(a, marcasOrg, txt) {
   const tipo = String(a?.tipo || "");
   if (!TIPOS_ACAO.includes(tipo)) throw new Error("Ação desconhecida.");
@@ -1647,6 +1745,7 @@ function prepararAcao(a, marcasOrg, txt) {
   if (tipo === "pausar_ia") p.pausar = a.pausar !== false;
   if (ACOES_GOOGLE.includes(tipo)) { const m = marcaPorNome(marcasOrg, a.marca); Object.assign(p, { marca: m.nome, marca_id: m.id }); }
   if (tipo === "responder_avaliacoes") p.publicar = a.publicar === true;
+  if (tipo === "google_perfil_mudar") Object.assign(p, limparMudancaPerfil(a, txt));
   if (ACOES_TP.includes(tipo)) Object.assign(p, Object.fromEntries(Object.entries(a || {}).filter(([k2]) => k2 !== "tipo").map(([k2, v]) => [k2, typeof v === "string" ? txt(v, 1500) : v])));
   return p;
 }
@@ -1813,6 +1912,7 @@ async function executarAcao(a, { marcasOrg, contexto, txt }) {
   }
   if (ACOES_GOOGLE.includes(tipo)) {
     const marca = acharMarca(a.marca);
+    if (tipo === "google_perfil" || tipo === "google_perfil_mudar") return perfilGooglePorVoz(tipo === "google_perfil_mudar" ? { ...limparMudancaPerfil(a, txt), tipo } : { tipo }, marca, contexto);
     if (tipo === "atualizar_google") {
       const r = await contexto.mk("POST", "google/sincronizar", { marca_id: marca.id });
       if (falhou(r)) return { tipo, ok: false, resumo: falhou(r) };
@@ -1915,6 +2015,8 @@ Você também EXECUTA ações quando a pessoa pede claramente. Ações disponív
 - {"tipo":"atualizar_google","marca":"nome"} — busca agora as avaliações e o desempenho no Google.
 - {"tipo":"responder_avaliacoes","marca":"nome","publicar":false} — escreve uma resposta específica para cada avaliação sem resposta. publicar=true só quando a pessoa pedir claramente para publicar; as avaliações graves ou que podem violar as regras do Google nunca são publicadas sozinhas — avise quais precisam de uma pessoa e o motivo.
 - {"tipo":"relatorio_google","marca":"nome"} — gera agora o relatório de especialista da marca (o que melhorou, o que precisa de atenção, buscas e plano da semana).
+- {"tipo":"google_perfil","marca":"nome"} — lê o perfil no Google: categorias (principal e adicionais), descrição, telefone, site, horários e serviços.
+- {"tipo":"google_perfil_mudar","marca":"nome","categoria_principal":"nome da categoria","adicionar_categorias":["..."],"remover_categorias":["..."],"descricao":"texto completo (até 750 letras, sem link nem telefone)","telefone":"...","site":"https://...","horarios":[{"dia":"sabado","abre":"08:00","fecha":"12:00"},{"dia":"domingo","fechado":true}],"feriados":[{"data":"AAAA-MM-DD","fechado":true}],"servicos_adicionar":[{"nome":"...","descricao":"..."}],"confirmado":false} — muda o perfil no Google (perfil ADMIN ou OWNER). Inclua só os campos pedidos; nos horários, só os dias que mudam. Primeiro mande SEM confirmado: a DENIA mostra exatamente o que vai mudar e pergunta. Só mande de novo com "confirmado":true depois que a pessoa disser que sim.
 AGENDA E TAREFAS DA EMPRESA (datas AAAA-MM-DD calculadas a partir da data de hoje; hora HH:MM):
 - {"tipo":"adm_compromisso","titulo":"Vistoria do AVCB","data":"AAAA-MM-DD","hora":"HH:MM","local":"opcional"} — anota um compromisso na agenda.
 - {"tipo":"adm_tarefa","titulo":"Pedir orçamento da pintura","data":"AAAA-MM-DD (prazo, opcional)"} — anota uma tarefa.
@@ -1962,7 +2064,7 @@ Use os DADOS DO PAINEL para responder sobre conversas do WhatsApp, atendimentos,
 ${ESPECIALISTA_DIGITAL}
 ${ESPECIALISTA_TEMPORADA}
 Para assuntos de fora (notícias, concorrentes, tendências, preços de mercado, qualquer dúvida do mundo), use a ferramenta pesquisar_web e conte o resultado de forma curta, citando de onde veio.
-Agenda: para marcar compromisso use adm_compromisso (calcule a data a partir de hoje), para tarefa adm_tarefa e para "o que tenho hoje/amanhã" adm_agenda. Quando a pessoa pedir claramente uma ação, use a ferramenta certa (criar_semana, criar_post, aprovar_posts, publicar_post, treinar, pausar_ia, google_resumo, atualizar_google, responder_avaliacoes, relatorio_google). Para perguntas sobre o Google de uma marca (avaliações, nota, ligações, buscas, posição), use google_resumo antes de responder. Antes, diga numa frase curta o que vai fazer ("Vou abrir o treinamento e acrescentar isso"); a pessoa vê você fazendo na tela e pode pausar ou parar. Quando a ferramenta devolver o resultado, conte em uma frase. Se faltar algo essencial (por exemplo qual marca, havendo mais de uma), pergunte antes.
+Agenda: para marcar compromisso use adm_compromisso (calcule a data a partir de hoje), para tarefa adm_tarefa e para "o que tenho hoje/amanhã" adm_agenda. Quando a pessoa pedir claramente uma ação, use a ferramenta certa (criar_semana, criar_post, aprovar_posts, publicar_post, treinar, pausar_ia, google_resumo, atualizar_google, responder_avaliacoes, relatorio_google). Para perguntas sobre o Google de uma marca (avaliações, nota, ligações, buscas, posição), use google_resumo antes de responder. Para ver ou mudar o perfil no Google (categorias, descrição, telefone, site, horários, feriados, serviços) use google_perfil e google_perfil_mudar: chame google_perfil_mudar primeiro sem confirmado, leia em voz o que vai mudar e só chame de novo com confirmado=true quando a pessoa disser que sim. Antes, diga numa frase curta o que vai fazer ("Vou abrir o treinamento e acrescentar isso"); a pessoa vê você fazendo na tela e pode pausar ou parar. Quando a ferramenta devolver o resultado, conte em uma frase. Se faltar algo essencial (por exemplo qual marca, havendo mais de uma), pergunte antes.
 Locação por temporada: para preços, disponibilidade, estoque, melhorias, cotação e mercado use as ferramentas tp_*. Datas em AAAA-MM-DD (se a pessoa disser "próximo fim de semana", calcule a partir da data de hoje). Antes de mudar preço ou fechar datas, confirme o imóvel e o período em uma frase.
 Treinamento: prefira acrescentar; substituir só se pedirem para trocar tudo daquele campo (aí o texto é o campo inteiro já reescrito). Escreva o texto do treinamento como instrução clara para a IA que atende os clientes no WhatsApp.
 Publicar: com a marca conectada (Contas conectadas → Conectar Instagram e Facebook), os posts aprovados saem sozinhos no horário marcado e publicar_post publica na hora. Sem conexão, o post fica aprovado. No Google Meu Negócio é igual: com a marca conectada (Contas conectadas → Conectar Google) os posts saem no perfil e as respostas às avaliações são publicadas direto no Google. Diga isso com honestidade.
@@ -1983,6 +2085,14 @@ ${contexto.dados}`);
         { type: "function", name: "atualizar_google", description: "Busca agora as avaliações e o desempenho no Google de uma marca.", parameters: { type: "object", properties: { marca }, required: ["marca"] } },
         { type: "function", name: "responder_avaliacoes", description: "Escreve uma resposta específica para cada avaliação sem resposta. publicar=true só se a pessoa pedir claramente; as graves ou que podem violar as regras do Google nunca são publicadas sozinhas.", parameters: { type: "object", properties: { marca, publicar: { type: "boolean" } }, required: ["marca"] } },
         { type: "function", name: "relatorio_google", description: "Gera agora o relatório de especialista da marca (Google Meu Negócio e redes).", parameters: { type: "object", properties: { marca }, required: ["marca"] } },
+        { type: "function", name: "google_perfil", description: "Lê o perfil da marca no Google: categorias (principal e adicionais), descrição, telefone, site, horários e serviços.", parameters: { type: "object", properties: { marca }, required: ["marca"] } },
+        { type: "function", name: "google_perfil_mudar", description: "Muda o perfil da marca no Google. Inclua só o que a pessoa pediu. Sem confirmado=true nada é aplicado: devolve o que vai mudar para você confirmar com a pessoa.", parameters: { type: "object", properties: { marca,
+          categoria_principal: { type: "string", description: "Nome da nova categoria principal (em português)" }, adicionar_categorias: { type: "array", items: { type: "string" } }, remover_categorias: { type: "array", items: { type: "string" } },
+          descricao: { type: "string", description: "Descrição completa, até 750 letras, sem link nem telefone" }, telefone: { type: "string" }, site: { type: "string" },
+          horarios: { type: "array", description: "Só os dias que mudam", items: { type: "object", properties: { dia: { type: "string", enum: ["segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo"] }, abre: { type: "string", description: "HH:MM" }, fecha: { type: "string", description: "HH:MM" }, fechado: { type: "boolean" } }, required: ["dia"] } },
+          feriados: { type: "array", items: { type: "object", properties: { data: dataP, abre: { type: "string" }, fecha: { type: "string" }, fechado: { type: "boolean" } }, required: ["data"] } },
+          servicos_adicionar: { type: "array", items: { type: "object", properties: { nome: { type: "string" }, descricao: { type: "string" } }, required: ["nome"] } },
+          confirmado: { type: "boolean", description: "true só depois que a pessoa confirmou o resumo" } }, required: ["marca"] } },
         { type: "function", name: "pesquisar_web", description: "Pesquisa na internet, ao vivo, e devolve um resumo com as fontes.", parameters: { type: "object", properties: { pergunta: { type: "string" } }, required: ["pergunta"] } },
         { type: "function", name: "tp_resumo", description: "Locação por temporada: ocupação, receita, próximas entradas, estoque acabando (de um imóvel ou de todos).", parameters: { type: "object", properties: { imovel: imovelP } } },
         { type: "function", name: "tp_precos", description: "Muda a diária e/ou o mínimo de noites de um período de um imóvel (vai para Airbnb/Booking/Vrbo conectados). voltar_ao_base volta ao preço normal.", parameters: { type: "object", properties: { imovel: imovelP, de: dataP, ate: dataP, preco: { type: "number" }, minimo: { type: "integer" }, voltar_ao_base: { type: "boolean" } }, required: ["imovel", "de", "ate"] } },
