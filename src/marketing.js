@@ -535,7 +535,7 @@ export async function analisarAvaliacoesPendentes(env, orgId, limite = 10, k = n
   }
   // No automático, também saem as que já estavam lidas e esperando (por exemplo, chegaram antes de ligar o automático).
   if (k && modo !== "DESLIGADO") {
-    const esperando = (await env.DB.prepare("SELECT * FROM plt_mk_avaliacoes WHERE org_id=? AND status='PENDENTE' AND analise IS NOT NULL AND google_id IS NOT NULL AND resposta_sugerida IS NOT NULL AND TRIM(resposta_sugerida)<>'' ORDER BY id LIMIT 10").bind(orgId).all().catch(() => null))?.results || [];
+    const esperando = (await env.DB.prepare("SELECT * FROM plt_mk_avaliacoes WHERE org_id=? AND status='PENDENTE' AND analise IS NOT NULL AND google_id IS NOT NULL AND resposta_sugerida IS NOT NULL AND TRIM(resposta_sugerida)<>'' ORDER BY id DESC LIMIT 40").bind(orgId).all().catch(() => null))?.results || [];
     for (const a of esperando) {
       let analise = null; try { analise = JSON.parse(a.analise); } catch { analise = null; }
       if (!podeResponderSozinha(modo, a, analise)) continue;

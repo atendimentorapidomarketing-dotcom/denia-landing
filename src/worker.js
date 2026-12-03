@@ -44,7 +44,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.79.0";
+const VERSAO = "3.80.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -886,7 +886,7 @@ async function responsaveisDa(env, orgId) {
   if (!emails.length && emailValido(String(env.PLATFORM_ADMIN_EMAIL || ""))) emails.push(String(env.PLATFORM_ADMIN_EMAIL).trim());
   return emails;
 }
-async function cuidarDasAvaliacoes(env, k) {
+async function cuidarDasAvaliacoes(env, k, { soResponder = false } = {}) {
   // Empresas com avaliação nova para ler, ou com o automático ligado e avaliação esperando resposta.
   const orgs = (await env.DB.prepare(`SELECT DISTINCT a.org_id FROM plt_mk_avaliacoes a LEFT JOIN plt_mk_config c ON c.org_id=a.org_id
     WHERE a.status='PENDENTE' AND (a.analise IS NULL OR (COALESCE(c.avaliacoes_auto,'DESLIGADO')<>'DESLIGADO' AND a.google_id IS NOT NULL)) LIMIT 5`).all().catch(() => null))?.results || [];
@@ -900,6 +900,7 @@ async function cuidarDasAvaliacoes(env, k) {
       `\n\nA resposta sugerida já está pronta em Google Meu Negócio → Avaliações${base ? ": " + base + "/app#/google/avaliacoes" : ""}. Nada foi publicado sem você.`;
     for (const para of await responsaveisDa(env, org_id)) await enviarEmail(env, para, "DENIA — avaliação do Google precisa de você", texto);
   }
+  if (soResponder) return; // rodada rápida: só ler e responder; avisos e relatórios ficam para a rodada completa
   // Avaliação ruim (3 estrelas ou menos) que chegou agora: avisa a equipe na hora, no Telegram da empresa (ou por
   // e-mail) — com ou sem IA, e nunca sobre as antigas trazidas ao conectar o perfil.
   const desde = new Date(agora(env) - 3 * 86400000).toISOString().slice(0, 10);
@@ -1827,6 +1828,18 @@ export default {
   // A cada 5 minutos: publica no Instagram, Facebook e Google os posts aprovados cujo horário chegou;
   // de hora em hora, traz as avaliações e o desempenho dos perfis do Google.
   async scheduled(_evento, env, ctx) {
+    // Rodada rápida (a cada minuto, entre as completas de 5 minutos): avaliações novas do Google das empresas
+    // com resposta automática ligada, para a resposta sair cerca de 2 minutos depois que o cliente posta.
+    if (_evento?.cron === "* * * * *") {
+      const rapida = (async () => {
+        await garantirSchema(env);
+        const k = kitBase(env);
+        await sincronizarGooglePendentes(env, k, { soRapidas: true }).catch(e => console.error("google rápido", e?.message));
+        await cuidarDasAvaliacoes(env, k, { soResponder: true }).catch(e => console.error("avaliações rápido", e?.message));
+      })().catch(e => console.error("cron rápido", e?.message)).finally(() => descarregarUso(env));
+      if (ctx && ctx.waitUntil) ctx.waitUntil(rapida); else await rapida;
+      return;
+    }
     const tarefa = (async () => {
       await garantirSchema(env);
       const k = kitBase(env);

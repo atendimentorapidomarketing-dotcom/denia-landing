@@ -946,12 +946,12 @@ export async function sincronizarConta(env, k, conta, { forcarDesempenho = true,
 
 // Cron: a cada 10 minutos traz as avaliações novas (a cada 2 minutos quando a empresa deixou a DENIA responder
 // sozinha, para a resposta sair logo depois que o cliente posta); o desempenho, a cada 6 horas.
-export async function sincronizarGooglePendentes(env, k) {
+export async function sincronizarGooglePendentes(env, k, { soRapidas = false } = {}) {
   if (!googleConfigurada(env)) return { sincronizadas: 0 };
   await garantir(env);
   const agoraMs = k.agora(env);
   const naDenia = "(SELECT COUNT(*) FROM plt_mk_avaliacoes a WHERE a.org_id=g.org_id AND a.marca_id=g.marca_id AND a.google_id IS NOT NULL AND a.removida_ms IS NULL) AS na_denia";
-  const contas = (await env.DB.prepare(`SELECT g.*, ${naDenia} FROM plt_mk_google g LEFT JOIN plt_mk_config cfg ON cfg.org_id=g.org_id
+  const contas = (await env.DB.prepare(`SELECT g.*, ${naDenia}, COALESCE(cfg.avaliacoes_auto,'DESLIGADO')<>'DESLIGADO' AS auto_ligado FROM plt_mk_google g LEFT JOIN plt_mk_config cfg ON cfg.org_id=g.org_id
     WHERE g.sincronizado_ms IS NULL OR g.sincronizado_ms < ? OR (COALESCE(cfg.avaliacoes_auto,'DESLIGADO')<>'DESLIGADO' AND g.sincronizado_ms < ?)
     ORDER BY g.sincronizado_ms LIMIT 8`).bind(agoraMs - SINCRONIZAR_A_CADA_MS, agoraMs - SINCRONIZAR_RAPIDO_MS).all()
     // Sem a configuração do marketing ainda (banco novo): segue no ritmo normal.
@@ -962,7 +962,8 @@ export async function sincronizarGooglePendentes(env, k) {
     // em partes, uma conta por rodada. Nas outras rodadas (e sempre na volta rápida de 2 minutos), só as novas.
     const lenta = !c.sincronizado_ms || c.sincronizado_ms < agoraMs - SINCRONIZAR_A_CADA_MS;
     const faltam = c.sync_token || c.total_google == null || Number(c.na_denia) < Number(c.total_google) || !c.completo_ms || c.completo_ms < agoraMs - 86400000;
-    const completa = lenta && faltam && completas === 0;
+    if (soRapidas && !c.auto_ligado) continue;
+    const completa = !soRapidas && lenta && faltam && completas === 0;
     if (completa) completas++;
     try { await sincronizarConta(env, k, c, { forcarDesempenho: false, completa, continuar: Boolean(completa && c.sync_token) }); n++; }
     catch (e) {
