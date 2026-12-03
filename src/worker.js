@@ -44,7 +44,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.80.0";
+const VERSAO = "3.80.1";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -888,8 +888,11 @@ async function responsaveisDa(env, orgId) {
 }
 async function cuidarDasAvaliacoes(env, k, { soResponder = false } = {}) {
   // Empresas com avaliação nova para ler, ou com o automático ligado e avaliação esperando resposta.
-  const orgs = (await env.DB.prepare(`SELECT DISTINCT a.org_id FROM plt_mk_avaliacoes a LEFT JOIN plt_mk_config c ON c.org_id=a.org_id
-    WHERE a.status='PENDENTE' AND (a.analise IS NULL OR (COALESCE(c.avaliacoes_auto,'DESLIGADO')<>'DESLIGADO' AND a.google_id IS NOT NULL)) LIMIT 5`).all().catch(() => null))?.results || [];
+  // As empresas com avaliação ainda não lida vêm primeiro (a mais nova na frente); antes, um LIMIT sem ordem
+  // podia deixar sempre de fora a empresa que acabou de receber uma avaliação.
+  const orgs = (await env.DB.prepare(`SELECT a.org_id, MAX(CASE WHEN a.analise IS NULL THEN a.id ELSE 0 END) nova, MAX(a.id) ultima FROM plt_mk_avaliacoes a LEFT JOIN plt_mk_config c ON c.org_id=a.org_id
+    WHERE a.status='PENDENTE' AND (a.analise IS NULL OR (COALESCE(c.avaliacoes_auto,'DESLIGADO')<>'DESLIGADO' AND a.google_id IS NOT NULL))
+    GROUP BY a.org_id ORDER BY nova DESC, ultima DESC LIMIT 10`).all().catch(() => null))?.results || [];
   const base = String((await env.DB.prepare("SELECT valor FROM plt_meta WHERE chave='base_url'").first().catch(() => null))?.valor || "").replace(/\/+$/, "");
   for (const { org_id } of orgs) {
     const envIA = await comIA(env, org_id);
