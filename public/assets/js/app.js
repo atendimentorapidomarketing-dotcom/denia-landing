@@ -10730,7 +10730,7 @@ Botão só com texto = resposta.` })),
       dc.onmessage = e => { try { eventoAoVivo(JSON.parse(e.data)); } catch { /* evento desconhecido */ } };
       dc.onopen = () => {
         // A DENIA começa cumprimentando, como numa ligação.
-        enviarAoVivo({ type: "response.create", response: { instructions: aoVivo.video ? `Você acabou de entrar na reunião por vídeo com ${((estado.eu && estado.eu.usuario && estado.eu.usuario.nome) || "a pessoa").split(" ")[0]}. Cumprimente pelo primeiro nome, de acordo com a hora do dia, e em seguida dê um briefing executivo de no máximo 20 segundos: os 2 ou 3 pontos mais importantes da conta agora (o que precisa de atenção, uma boa notícia e uma oportunidade), com números reais dos DADOS DO PAINEL. Termine perguntando por onde a pessoa quer começar.` : "Cumprimente em uma frase curta e pergunte como pode ajudar." } });
+        enviarAoVivo({ type: "response.create", response: { instructions: aoVivo.video ? "Você acabou de entrar na reunião por vídeo. Você não sabe quem está do outro lado: cumprimente de acordo com a hora do dia, sem dizer nenhum nome, apresente-se em poucas palavras e pergunte com quem está falando. Depois que a pessoa responder, dê um briefing executivo de no máximo 20 segundos: os 2 ou 3 pontos mais importantes da conta agora (o que precisa de atenção, uma boa notícia e uma oportunidade), com números reais dos DADOS DO PAINEL, e pergunte por onde ela quer começar." : "Cumprimente em uma frase curta e pergunte como pode ajudar." } });
         if (aoVivo.video) setTimeout(() => reuniao.enviarQuadro(false), 400);
       };
       pc.onconnectionstatechange = () => { if (["failed", "closed", "disconnected"].includes(pc.connectionState) && aoVivo.ativo) { mostrarMsg("erro", "A conversa ao vivo caiu. Toque no microfone para voltar."); pararAoVivo(); } };
@@ -11290,101 +11290,6 @@ Botão só com texto = resposta.` })),
   </g>
 </svg>`;
 
-  function rostoDenia() {
-    const caixa = h("div", { class: "rosto-denia" });
-    caixa.innerHTML = ROSTO_DENIA;
-    const q = s => caixa.querySelector(s), qa = s => caixa.querySelectorAll(s);
-    const cabeca = q(".rd-cabeca"), cabeloTras = q(".rd-cabelo-tras"), corpo = q(".rd-corpo"), sobE = q(".rd-sob-e"), sobD = q(".rd-sob-d"), irises = qa(".rd-iris");
-    const palpebras = qa(".rd-palpebra"), inferiores = qa(".rd-palpebra-inf"), covinhas = [q(".rd-covinha-e"), q(".rd-covinha-d")];
-    const abertura = qa(".rd-boca-abertura"), sup = q(".rd-labio-sup"), inf = q(".rd-labio-inf"), dentes = q(".rd-dentes"), lingua = q(".rd-lingua"), brilho = q(".rd-brilho");
-    const r = { nivel: 0, alvoNivel: 0, agudo: 0, grave: 0, sorriso: 0.35, alvoSorriso: 0.35, olhar: [0, 0], alvoOlhar: [0, 0], piscarAte: 0, proximaPiscada: performance.now() + 2200,
-      proximoOlhar: 0, modo: "parada", analisador: null, dados: null, freq: null, quadro: 0, ativo: true, aceno: 0, proximoAceno: 0, sobe: 0, alvoSobe: 0, alegria: 0 };
-    // Boca: abre (a), estica (e/i), arredonda (o/u) e sorri. Lábios com volume, arco do cupido e brilho.
-    function boca(abre, estica, redondo, sorri) {
-      const cx = 200, y = 318, a = Math.max(0, abre) * 26;
-      const w = 31 * (1 + estica * 0.16 - redondo * 0.3 + sorri * 0.08);
-      const canto = y + 1 - sorri * 6 - a * 0.12;
-      const arco = y - 7 + redondo * 2;
-      const supD = `M${cx - w} ${canto}C${cx - w * 0.7} ${arco - 2} ${cx - w * 0.32} ${arco - 3} ${cx - 3} ${arco + 1}Q${cx} ${arco + 2} ${cx + 3} ${arco + 1}C${cx + w * 0.32} ${arco - 3} ${cx + w * 0.7} ${arco - 2} ${cx + w} ${canto}C${cx + w * 0.55} ${y + 1 - a * 0.12 + redondo * 2} ${cx - w * 0.55} ${y + 1 - a * 0.12 + redondo * 2} ${cx - w} ${canto}Z`;
-      const baseInf = y + 2 + a, fundo = y + 14 + a * 1.04 + redondo * 2;
-      const infD = `M${cx - w} ${canto}C${cx - w * 0.6} ${baseInf - 1 - sorri * 2} ${cx + w * 0.6} ${baseInf - 1 - sorri * 2} ${cx + w} ${canto}C${cx + w * 0.7} ${fundo - 2} ${cx + w * 0.3} ${fundo + 1} ${cx} ${fundo + 1}C${cx - w * 0.3} ${fundo + 1} ${cx - w * 0.7} ${fundo - 2} ${cx - w} ${canto}Z`;
-      const abD = `M${cx - w * 0.9} ${canto}C${cx - w * 0.5} ${y - 1 - a * 0.1} ${cx + w * 0.5} ${y - 1 - a * 0.1} ${cx + w * 0.9} ${canto}C${cx + w * 0.55} ${baseInf + 2} ${cx - w * 0.55} ${baseInf + 2} ${cx - w * 0.9} ${canto}Z`;
-      sup.setAttribute("d", supD); inf.setAttribute("d", infD); abertura.forEach(p => p.setAttribute("d", abD));
-      dentes.setAttribute("x", String(cx - w * 0.78)); dentes.setAttribute("width", String(w * 1.56)); dentes.setAttribute("y", String(y - 4 - a * 0.05 + sorri));
-      lingua.setAttribute("cy", String(y + 8 + a * 0.85)); lingua.setAttribute("ry", String(3 + a * 0.22));
-      brilho.setAttribute("cy", String(fundo - 6)); brilho.setAttribute("rx", String(w * 0.25));
-      covinhas.forEach(c => c.setAttribute("opacity", String(Math.max(0, sorri - 0.45) * 1.3)));
-    }
-    function passo(agora) {
-      if (!r.ativo) return;
-      if (caixa.isConnected) r.visto = true; else if (r.visto) { r.ativo = false; return; } // saiu da tela: para de animar
-      if (r.analisador) {
-        r.analisador.getByteTimeDomainData(r.dados);
-        let soma = 0; for (let i = 0; i < r.dados.length; i++) { const v = (r.dados[i] - 128) / 128; soma += v * v; }
-        const rms = Math.sqrt(soma / r.dados.length);
-        r.alvoNivel = Math.min(1, Math.max(0, (rms - 0.01) * 7));
-        r.analisador.getByteFrequencyData(r.freq);
-        let baixo = 0, medio = 0, alto = 0;
-        for (let i = 2; i < 10; i++) baixo += r.freq[i]; for (let i = 10; i < 28; i++) medio += r.freq[i]; for (let i = 28; i < 90; i++) alto += r.freq[i];
-        const tot = baixo + medio + alto + 1;
-        r.agudo += ((alto / tot) * 2.2 - r.agudo) * 0.25;   // e, i, s: boca esticada
-        r.grave += ((baixo / tot) * 1.6 - r.grave) * 0.25;  // o, u: boca redonda
-      } else r.alvoNivel = 0;
-      r.nivel += (r.alvoNivel - r.nivel) * (r.alvoNivel > r.nivel ? 0.6 : 0.3);
-      // Sorriso: escutando, sorri de leve; falando, o sorriso acompanha a energia da voz; momentos de alegria.
-      r.alvoSorriso = r.modo === "ouvindo" ? 0.5 : r.modo === "pensando" ? 0.25 : r.modo === "falando" ? 0.35 + r.nivel * 0.2 : 0.4;
-      if (agora < r.alegria) r.alvoSorriso = 0.95;
-      r.sorriso += (r.alvoSorriso - r.sorriso) * 0.05;
-      const fala = r.nivel > 0.04;
-      boca(r.nivel * (1 - Math.min(0.4, r.agudo * 0.25)), fala ? Math.min(1, r.agudo) : 0, fala ? Math.min(1, Math.max(0, r.grave - 0.5)) : 0, r.sorriso);
-      // Piscar (às vezes duas vezes) e olhos que "sorriem" junto (pálpebra de baixo sobe).
-      if (agora > r.proximaPiscada) { r.piscarAte = agora + 160; r.proximaPiscada = agora + (Math.random() < 0.18 ? 280 : 2200 + Math.random() * 4200); }
-      const fechado = agora < r.piscarAte ? 1 - Math.abs((r.piscarAte - agora) / 80 - 1) : 0;
-      const desce = fechado * 34 + (r.modo === "pensando" ? 2 : 0);
-      palpebras.forEach(p => p.setAttribute("transform", `translate(0 ${desce.toFixed(2)})`));
-      inferiores.forEach(p => p.setAttribute("transform", `translate(0 ${(-r.sorriso * 5 - fechado * 4).toFixed(2)})`));
-      // Olhar: ouvindo, nos olhos da pessoa; pensando, para cima e de lado; falando, movimentos curtos.
-      if (agora > r.proximoOlhar) {
-        r.proximoOlhar = agora + 700 + Math.random() * 2400;
-        r.alvoOlhar = r.modo === "ouvindo" ? [Math.random() * 1.6 - 0.8, Math.random() * 0.8 - 0.4] : r.modo === "pensando" ? [(Math.random() < 0.5 ? -1 : 1) * (3 + Math.random() * 2), -3.5] : [Math.random() * 5 - 2.5, Math.random() * 2.4 - 1.2];
-      }
-      r.olhar[0] += (r.alvoOlhar[0] - r.olhar[0]) * 0.22; r.olhar[1] += (r.alvoOlhar[1] - r.olhar[1]) * 0.22;
-      irises.forEach(i => i.setAttribute("transform", `translate(${r.olhar[0].toFixed(2)} ${r.olhar[1].toFixed(2)})`));
-      // Cabeça: respiração, inclinação ao ouvir, acenos curtos de "entendi", balanço natural ao falar.
-      const t = agora / 1000;
-      if (r.modo === "ouvindo" && agora > r.proximoAceno) { r.aceno = agora; r.proximoAceno = agora + 2500 + Math.random() * 3000; }
-      const aceno = agora - r.aceno < 600 ? Math.sin((agora - r.aceno) / 600 * Math.PI * 2) * 3 : 0;
-      const inclina = Math.sin(t * 0.6) * 1.4 + (r.modo === "ouvindo" ? 2.6 : r.modo === "pensando" ? -1.5 : 0) + r.nivel * Math.sin(t * 4.1) * 1.8;
-      r.alvoSobe = Math.sin(t * 1.3) * 1.5 - r.nivel * 2.2 + aceno;
-      r.sobe += (r.alvoSobe - r.sobe) * 0.3;
-      const giro = Math.sin(t * 0.37) * 2 + (r.modo === "falando" ? Math.sin(t * 1.7) * 1.5 : 0);
-      cabeca.setAttribute("transform", `translate(${giro.toFixed(2)} ${r.sobe.toFixed(2)}) rotate(${inclina.toFixed(2)} 200 330)`);
-      cabeloTras.setAttribute("transform", `translate(${(giro * 0.8).toFixed(2)} ${(r.sobe * 0.8).toFixed(2)}) rotate(${(inclina * 0.8).toFixed(2)} 200 330)`);
-      corpo.setAttribute("transform", `translate(0 ${(Math.sin(t * 1.3) * 1).toFixed(2)})`);
-      const ergue = r.nivel * 5 + (r.modo === "ouvindo" ? 2.5 : 0) + (agora < r.alegria ? 3 : 0);
-      sobE.setAttribute("transform", `translate(0 ${(-ergue - (r.modo === "pensando" ? 3 : 0)).toFixed(2)})`);
-      sobD.setAttribute("transform", `translate(0 ${(-ergue + (r.modo === "pensando" ? 1 : 0)).toFixed(2)})`);
-      r.quadro = requestAnimationFrame(passo);
-    }
-    r.quadro = requestAnimationFrame(passo);
-    return {
-      el: caixa,
-      ouvir(fluxo) {
-        try {
-          const ac = reuniao.audioCtx || (reuniao.audioCtx = new (window.AudioContext || window.webkitAudioContext)());
-          if (ac.state === "suspended") ac.resume();
-          const fonte = ac.createMediaStreamSource(fluxo);
-          const an = ac.createAnalyser(); an.fftSize = 512; an.smoothingTimeConstant = 0.3;
-          fonte.connect(an);
-          r.analisador = an; r.dados = new Uint8Array(an.fftSize); r.freq = new Uint8Array(an.frequencyBinCount);
-        } catch { /* sem análise de áudio: o rosto continua vivo, só sem a boca acompanhar */ }
-      },
-      soltar() { r.analisador = null; },
-      modo(m) { r.modo = m; r.proximoOlhar = 0; },
-      alegrar(ms = 2200) { r.alegria = performance.now() + ms; },
-      parar() { r.ativo = false; cancelAnimationFrame(r.quadro); }
-    };
-  }
 
   // Rosto da DENIA na reunião: a ilustração oficial (escritório ao fundo), com a boca abrindo no ritmo da voz e
   // o leve movimento de quem está numa chamada. Mesma interface do rosto desenhado (ouvir, modo, alegrar, parar).
@@ -11557,6 +11462,7 @@ Botão só com texto = resposta.` })),
       modo(m) { if (m !== r.modo) { r.proxOlhar = 0; if (Math.random() < 0.6) r.proxPisca = performance.now() + 120; } r.modo = m; },
       alegrar(ms = 2200) { r.alegria = performance.now() + ms; },
       // Para testes: simula a fala sem áudio.
+      falando() { return r.nivel > 0.04; },
       simular(nivel) { r.alvoFixo = nivel; },
       piscar() { r.proxPisca = 0; },
       parar() { r.ativo = false; cancelAnimationFrame(r.quadro); }
@@ -11565,7 +11471,7 @@ Botão só com texto = resposta.` })),
   }
 
   const reuniao = {
-    camera: null, rosto: null, fluxoDenia: null, ultimoQuadro: 0, inicio: 0, relogio: null, audioCtx: null, legendaTimer: null, legendaTexto: "",
+    camera: null, rosto: null, fluxoDenia: null, ultimoQuadro: 0, inicio: 0, relogio: null, audioCtx: null, legendaTimer: null, legendaTexto: "", legendaVista: 0, legendaVoz: 0, legendaFim: false,
     ouvirDenia(fluxo) { this.fluxoDenia = fluxo; if (this.rosto) this.rosto.ouvir(fluxo); },
     async ligarCamera() {
       if (this.camera) return this.camera;
@@ -11600,13 +11506,33 @@ Botão só com texto = resposta.` })),
         this.rosto && this.rosto.modo("pensando"); this.estado("Pensando…");
         if (Date.now() - this.ultimoQuadro > 10000) this.enviarQuadro(false);
       }
-      else if (t === "output_audio_buffer.started") { this.rosto && this.rosto.modo("falando"); this.estado(""); }
-      else if (t === "output_audio_buffer.stopped") { this.rosto && this.rosto.modo("parada"); this.estado(""); setTimeout(() => this.legenda(""), 2500); }
-      else if (t === "response.output_audio_transcript.delta" || t === "response.audio_transcript.delta") { this.legendaTexto += ev.delta || ""; this.legenda(this.legendaTexto.slice(-180)); }
-      else if (t === "response.created") this.legendaTexto = "";
+      else if (t === "output_audio_buffer.started") { this.rosto && this.rosto.modo("falando"); this.estado(""); this.legendaFim = false; this.ritmoLegenda(); }
+      else if (t === "output_audio_buffer.stopped" || t === "output_audio_buffer.cleared") { this.rosto && this.rosto.modo("parada"); this.estado(""); this.legendaFim = true; }
+      else if (t === "response.output_audio_transcript.delta" || t === "response.audio_transcript.delta") { this.legendaTexto += ev.delta || ""; this.ritmoLegenda(); }
+      else if (t === "response.created") { this.legendaTexto = ""; this.legendaVista = 0; }
       else if (t === "conversation.item.input_audio_transcription.completed" && /obrigad|valeu|perfeito|ótimo|otimo|incr[ií]vel|thank|gracias|merci|danke|grazie/i.test(ev.transcript || "")) this.rosto && this.rosto.alegrar();
     },
     legenda(texto) { const l = $("reuniao-legenda"); if (l) { l.textContent = texto; l.hidden = !texto; } },
+    // O texto chega bem antes do áudio: a legenda avança no ritmo da fala (cerca de 15 letras por segundo),
+    // só enquanto sai voz, e mostra a frase atual em até duas linhas, como numa transmissão.
+    ritmoLegenda() {
+      if (this.legendaTimer) return;
+      let antes = performance.now(), calada = 0;
+      this.legendaTimer = setInterval(() => {
+        const agora = performance.now(), dt = (agora - antes) / 1000; antes = agora;
+        const total = this.legendaTexto.length;
+        const voz = this.rosto && this.rosto.falando ? this.rosto.falando() : true;
+        if (voz) { this.legendaVoz = agora; calada = 0; } else calada += dt;
+        if (voz || agora - this.legendaVoz < 350) this.legendaVista = Math.min(total, this.legendaVista + 15 * dt);
+        if (this.legendaFim && this.legendaVista >= total - 1) calada += dt * 0.5;
+        if (this.legendaFim && calada > 2.2) { clearInterval(this.legendaTimer); this.legendaTimer = null; this.legenda(""); return; }
+        const visto = this.legendaTexto.slice(0, Math.floor(this.legendaVista));
+        const inicioFrase = Math.max(visto.lastIndexOf(". "), visto.lastIndexOf("? "), visto.lastIndexOf("! "));
+        let trecho = visto.slice(inicioFrase + 1).trim();
+        if (trecho.length > 110) { trecho = trecho.slice(-110); trecho = "…" + trecho.slice(trecho.indexOf(" ") + 1); }
+        this.legenda(trecho);
+      }, 80);
+    },
     estado(texto) { const e = $("reuniao-estado"); if (e) { e.textContent = texto; e.hidden = !texto; } },
     tempo() {
       const s = Math.floor((Date.now() - this.inicio) / 1000), el = $("reuniao-tempo");
@@ -11617,6 +11543,7 @@ Botão só com texto = resposta.` })),
     comecou() { this.inicio = Date.now(); this.avisou = false; if (this.rosto) this.rosto.alegrar(3000); clearInterval(this.relogio); this.relogio = setInterval(() => this.tempo(), 1000); this.desenhar(); },
     encerrou() {
       clearInterval(this.relogio); this.relogio = null;
+      clearInterval(this.legendaTimer); this.legendaTimer = null; this.legendaTexto = ""; this.legendaVista = 0;
       this.desligarCamera(); this.fluxoDenia = null; this.legenda(""); this.estado("");
       if (this.rosto) { this.rosto.soltar(); this.rosto.modo("parada"); }
       this.desenhar();
@@ -11676,25 +11603,6 @@ Botão só com texto = resposta.` })),
     return caixa;
   }
   // Foto do escritório: reduzida no próprio aparelho (até 1600 px, JPEG) antes de guardar.
-  function escolherFundo(depois) {
-    const input = h("input", { type: "file", accept: "image/*" });
-    input.addEventListener("change", () => {
-      const arq = input.files && input.files[0];
-      if (!arq) return;
-      const url = URL.createObjectURL(arq), img = new Image();
-      img.onload = () => {
-        const esc = Math.min(1, 1600 / img.width), c = document.createElement("canvas");
-        c.width = Math.round(img.width * esc); c.height = Math.round(img.height * esc);
-        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        URL.revokeObjectURL(url);
-        try { localStorage.setItem("denia_reuniao_fundo", c.toDataURL("image/jpeg", 0.82)); aviso("Fundo trocado. Ele fica guardado neste navegador.", "ok"); }
-        catch { aviso("A foto é grande demais para guardar. Tente uma menor.", "erro"); }
-        depois();
-      };
-      img.src = url;
-    });
-    input.click();
-  }
 
   async function paginaReuniao(el) {
     if (reuniao.rosto) reuniao.rosto.parar();
