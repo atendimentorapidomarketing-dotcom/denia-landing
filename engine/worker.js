@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
-const VERSAO = "34.25.0";
+const VERSAO = "34.26.0";
 const SCHEMA_VERSAO = "33.6.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1755,9 +1755,9 @@ async function registrarSaidaTaxa(c, to) {
 // orçamento de balcão, reunião marcada, e o WhatsApp parado (não entrega / trava geral).
 // Fica só no painel (Avisos e problemas): comprovante, valores a conferir, primeira cobrança ao profissional,
 // falhas pontuais de envio, trava de um contato só, acompanhamento sem resposta, profissional escrevendo sem caso aberto.
-const AVISOS_URGENTES = ["humano:", "apoio:", "prof-fora:", "guia-humano:", "guia-ia-humano:", "promessa:", "cancel:", "retorno:", "desist:", "semprest:", "semcat:", "janela-todos:",
+const AVISOS_URGENTES = ["fechar:", "humano:", "apoio:", "prof-fora:", "guia-humano:", "guia-ia-humano:", "promessa:", "cancel:", "retorno:", "desist:", "semprest:", "semcat:", "janela-todos:",
   "prof-30:", "prof-fora-30:", "falha-aceite:", "ia:", "atraso:", "atrasadas:", "balcao:", "reuniao", "bloqueio:", "sem-confirmacao:", "limite:geral"];
-const AVISOS_SEMPRE = ["humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:geral", "guia-humano:", "promessa:", "prof-30:"];
+const AVISOS_SEMPRE = ["fechar:", "humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:geral", "guia-humano:", "promessa:", "prof-30:"];
 function avisoUrgente(c, chave) { return String(c.env.TELEGRAM_AVISOS || "").toLowerCase() === "todos" || AVISOS_URGENTES.some(p => String(chave || "").startsWith(p)); }
 async function alertarEquipe(c, texto, chave, casoId = null) {
   if (chave && !(await reservarChave(c, "alerta:" + chave))) return;
@@ -2316,6 +2316,8 @@ SEU PAPEL: você interpreta as mensagens e redige a resposta. Você NÃO executa
 - Serviços de BALCÃO: o cliente leva o equipamento à loja; nunca pergunte bairro ou endereço.
 - Cancelamentos e reclamações sérias: não decida; seja cordial e marque precisa_humano.
 - PEÇA AJUDA À EQUIPE O MÍNIMO POSSÍVEL, como uma atendente experiente que resolve sozinha: primeiro tente com o TREINAMENTO, os FATOS e o HISTÓRICO; se falta uma informação do cliente, pergunte a ele; se é dúvida técnica do serviço e já há profissional consultado, use PERGUNTA_PARA_PROFISSIONAL. precisa_humano=true SÓ quando: o cliente pede para falar com uma pessoa, reclamação séria, cancelamento, pedido que só a equipe decide (desconto fora da tabela, reembolso, garantia, exceção às regras) ou situação de risco. Dúvida comum NÃO é motivo para chamar a equipe.
+
+FECHAR O SERVIÇO (você não só atende: você vende e fecha): com o orçamento enviado (etapa AGUARDANDO_CLIENTE), toda resposta conduz ao "sim". Tire a dúvida do cliente em uma frase e termine com um convite claro para confirmar ("Posso confirmar para amanhã às 14h?"). Objeção de preço: mostre o valor (profissional de confiança, garantia, o que está incluso, segundo o TREINAMENTO) e ofereça o que o sistema permite (outro horário, conferir com o profissional); nunca invente desconto. "Vou pensar"/"vou ver com meu marido": seja gentil, pergunte qual é a dúvida e ofereça reservar o horário. Cliente aceitou: peça na hora o que falta para fechar (endereço completo) — sem rodeios.
 
 RETORNO DE SERVIÇO (garantia ou reclamação de um serviço que a Central JÁ FEZ): quando o cliente diz que o problema voltou, que o conserto não resolveu, que quebrou/parou de novo, que continua com o mesmo defeito, ou reclama de um serviço já feito (veja OUTROS CASOS e a MEMÓRIA), use intencao=RETORNO_SERVICO e caso_anterior=o número do caso antigo. Nesse caso:
 - NUNCA fale em valor, orçamento, taxa de visita, preço ou disponibilidade, e não marque nada: quem decide garantia é a equipe.
@@ -4105,6 +4107,7 @@ async function cron(c) {
   if (sobram(c) > 20) await processarAgendados(c);
   if (sobram(c) > 20) await garantirModelosMotor(c).catch(e => console.error("modelos do motor", e?.message));
   if (sobram(c) > 20) await cobrarProfissionais(c).catch(e => console.error("profissionais sem resposta", e?.message));
+  if (sobram(c) > 20) await fecharOrcamentos(c).catch(e => console.error("fechar orçamentos", e?.message));
   if (sobram(c) > 20) await pendenciasDoDia(c).catch(e => console.error("pendências do dia", e?.message));
   if (sobram(c) > 20) await acompanharServicos(c).catch(e => console.error("acompanhamento de serviços", e?.message));
   if (sobram(c) > 20) await posVendaClientes(c).catch(e => console.error("pós-venda", e?.message));
@@ -4278,6 +4281,78 @@ function minutosEnv(env, nome, padrao) { const v = Number(env[nome]); return (Nu
 // Todo dia (a partir das 8h): cada profissional recebe a lista do que está esperando resposta dele, numerada —
 // inclusive o que ele respondeu "vou ver" e não voltou. Responder "2" ou "2 – R$ 150, amanhã 10h" liga ao cliente certo.
 // E o cliente que está esperando há muito tempo recebe um retorno (uma vez por dia, só com a conversa aberta).
+// ----- Fechar o serviço: o orçamento foi ao cliente e ele sumiu. A DENIA não só atende, ela fecha:
+// 10 min sem resposta → 1º retorno (pede o "pode marcar"); mais 10 min → 2º retorno (reserva o horário, oferece ajuste);
+// mais 10 min → a equipe é chamada no Telegram para ligar/fechar. Para quando o cliente responde, quando ele espera
+// uma resposta do profissional, quando a equipe entra
+// na conversa (pausa ou mensagem humana) e fora do horário (8h–21h); retoma no próximo horário se a conversa ainda estiver
+// aberta no WhatsApp (24 h). Tempo ajustável: FECHAR_ORCAMENTO_MIN (padrão 10).
+const RETORNOS_ORCAMENTO = [
+  (n, prop) => `Oi${n ? ", " + n : ""}! Conseguiu ver o orçamento${prop ? ` (${prop})` : ""}? Se estiver tudo certo, me responde "pode marcar" que eu já confirmo com o profissional e garanto o horário pra você.`,
+  (n, prop) => `${n ? n + ", s" : "S"}ó confirmando: quer que eu reserve esse horário${prop ? ` (${prop})` : ""}? A agenda dos profissionais costuma encher rápido. Se preferir outro dia ou tiver qualquer dúvida sobre o valor, me fala que eu ajusto pra você.`
+];
+const RETORNOS_ENDERECO = [
+  (n) => `Oi${n ? ", " + n : ""}! Pra eu confirmar com o profissional e garantir o seu horário, só falta o endereço completo (rua, número, complemento e bairro). Me manda por aqui?`,
+  (n) => `${n ? n + ", c" : "C"}onsigo deixar tudo confirmado assim que você me passar o endereço completo. Me manda quando puder, que eu já reservo pra você.`
+];
+async function fecharOrcamentos(c) {
+  const agora = c.agora(), passo = Math.max(1, Number(c.env.FECHAR_ORCAMENTO_MIN) || 10) * 60000;
+  const h = horaSP(agora), noHorario = h >= 8 && h < 21;
+  const casos = (await c.db.prepare("SELECT caso_id FROM d30_casos WHERE etapa IN ('AGUARDANDO_CLIENTE','AGUARDANDO_ENDERECO') AND atualizado_ms > ? ORDER BY atualizado_ms DESC LIMIT 30").bind(agora - 2 * 86400000).all().catch(() => null))?.results || [];
+  for (const { caso_id } of casos) {
+    if (sobram(c) < 20) return;
+    const chaveMeta = "fechar:" + caso_id;
+    const caso = await carregarCasoPorId(c, caso_id).catch(() => null);
+    if (!caso || !["AGUARDANDO_CLIENTE", "AGUARDANDO_ENDERECO"].includes(caso.etapa) || !caso.clienteId) continue;
+    const endereco = caso.etapa === "AGUARDANDO_ENDERECO";
+    const cli = await c.db.prepare("SELECT * FROM pessoas WHERE id=?").bind(caso.clienteId).first().catch(() => null);
+    if (!cli?.telefone) continue;
+    const vs = variantesTel(cli.telefone), inV = vs.map(() => "?").join(",");
+    const ultEntrada = Number((await c.db.prepare(`SELECT MAX(recebido_ms) m FROM d30_fila WHERE telefone IN (${inV})`).bind(...vs).first().catch(() => null))?.m || 0);
+    const ultSaida = Number((await c.db.prepare(`SELECT MAX(criado_ms) m FROM d30_saidas WHERE telefone IN (${inV})`).bind(...vs).first().catch(() => null))?.m || 0);
+    let meta = null;
+    try { meta = JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave=?").bind(chaveMeta).first())?.valor || "null"); } catch { meta = null; }
+    const gravar = m => c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind(chaveMeta, JSON.stringify(m)).run();
+    // O cliente escreveu depois que o ciclo começou: ele respondeu. Recomeça só quando a DENIA falar de novo e ele sumir.
+    if (meta && ultEntrada > meta.desde) { await c.db.prepare("DELETE FROM d30_meta WHERE chave=?").bind(chaveMeta).run(); meta = null; }
+    if (!meta) {
+      // Começa quando a última palavra foi nossa (o orçamento ou a resposta a uma dúvida) e é recente.
+      if (!ultSaida || ultSaida < ultEntrada || agora - ultSaida > 3 * 3600000) continue;
+      const ultima = await c.db.prepare("SELECT direcao FROM mensagens WHERE empresa_id=? AND pessoa_id=? ORDER BY id DESC LIMIT 1").bind(EMPRESA_ID, cli.id).first().catch(() => null);
+      if (String(ultima?.direcao || "").toUpperCase() !== "SAIDA") continue;
+      // Insistir sem ser chato: no máximo 4 retornos por atendimento, somando todos os ciclos.
+      const feitos = Number((await c.db.prepare("SELECT COUNT(*) n FROM d30_eventos WHERE caso_id=? AND tipo='RETORNO_ORCAMENTO'").bind(caso_id).first().catch(() => null))?.n || 0);
+      if (feitos >= 4) continue;
+      meta = { desde: ultSaida, n: 0, ultimo: ultSaida };
+      await gravar(meta);
+    }
+    if (meta.n >= 3) continue; // já fez os dois retornos e chamou a equipe (ou a bola estava com o profissional)
+    // A bola não está com o cliente: ele fez uma pergunta que espera a resposta do profissional. Neste ciclo, nada de
+    // cobrar o cliente; recomeça quando ele escrever de novo.
+    if (await c.db.prepare("SELECT 1 ok FROM d30_meta WHERE chave=?").bind("espera_cli:" + caso_id).first().catch(() => null)) { await gravar({ ...meta, n: 3 }); continue; }
+    if (agora - meta.ultimo < passo) continue;
+    // A equipe está cuidando: conversa pausada ou a última mensagem para ele foi de uma pessoa.
+    if (await estaPausado(c, cli.telefone)) continue;
+    const ultMsg = await c.db.prepare("SELECT origem FROM mensagens WHERE empresa_id=? AND pessoa_id=? AND UPPER(direcao)='SAIDA' ORDER BY id DESC LIMIT 1").bind(EMPRESA_ID, cli.id).first().catch(() => null);
+    if (String(ultMsg?.origem || "").toUpperCase() === "HUMANO") continue;
+    const consulta = await c.db.prepare("SELECT * FROM d30_consultas WHERE caso_id=? AND (valor_cliente IS NOT NULL OR disponibilidade IS NOT NULL) ORDER BY id DESC LIMIT 1").bind(caso_id).first().catch(() => null);
+    const prop = consulta ? [consulta.disponibilidade || "", consulta.valor_cliente ? moeda(consulta.valor_cliente) : ""].filter(Boolean).join(", ") : "";
+    const nome = primeiroNome(cli.nome || "");
+    const janelaAberta = agora - ultEntrada < 23 * 3600000;
+    if (meta.n < 2 && janelaAberta) {
+      if (!noHorario) continue; // fora do horário: espera o próximo horário (se a conversa continuar aberta)
+      if (!(await reservarChave(c, `fechar-ret:${caso_id}:${meta.desde}:${meta.n}`))) continue;
+      const r = await enviarAoCliente(c, { tel: cli.telefone, pessoaId: cli.id, casoId: caso_id, texto: (endereco ? RETORNOS_ENDERECO[meta.n](nome) : RETORNOS_ORCAMENTO[meta.n](nome, prop)), chave: `fechar:${caso_id}:${meta.desde}:${meta.n}` });
+      await evento(c, caso_id, r.ok ? "RETORNO_ORCAMENTO" : "RETORNO_ORCAMENTO_FALHOU", `${meta.n + 1}º retorno ao cliente sobre o orçamento${r.ok ? "" : ": " + (r.erro || "não enviado")}`).catch(() => { });
+      meta = { ...meta, n: meta.n + 1, ultimo: agora };
+      await gravar(meta);
+      continue;
+    }
+    // Dois retornos sem resposta (ou a conversa fechou no WhatsApp): a equipe liga e fecha.
+    await alertarEquipe(c, `💰 ${cli.nome || "Cliente"} (${digitos(cli.telefone)}) ${endereco ? "aceitou mas não mandou o endereço d" : "recebeu o orçamento"}${prop ? ` (${prop})` : ""}${endereco ? "o" : " do"} caso #${caso_id} — ${txt(caso.fatos.problema || caso.fatos.servico || "serviço", 80)}${caso.fatos.bairro ? ", " + caso.fatos.bairro : ""} — e não respondeu ${meta.n >= 2 ? "nem aos 2 retornos da DENIA" : "(a conversa fechou no WhatsApp)"}. Ligue para fechar o serviço.`, `fechar:${caso_id}:${meta.desde}`, caso_id);
+    await gravar({ ...meta, n: 3, ultimo: agora });
+  }
+}
 async function pendenciasDoDia(c) {
   if (!dentroHorarioPrestador(c) || horaSP(c.agora()) < 8) return;
   const agora = c.agora(), hoje = dataSP(agora);
