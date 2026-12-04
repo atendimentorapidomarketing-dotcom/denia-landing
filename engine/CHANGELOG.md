@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.26.0
+- Fechar o serviço: orçamento enviado e cliente calado → 1º retorno em 10 min ("pode marcar"), 2º em mais 10 min
+  (reservar o horário, oferecer ajuste) e, sem resposta, a equipe é chamada no Telegram para ligar e fechar.
+  O mesmo quando o cliente aceita e não manda o endereço. Para quando o cliente responde ou a equipe entra na conversa;
+  só das 8h às 21h; no máximo 4 retornos por atendimento. Tempo ajustável em FECHAR_ORCAMENTO_MIN (padrão 10).
+- Instrução de fechamento para a IA: com o orçamento enviado, toda resposta conduz ao "sim" (sem inventar desconto).
+
 ## 34.25.0
 - Telegram só com o indispensável: pedido de atendente/apoio, a DENIA prometeu que a equipe assume, cancelamento,
   garantia, profissional que desistiu ou sumiu com cliente esperando, caso sem profissional, aprovação que não chegou
