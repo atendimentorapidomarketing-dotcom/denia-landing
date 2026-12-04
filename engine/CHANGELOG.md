@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## 34.27.0
+- Cliente que pede para não receber mais mensagens ("não me mande mais mensagem", "pare de mandar", "me tira da lista"): a DENIA pede desculpas uma vez, para todos os retornos automáticos para essa pessoa e avisa a equipe (🚫, Telegram). Se o cliente escrever depois, ela responde normalmente.
+- Limite geral de mensagens por iniciativa da DENIA (retornos de orçamento, "sigo acompanhando", atualização, pós-venda): no máximo 2 seguidas sem resposta por pessoa, somando todos os atendimentos, e nunca duas em menos de 10 min. Ajustável em PROATIVAS_MAX.
+- Retorno de orçamento: um ciclo por pessoa, mesmo com vários atendimentos abertos.
+- Na primeira execução, quem já pediu isso nos últimos 30 dias entra na lista.
+
 ## 34.26.0
 - Fechar o serviço: orçamento enviado e cliente calado → 1º retorno em 10 min ("pode marcar"), 2º em mais 10 min
   (reservar o horário, oferecer ajuste) e, sem resposta, a equipe é chamada no Telegram para ligar e fechar.

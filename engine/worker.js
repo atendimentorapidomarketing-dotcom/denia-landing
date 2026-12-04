@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
-const VERSAO = "34.26.0";
+const VERSAO = "34.27.0";
 const SCHEMA_VERSAO = "33.6.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1755,9 +1755,9 @@ async function registrarSaidaTaxa(c, to) {
 // orçamento de balcão, reunião marcada, e o WhatsApp parado (não entrega / trava geral).
 // Fica só no painel (Avisos e problemas): comprovante, valores a conferir, primeira cobrança ao profissional,
 // falhas pontuais de envio, trava de um contato só, acompanhamento sem resposta, profissional escrevendo sem caso aberto.
-const AVISOS_URGENTES = ["fechar:", "humano:", "apoio:", "prof-fora:", "guia-humano:", "guia-ia-humano:", "promessa:", "cancel:", "retorno:", "desist:", "semprest:", "semcat:", "janela-todos:",
+const AVISOS_URGENTES = ["optout:", "fechar:", "humano:", "apoio:", "prof-fora:", "guia-humano:", "guia-ia-humano:", "promessa:", "cancel:", "retorno:", "desist:", "semprest:", "semcat:", "janela-todos:",
   "prof-30:", "prof-fora-30:", "falha-aceite:", "ia:", "atraso:", "atrasadas:", "balcao:", "reuniao", "bloqueio:", "sem-confirmacao:", "limite:geral"];
-const AVISOS_SEMPRE = ["fechar:", "humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:geral", "guia-humano:", "promessa:", "prof-30:"];
+const AVISOS_SEMPRE = ["optout:", "fechar:", "humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:geral", "guia-humano:", "promessa:", "prof-30:"];
 function avisoUrgente(c, chave) { return String(c.env.TELEGRAM_AVISOS || "").toLowerCase() === "todos" || AVISOS_URGENTES.some(p => String(chave || "").startsWith(p)); }
 async function alertarEquipe(c, texto, chave, casoId = null) {
   if (chave && !(await reservarChave(c, "alerta:" + chave))) return;
@@ -1784,12 +1784,57 @@ async function alertarEquipe(c, texto, chave, casoId = null) {
 }
 
 // Envio ao cliente: respeita pausa humana, idempotência e grava no histórico.
-async function enviarAoCliente(c, { tel, pessoaId, casoId, texto, chave, origem = "IA" }) {
+// Mensagem por iniciativa da DENIA (retorno de orçamento, "sigo acompanhando", pós-venda...), não resposta ao cliente.
+// Regra única para todas, somando todos os atendimentos da pessoa:
+// - quem pediu para não receber mensagens não recebe mais nenhuma por iniciativa nossa (responder quando ele escreve, sim);
+// - no máximo PROATIVAS_MAX (padrão 2) seguidas sem o cliente responder;
+// - nunca duas em menos de 10 min para a mesma pessoa.
+async function proativaLiberada(c, tel) {
+  const t = digitos(tel), vs = variantesTel(t);
+  if (await naoQuerContato(c, t)) return { ok: false, motivo: "o cliente pediu para não receber mensagens" };
+  const max = Math.max(1, Number(c.env.PROATIVAS_MAX) || 2);
+  const ultEntrada = Number((await c.db.prepare(`SELECT MAX(recebido_ms) m FROM d30_fila WHERE telefone IN (${vs.map(() => "?").join(",")})`).bind(...vs).first().catch(() => null))?.m || 0);
+  let m = null;
+  try { m = JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave=?").bind("proativas:" + t).first())?.valor || "null"); } catch { m = null; }
+  if (!m || ultEntrada > Number(m.entrada || 0)) m = { entrada: ultEntrada, n: 0, ultimo: 0 };
+  if (m.n >= max) return { ok: false, motivo: `já foram ${m.n} mensagens sem resposta` };
+  if (c.agora() - Number(m.ultimo || 0) < 10 * 60000) return { ok: false, motivo: "outra mensagem nossa há menos de 10 min" };
+  return { ok: true, m, chave: "proativas:" + t };
+}
+async function naoQuerContato(c, tel) {
+  const vs = variantesTel(digitos(tel));
+  return Boolean(await c.db.prepare(`SELECT 1 ok FROM d30_meta WHERE chave IN (${vs.map(() => "?").join(",")})`).bind(...vs.map(v => "nao_contatar:" + v)).first().catch(() => null));
+}
+// "Não me mande mais mensagem", "pare de mandar", "não quero mais receber", "me tira da lista"...
+function pediuParaNaoReceber(texto) {
+  const s = norm(texto).replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ");
+  if (!s) return false;
+  return /\b(nao|n|nem) (me )?(mand[ae]|mandar|envi[ae]|enviar|escrev[ae]|escrever|chama|chamar|incomod[ae]|perturb[ae])\w* (mais|nada)( (nenhuma|nada|mensage\w*|msg\w*|por favor|pf|pfv|obrigad\w*|aqui|pra mim|para mim|ok)\b.*)?$/.test(s)
+    || /\b(nao|n) (quero|desejo|preciso) (mais )?(receber|mensage|mensg|msg|contato|que (me )?(mand|envi|escrev|chame))/.test(s)
+    || /\b(para|pare|parem|parar) (de )?(me )?(mandar|enviar|escrever|chamar|incomodar|perturbar|encher)/.test(s)
+    || /\b(me )?(tira|tire|retira|retire|remove|remova|exclui|exclua)\w* (da|dessa|desta) lista/.test(s)
+    || /\b(chega|basta) de (mensage|msg|mandar)/.test(s)
+    || /\bdescadastr/.test(s);
+}
+async function marcarNaoContatar(c, tel, quem) {
+  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind("nao_contatar:" + digitos(tel), JSON.stringify({ ms: c.agora(), quem: quem || "" })).run();
+  // Encerra qualquer ciclo de retorno em andamento para essa pessoa.
+  const casos = (await c.db.prepare(`SELECT caso_id FROM d30_casos WHERE telefone IN (${variantesTel(digitos(tel)).map(() => "?").join(",")}) AND etapa NOT IN ('CONCLUIDO','CANCELADO')`).bind(...variantesTel(digitos(tel))).all().catch(() => null))?.results || [];
+  for (const { caso_id } of casos) await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind("fechar:" + caso_id, JSON.stringify({ desde: c.agora(), n: 3, ultimo: c.agora(), optout: true })).run().catch(() => { });
+}
+
+async function enviarAoCliente(c, { tel, pessoaId, casoId, texto, chave, origem = "IA", proativa = false }) {
   const t = (await humanizarCasos(c, String(texto || ""))).trim();
   if (!t) return { ok: false, vazio: true };
   if (await estaPausado(c, tel)) return { ok: false, pausado: true };
+  let lib = null;
+  if (proativa) {
+    lib = await proativaLiberada(c, tel);
+    if (!lib.ok) { await evento(c, casoId, "PROATIVA_SEGURADA", `Não enviada: ${lib.motivo} — "${txt(t, 120)}"`).catch(() => { }); return { ok: false, segurada: true, erro: lib.motivo }; }
+  }
   if (chave && !(await reservarChave(c, "cli:" + chave))) return { ok: true, duplicado: true };
   const r = await c.saida.texto(tel, t, { papel: "cliente", casoId: casoId || null });
+  if (r.ok && lib) await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind(lib.chave, JSON.stringify({ ...lib.m, n: lib.m.n + 1, ultimo: c.agora() })).run().catch(() => { });
   if (r.ok) await registrarMensagem(c, { pessoaId, casoId, wamid: r.id, direcao: "SAIDA", origem, conteudo: t });
   else {
     if (chave && !r.incerto) await liberarChave(c, "cli:" + chave);
@@ -2548,7 +2593,8 @@ async function posVendaClientes(c) {
     const desdeUltima = ultimaEntrada ? agora - (Date.parse(String(ultimaEntrada.criado_em).replace(" ", "T") + "Z") || 0) : -1;
     const dentroJanela = desdeUltima >= 0 && desdeUltima < 23 * 3600000;
     let r;
-    if (dentroJanela) r = await enviarAoCliente(c, { tel, pessoaId: pessoa?.id, casoId: caso.casoId, texto: `Oi${nome ? ", " + nome : ""}! Passando para saber se ficou tudo certo com ${/^(o|a|os|as) /.test(servico) ? servico : "o serviço de " + servico}. Se algo não estiver bem, é só me contar por aqui. 😊`, chave: "posvenda:" + caso.casoId });
+    if (await naoQuerContato(c, tel)) { await marcar("PULADO"); continue; }
+    if (dentroJanela) r = await enviarAoCliente(c, { tel, pessoaId: pessoa?.id, casoId: caso.casoId, proativa: true, texto: `Oi${nome ? ", " + nome : ""}! Passando para saber se ficou tudo certo com ${/^(o|a|os|as) /.test(servico) ? servico : "o serviço de " + servico}. Se algo não estiver bem, é só me contar por aqui. 😊`, chave: "posvenda:" + caso.casoId });
     else if (modelo) {
       r = await c.saida.template(tel, modelo, [nome || "tudo bem", servico], { papel: "cliente" });
       if (r.ok) await registrarMensagem(c, { pessoaId: pessoa?.id, casoId: caso.casoId, wamid: r.id, direcao: "SAIDA", origem: "IA", conteudo: `[Pós-venda] Pergunta se ficou tudo certo com ${servico}.` });
@@ -2624,6 +2670,18 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
     return;
   }
   if (await estaPausado(c, tel)) return; // atendente humano na conversa
+  // "Não me mande mais mensagem": respeita na hora, pede desculpas uma vez e avisa a equipe. Nada de IA aqui.
+  if (msgs.some(m => pediuParaNaoReceber(m.conteudo))) {
+    const ja = await naoQuerContato(c, tel);
+    await marcarNaoContatar(c, tel, pessoa.nome);
+    if (!ja) {
+      const n = primeiroNome(pessoa.nome || "");
+      await enviarAoCliente(c, { tel, pessoaId: pessoa.id, casoId: caso?.casoId, texto: `Peço desculpas pelo incômodo${n ? ", " + n : ""}. Não vou mais te enviar mensagens. Se precisar de algo, é só chamar aqui que eu respondo. 🙏`, chave: chaveLote });
+      await alertarEquipe(c, `🚫 ${pessoa.nome || "Cliente"} (${digitos(tel)}) pediu para NÃO receber mais mensagens${caso?.casoId ? ` (caso #${caso.casoId})` : ""}: "${txt(msgs.map(m => m.conteudo).join(" "), 160)}". A DENIA parou todos os retornos automáticos para essa pessoa; ela só responde se o cliente escrever. Se for falar com ele, fale com cuidado.`, "optout:" + digitos(tel), caso?.casoId);
+      await evento(c, caso?.casoId || null, "CLIENTE_NAO_QUER_CONTATO", txt(msgs.map(m => m.conteudo).join(" "), 200)).catch(() => { });
+    }
+    return;
+  }
   if (await tratarPosVenda(c, { tel, pessoa, msgs, recentes, caso, chaveLote })) return;
 
   // 30 últimas mensagens bastam: o que é mais antigo já está resumido na MEMÓRIA COMPLETA do cliente.
@@ -4107,6 +4165,7 @@ async function cron(c) {
   if (sobram(c) > 20) await processarAgendados(c);
   if (sobram(c) > 20) await garantirModelosMotor(c).catch(e => console.error("modelos do motor", e?.message));
   if (sobram(c) > 20) await cobrarProfissionais(c).catch(e => console.error("profissionais sem resposta", e?.message));
+  if (sobram(c) > 20) await varrerPedidosDeNaoContato(c).catch(e => console.error("varrer não contatar", e?.message));
   if (sobram(c) > 20) await fecharOrcamentos(c).catch(e => console.error("fechar orçamentos", e?.message));
   if (sobram(c) > 20) await pendenciasDoDia(c).catch(e => console.error("pendências do dia", e?.message));
   if (sobram(c) > 20) await acompanharServicos(c).catch(e => console.error("acompanhamento de serviços", e?.message));
@@ -4295,10 +4354,18 @@ const RETORNOS_ENDERECO = [
   (n) => `Oi${n ? ", " + n : ""}! Pra eu confirmar com o profissional e garantir o seu horário, só falta o endereço completo (rua, número, complemento e bairro). Me manda por aqui?`,
   (n) => `${n ? n + ", c" : "C"}onsigo deixar tudo confirmado assim que você me passar o endereço completo. Me manda quando puder, que eu já reservo pra você.`
 ];
+// Uma vez: quem já pediu nos últimos 30 dias (antes desta versão) para não receber mensagens entra na lista.
+async function varrerPedidosDeNaoContato(c) {
+  if (await c.db.prepare("SELECT 1 ok FROM d30_meta WHERE chave='varredura_nao_contatar'").first().catch(() => null)) return;
+  const linhas = (await c.db.prepare("SELECT m.conteudo, p.telefone, p.nome FROM mensagens m JOIN pessoas p ON p.id=m.pessoa_id WHERE m.empresa_id=? AND UPPER(m.direcao)='ENTRADA' AND m.criado_em > datetime('now','-30 day') ORDER BY m.id DESC LIMIT 5000").bind(EMPRESA_ID).all().catch(() => null))?.results || [];
+  for (const l of linhas) if (l.telefone && pediuParaNaoReceber(l.conteudo) && !(await naoQuerContato(c, l.telefone))) await marcarNaoContatar(c, l.telefone, l.nome);
+  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('varredura_nao_contatar',?)").bind(String(c.agora())).run();
+}
 async function fecharOrcamentos(c) {
   const agora = c.agora(), passo = Math.max(1, Number(c.env.FECHAR_ORCAMENTO_MIN) || 10) * 60000;
   const h = horaSP(agora), noHorario = h >= 8 && h < 21;
   const casos = (await c.db.prepare("SELECT caso_id FROM d30_casos WHERE etapa IN ('AGUARDANDO_CLIENTE','AGUARDANDO_ENDERECO') AND atualizado_ms > ? ORDER BY atualizado_ms DESC LIMIT 30").bind(agora - 2 * 86400000).all().catch(() => null))?.results || [];
+  const vistos = new Set(); // um ciclo por pessoa, mesmo com vários atendimentos abertos (o mais recente)
   for (const { caso_id } of casos) {
     if (sobram(c) < 20) return;
     const chaveMeta = "fechar:" + caso_id;
@@ -4306,7 +4373,9 @@ async function fecharOrcamentos(c) {
     if (!caso || !["AGUARDANDO_CLIENTE", "AGUARDANDO_ENDERECO"].includes(caso.etapa) || !caso.clienteId) continue;
     const endereco = caso.etapa === "AGUARDANDO_ENDERECO";
     const cli = await c.db.prepare("SELECT * FROM pessoas WHERE id=?").bind(caso.clienteId).first().catch(() => null);
-    if (!cli?.telefone) continue;
+    if (!cli?.telefone || vistos.has(digitos(cli.telefone))) continue;
+    vistos.add(digitos(cli.telefone));
+    if (await naoQuerContato(c, cli.telefone)) continue;
     const vs = variantesTel(cli.telefone), inV = vs.map(() => "?").join(",");
     const ultEntrada = Number((await c.db.prepare(`SELECT MAX(recebido_ms) m FROM d30_fila WHERE telefone IN (${inV})`).bind(...vs).first().catch(() => null))?.m || 0);
     const ultSaida = Number((await c.db.prepare(`SELECT MAX(criado_ms) m FROM d30_saidas WHERE telefone IN (${inV})`).bind(...vs).first().catch(() => null))?.m || 0);
@@ -4342,7 +4411,8 @@ async function fecharOrcamentos(c) {
     if (meta.n < 2 && janelaAberta) {
       if (!noHorario) continue; // fora do horário: espera o próximo horário (se a conversa continuar aberta)
       if (!(await reservarChave(c, `fechar-ret:${caso_id}:${meta.desde}:${meta.n}`))) continue;
-      const r = await enviarAoCliente(c, { tel: cli.telefone, pessoaId: cli.id, casoId: caso_id, texto: (endereco ? RETORNOS_ENDERECO[meta.n](nome) : RETORNOS_ORCAMENTO[meta.n](nome, prop)), chave: `fechar:${caso_id}:${meta.desde}:${meta.n}` });
+      const r = await enviarAoCliente(c, { tel: cli.telefone, pessoaId: cli.id, casoId: caso_id, proativa: true, texto: (endereco ? RETORNOS_ENDERECO[meta.n](nome) : RETORNOS_ORCAMENTO[meta.n](nome, prop)), chave: `fechar:${caso_id}:${meta.desde}:${meta.n}` });
+      if (r.segurada) { await liberarChave(c, `fechar-ret:${caso_id}:${meta.desde}:${meta.n}`).catch(() => { }); meta = { ...meta, n: 2, ultimo: agora }; await gravar(meta); continue; } // limite geral de mensagens: vai direto para o aviso à equipe no próximo passo
       await evento(c, caso_id, r.ok ? "RETORNO_ORCAMENTO" : "RETORNO_ORCAMENTO_FALHOU", `${meta.n + 1}º retorno ao cliente sobre o orçamento${r.ok ? "" : ": " + (r.erro || "não enviado")}`).catch(() => { });
       meta = { ...meta, n: meta.n + 1, ultimo: agora };
       await gravar(meta);
@@ -4406,7 +4476,7 @@ async function pendenciasDoDia(c) {
     if (equipeRecente) continue;
     if (!(await reservarChave(c, `ret-cli:${caso_id}:${hoje}`))) continue;
     const nome = primeiroNome(cli.nome || "");
-    await enviarAoCliente(c, { tel: cli.telefone, pessoaId: cli.id, casoId: caso_id, texto: `Oi${nome ? ", " + nome : ""}! Passando para dizer que sigo acompanhando o seu pedido${caso.fatos.problema || caso.fatos.servico ? ` (${txt(caso.fatos.problema || caso.fatos.servico, 60)})` : ""}. Assim que tiver o retorno, te aviso por aqui. 😊`, chave: `ret-cli:${caso_id}:${hoje}` }).catch(() => { });
+    await enviarAoCliente(c, { tel: cli.telefone, pessoaId: cli.id, casoId: caso_id, proativa: true, texto: `Oi${nome ? ", " + nome : ""}! Passando para dizer que sigo acompanhando o seu pedido${caso.fatos.problema || caso.fatos.servico ? ` (${txt(caso.fatos.problema || caso.fatos.servico, 60)})` : ""}. Assim que tiver o retorno, te aviso por aqui. 😊`, chave: `ret-cli:${caso_id}:${hoje}` }).catch(() => { });
   }
 }
 // Profissional que não respondeu a um atendimento novo: lembrete a cada 5 min (com palavras diferentes, educado e
@@ -4521,7 +4591,7 @@ async function atualizarClientesEsperando(c) {
     if (!ainda || !e.tel) continue; // o profissional apareceu (o recado saiu): o fluxo normal segue
     const caso = await carregarCasoPorId(c, casoId).catch(() => null);
     if (!caso || ETAPAS_ENCERRADAS.has(caso.etapa)) continue;
-    const r = await enviarAoCliente(c, { tel: e.tel, pessoaId: e.pessoaId, casoId, texto: "Passando para te atualizar: ainda estou aguardando o retorno do profissional. Assim que ele responder, eu te aviso aqui. 🙏", chave: "espera-cli:" + casoId + ":" + e.ms });
+    const r = await enviarAoCliente(c, { tel: e.tel, pessoaId: e.pessoaId, casoId, proativa: true, texto: "Passando para te atualizar: ainda estou aguardando o retorno do profissional. Assim que ele responder, eu te aviso aqui. 🙏", chave: "espera-cli:" + casoId + ":" + e.ms });
     await evento(c, casoId, r.ok ? "CLIENTE_ATUALIZADO_ESPERA" : "FALHA_ATUALIZAR_ESPERA", `${e.nome || "profissional"} ainda sem responder`).catch(() => { });
     await alertarEquipe(c, `⏱️ Caso #${casoId}: há 30 min ${e.nome || "o profissional"} não aparece e o recado do cliente continua guardado. O cliente foi atualizado; chame o profissional.`, "prof-fora-30:" + casoId + ":" + e.ms, casoId);
   }
