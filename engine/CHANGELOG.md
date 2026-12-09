@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## 34.28.0
+- A DENIA não cobra mais o cliente sobre o orçamento ("conseguiu ver?", "quer que eu reserve?", pedido de endereço repetido): pedido da empresa, estava perturbando. Ela só atende quando o cliente escreve.
+- Orçamento sem resposta: a equipe recebe um único aviso 💰 depois de 30 min (3 × FECHAR_ORCAMENTO_MIN), para ligar se quiser.
+- Saiu do prompt a postura de "fechar a venda" (convite para confirmar em toda resposta).
+
 ## 34.27.0
 - Cliente que pede para não receber mais mensagens ("não me mande mais mensagem", "pare de mandar", "me tira da lista"): a DENIA pede desculpas uma vez, para todos os retornos automáticos para essa pessoa e avisa a equipe (🚫, Telegram). Se o cliente escrever depois, ela responde normalmente.
 - Limite geral de mensagens por iniciativa da DENIA (retornos de orçamento, "sigo acompanhando", atualização, pós-venda): no máximo 2 seguidas sem resposta por pessoa, somando todos os atendimentos, e nunca duas em menos de 10 min. Ajustável em PROATIVAS_MAX.

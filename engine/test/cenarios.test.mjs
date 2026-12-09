@@ -2384,29 +2384,19 @@ test("Profissional parceiro: pedido + fotos + recados seguidos não disparam a t
   assert.ok(![...a.telegram, ...(await a.avisos())].some(t => /TRAVA DE SEGURANÇA/.test(t)));
 });
 
-test("Fechar o serviço: orçamento sem resposta → 2 retornos a cada 10 min → equipe no Telegram; cliente respondeu, para", async () => {
+test("Orçamento sem resposta: a DENIA NÃO cobra o cliente; só a equipe é avisada uma vez (30 min)", async () => {
   const a = await criarAmbiente();
   a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "troca de tecido do sofá", bairro: "Copacabana" } });
   await a.cliente(CLI, "Quero trocar o tecido do sofá, moro em Copacabana", { nome: "Maria" });
   a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 60000, valor_e_final: "SIM", disponibilidade: "amanhã às 14h" });
   await a.cliente(CARLOS_ESTOF, "Faço sim, amanhã às 14h, 600 o valor final");
   assert.match(a.ultimoPara(CLI), /R\$ 600,00/);
-  assert.equal(a.DB.q("SELECT etapa FROM d30_casos")[0].etapa, "AGUARDANDO_CLIENTE");
   const antes = a.para(CLI).length;
-  await a.avancar(5 * 60000); await a.cron();
-  assert.equal(a.para(CLI).length, antes, "antes de 10 min, nada");
-  await a.avancar(6 * 60000); await a.cron();
-  assert.equal(a.para(CLI).length, antes + 1);
-  assert.match(a.ultimoPara(CLI), /Conseguiu ver o orçamento \(amanhã às 14h, R\$ 600,00\)[\s\S]*pode marcar/);
-  await a.avancar(11 * 60000); await a.cron();
-  assert.equal(a.para(CLI).length, antes + 2);
-  assert.match(a.ultimoPara(CLI), /reserve esse horário/);
-  const tg = a.telegram.length;
-  await a.avancar(11 * 60000); await a.cron();
-  assert.equal(a.para(CLI).length, antes + 2, "não manda um terceiro");
-  assert.ok(a.telegram.slice(tg).some(t => /💰 Maria[\s\S]*não respondeu nem aos 2 retornos[\s\S]*Ligue para fechar/.test(t)), a.telegram.slice(tg).join(" | "));
-  await a.avancar(30 * 60000); await a.cron();
-  assert.equal(a.telegram.filter(t => /💰/.test(t)).length, 1, "a equipe é chamada uma vez só");
+  await a.avancar(25 * 60000); await a.cron();
+  assert.equal(a.telegram.filter(t => /💰/.test(t)).length, 0, "antes de 30 min, nada");
+  for (let i = 0; i < 6; i++) { await a.avancar(11 * 60000); await a.cron(); }
+  assert.equal(a.para(CLI).length, antes, "nenhuma cobrança ao cliente");
+  assert.equal(a.telegram.filter(t => /💰 Maria[\s\S]*não respondeu em 30 min[\s\S]*não cobra o cliente/.test(t)).length, 1, a.telegram.join(" | "));
 });
 
 test("Cliente pede para não receber mais mensagens: desculpa uma vez, equipe avisada, nenhum retorno automático depois", async () => {
@@ -2415,8 +2405,6 @@ test("Cliente pede para não receber mais mensagens: desculpa uma vez, equipe av
   await a.cliente(CLI, "Quero trocar o tecido do sofá, moro em Copacabana", { nome: "Maria" });
   a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 60000, valor_e_final: "SIM", disponibilidade: "amanhã às 14h" });
   await a.cliente(CARLOS_ESTOF, "Faço sim, amanhã às 14h, 600 o valor final");
-  await a.avancar(11 * 60000); await a.cron();
-  assert.match(a.ultimoPara(CLI), /Conseguiu ver o orçamento/);
   let chamouIA = false; a.llmCliente = () => { chamouIA = true; return decisao({ resposta: "x" }); };
   await a.cliente(CLI, "Por favor não me mande mais mensagem");
   assert.equal(chamouIA, false);
@@ -2435,7 +2423,7 @@ test("Cliente pede para não receber mais mensagens: desculpa uma vez, equipe av
   assert.match(a.ultimoPara(CLI), /Claro, me diga/);
 });
 
-test("Retornos automáticos: no máximo 2 seguidas sem resposta, somando todos os atendimentos da pessoa", async () => {
+test("Orçamento sem resposta com 2 atendimentos abertos: nenhuma cobrança ao cliente", async () => {
   const a = await criarAmbiente();
   a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "troca de tecido do sofá", bairro: "Copacabana" } });
   await a.cliente(CLI, "Quero trocar o tecido do sofá, moro em Copacabana", { nome: "Maria" });
@@ -2446,25 +2434,5 @@ test("Retornos automáticos: no máximo 2 seguidas sem resposta, somando todos o
   a.DB.q("INSERT INTO d30_casos(caso_id, cliente_id, telefone, etapa, fatos_json, criado_ms, atualizado_ms) VALUES(?,?,?,?,?,?,?)", 999, c0.cliente_id, c0.telefone, "AGUARDANDO_CLIENTE", c0.fatos_json, c0.atualizado_ms, c0.atualizado_ms);
   const antes = a.para(CLI).length;
   for (let i = 0; i < 10; i++) { await a.avancar(11 * 60000); await a.cron(); }
-  assert.equal(a.para(CLI).length - antes, 2, a.para(CLI).slice(antes).map(m => m.texto).join(" | "));
-});
-
-test("Fechar o serviço: se o cliente responde depois do 1º retorno, não há 2º nem Telegram", async () => {
-  const a = await criarAmbiente();
-  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "troca de tecido do sofá", bairro: "Copacabana" } });
-  await a.cliente(CLI, "Quero trocar o tecido do sofá, moro em Copacabana", { nome: "Maria" });
-  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 60000, valor_e_final: "SIM", disponibilidade: "amanhã às 14h" });
-  await a.cliente(CARLOS_ESTOF, "Faço sim, amanhã às 14h, 600 o valor final");
-  await a.avancar(11 * 60000); await a.cron();
-  assert.match(a.ultimoPara(CLI), /Conseguiu ver o orçamento/);
-  a.llmCliente = () => decisao({ resposta: "Que ótimo!", intencao: "ACEITA_PROPOSTA" });
-  await a.cliente(CLI, "Pode marcar");
-  assert.match(a.ultimoPara(CLI), /endereço completo/);
-  const n = a.para(CLI).length, tg = a.telegram.filter(t => /💰/.test(t)).length;
-  for (let i = 0; i < 4; i++) { await a.avancar(11 * 60000); await a.cron(); }
-  assert.equal(a.para(CLI).filter(m => /reserve esse horário|Conseguiu ver o orçamento/.test(m.texto)).length, 1, "aceitou: sem novos retornos sobre o orçamento");
-  // Aceitou e não mandou o endereço: a DENIA cobra o endereço 2 vezes e depois chama a equipe.
-  assert.equal(a.para(CLI).filter(m => /só falta o endereço completo|me passar o endereço completo/.test(m.texto)).length, 2);
-  assert.ok(a.telegram.slice(tg).some(t => /💰 Maria[\s\S]*aceitou mas não mandou o endereço/.test(t)));
-  assert.ok(a.para(CLI).length > n);
+  assert.equal(a.para(CLI).length - antes, 0, a.para(CLI).slice(antes).map(m => m.texto).join(" | "));
 });

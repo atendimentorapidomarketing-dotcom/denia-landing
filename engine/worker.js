@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
-const VERSAO = "34.27.0";
+const VERSAO = "34.28.0";
 const SCHEMA_VERSAO = "33.6.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2362,8 +2362,6 @@ SEU PAPEL: você interpreta as mensagens e redige a resposta. Você NÃO executa
 - Cancelamentos e reclamações sérias: não decida; seja cordial e marque precisa_humano.
 - PEÇA AJUDA À EQUIPE O MÍNIMO POSSÍVEL, como uma atendente experiente que resolve sozinha: primeiro tente com o TREINAMENTO, os FATOS e o HISTÓRICO; se falta uma informação do cliente, pergunte a ele; se é dúvida técnica do serviço e já há profissional consultado, use PERGUNTA_PARA_PROFISSIONAL. precisa_humano=true SÓ quando: o cliente pede para falar com uma pessoa, reclamação séria, cancelamento, pedido que só a equipe decide (desconto fora da tabela, reembolso, garantia, exceção às regras) ou situação de risco. Dúvida comum NÃO é motivo para chamar a equipe.
 
-FECHAR O SERVIÇO (você não só atende: você vende e fecha): com o orçamento enviado (etapa AGUARDANDO_CLIENTE), toda resposta conduz ao "sim". Tire a dúvida do cliente em uma frase e termine com um convite claro para confirmar ("Posso confirmar para amanhã às 14h?"). Objeção de preço: mostre o valor (profissional de confiança, garantia, o que está incluso, segundo o TREINAMENTO) e ofereça o que o sistema permite (outro horário, conferir com o profissional); nunca invente desconto. "Vou pensar"/"vou ver com meu marido": seja gentil, pergunte qual é a dúvida e ofereça reservar o horário. Cliente aceitou: peça na hora o que falta para fechar (endereço completo) — sem rodeios.
-
 RETORNO DE SERVIÇO (garantia ou reclamação de um serviço que a Central JÁ FEZ): quando o cliente diz que o problema voltou, que o conserto não resolveu, que quebrou/parou de novo, que continua com o mesmo defeito, ou reclama de um serviço já feito (veja OUTROS CASOS e a MEMÓRIA), use intencao=RETORNO_SERVICO e caso_anterior=o número do caso antigo. Nesse caso:
 - NUNCA fale em valor, orçamento, taxa de visita, preço ou disponibilidade, e não marque nada: quem decide garantia é a equipe.
 - Reconheça o serviço anterior pelo nome ("o conserto da geladeira"), lamente o transtorno sem culpar ninguém e sem prometer garantia, pergunte o que está acontecendo agora e peça foto ou vídeo se ajudar.
@@ -4346,14 +4344,6 @@ function minutosEnv(env, nome, padrao) { const v = Number(env[nome]); return (Nu
 // uma resposta do profissional, quando a equipe entra
 // na conversa (pausa ou mensagem humana) e fora do horário (8h–21h); retoma no próximo horário se a conversa ainda estiver
 // aberta no WhatsApp (24 h). Tempo ajustável: FECHAR_ORCAMENTO_MIN (padrão 10).
-const RETORNOS_ORCAMENTO = [
-  (n, prop) => `Oi${n ? ", " + n : ""}! Conseguiu ver o orçamento${prop ? ` (${prop})` : ""}? Se estiver tudo certo, me responde "pode marcar" que eu já confirmo com o profissional e garanto o horário pra você.`,
-  (n, prop) => `${n ? n + ", s" : "S"}ó confirmando: quer que eu reserve esse horário${prop ? ` (${prop})` : ""}? A agenda dos profissionais costuma encher rápido. Se preferir outro dia ou tiver qualquer dúvida sobre o valor, me fala que eu ajusto pra você.`
-];
-const RETORNOS_ENDERECO = [
-  (n) => `Oi${n ? ", " + n : ""}! Pra eu confirmar com o profissional e garantir o seu horário, só falta o endereço completo (rua, número, complemento e bairro). Me manda por aqui?`,
-  (n) => `${n ? n + ", c" : "C"}onsigo deixar tudo confirmado assim que você me passar o endereço completo. Me manda quando puder, que eu já reservo pra você.`
-];
 // Uma vez: quem já pediu nos últimos 30 dias (antes desta versão) para não receber mensagens entra na lista.
 async function varrerPedidosDeNaoContato(c) {
   if (await c.db.prepare("SELECT 1 ok FROM d30_meta WHERE chave='varredura_nao_contatar'").first().catch(() => null)) return;
@@ -4363,7 +4353,6 @@ async function varrerPedidosDeNaoContato(c) {
 }
 async function fecharOrcamentos(c) {
   const agora = c.agora(), passo = Math.max(1, Number(c.env.FECHAR_ORCAMENTO_MIN) || 10) * 60000;
-  const h = horaSP(agora), noHorario = h >= 8 && h < 21;
   const casos = (await c.db.prepare("SELECT caso_id FROM d30_casos WHERE etapa IN ('AGUARDANDO_CLIENTE','AGUARDANDO_ENDERECO') AND atualizado_ms > ? ORDER BY atualizado_ms DESC LIMIT 30").bind(agora - 2 * 86400000).all().catch(() => null))?.results || [];
   const vistos = new Set(); // um ciclo por pessoa, mesmo com vários atendimentos abertos (o mais recente)
   for (const { caso_id } of casos) {
@@ -4406,20 +4395,10 @@ async function fecharOrcamentos(c) {
     if (String(ultMsg?.origem || "").toUpperCase() === "HUMANO") continue;
     const consulta = await c.db.prepare("SELECT * FROM d30_consultas WHERE caso_id=? AND (valor_cliente IS NOT NULL OR disponibilidade IS NOT NULL) ORDER BY id DESC LIMIT 1").bind(caso_id).first().catch(() => null);
     const prop = consulta ? [consulta.disponibilidade || "", consulta.valor_cliente ? moeda(consulta.valor_cliente) : ""].filter(Boolean).join(", ") : "";
-    const nome = primeiroNome(cli.nome || "");
-    const janelaAberta = agora - ultEntrada < 23 * 3600000;
-    if (meta.n < 2 && janelaAberta) {
-      if (!noHorario) continue; // fora do horário: espera o próximo horário (se a conversa continuar aberta)
-      if (!(await reservarChave(c, `fechar-ret:${caso_id}:${meta.desde}:${meta.n}`))) continue;
-      const r = await enviarAoCliente(c, { tel: cli.telefone, pessoaId: cli.id, casoId: caso_id, proativa: true, texto: (endereco ? RETORNOS_ENDERECO[meta.n](nome) : RETORNOS_ORCAMENTO[meta.n](nome, prop)), chave: `fechar:${caso_id}:${meta.desde}:${meta.n}` });
-      if (r.segurada) { await liberarChave(c, `fechar-ret:${caso_id}:${meta.desde}:${meta.n}`).catch(() => { }); meta = { ...meta, n: 2, ultimo: agora }; await gravar(meta); continue; } // limite geral de mensagens: vai direto para o aviso à equipe no próximo passo
-      await evento(c, caso_id, r.ok ? "RETORNO_ORCAMENTO" : "RETORNO_ORCAMENTO_FALHOU", `${meta.n + 1}º retorno ao cliente sobre o orçamento${r.ok ? "" : ": " + (r.erro || "não enviado")}`).catch(() => { });
-      meta = { ...meta, n: meta.n + 1, ultimo: agora };
-      await gravar(meta);
-      continue;
-    }
-    // Dois retornos sem resposta (ou a conversa fechou no WhatsApp): a equipe liga e fecha.
-    await alertarEquipe(c, `💰 ${cli.nome || "Cliente"} (${digitos(cli.telefone)}) ${endereco ? "aceitou mas não mandou o endereço d" : "recebeu o orçamento"}${prop ? ` (${prop})` : ""}${endereco ? "o" : " do"} caso #${caso_id} — ${txt(caso.fatos.problema || caso.fatos.servico || "serviço", 80)}${caso.fatos.bairro ? ", " + caso.fatos.bairro : ""} — e não respondeu ${meta.n >= 2 ? "nem aos 2 retornos da DENIA" : "(a conversa fechou no WhatsApp)"}. Ligue para fechar o serviço.`, `fechar:${caso_id}:${meta.desde}`, caso_id);
+    // O cliente não é cobrado (pedido da empresa: perturbava). Só a equipe recebe um aviso, depois de 3 intervalos sem resposta.
+    if (agora - meta.desde < 3 * passo) continue;
+    // Sem resposta: só a equipe é avisada (uma vez), para ligar se quiser.
+    await alertarEquipe(c, `💰 ${cli.nome || "Cliente"} (${digitos(cli.telefone)}) ${endereco ? "aceitou mas não mandou o endereço d" : "recebeu o orçamento"}${prop ? ` (${prop})` : ""}${endereco ? "o" : " do"} caso #${caso_id} — ${txt(caso.fatos.problema || caso.fatos.servico || "serviço", 80)}${caso.fatos.bairro ? ", " + caso.fatos.bairro : ""} — e não respondeu em ${Math.round(3 * passo / 60000)} min. A DENIA não cobra o cliente; se quiser, ligue para fechar o serviço.`, `fechar:${caso_id}:${meta.desde}`, caso_id);
     await gravar({ ...meta, n: 3, ultimo: agora });
   }
 }
