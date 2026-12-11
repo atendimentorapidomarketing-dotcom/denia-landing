@@ -1882,3 +1882,7 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .fin-tela-cheia .lista-rolavel { max-height: none; overflow-y: visible; }
 .fin-tela-cheia .fin-lanc-topo { position: sticky; top: -18px; z-index: 3; background: var(--bg); padding: 10px 0; }
 body.fundo-travado-cheia { overflow: hidden; }
+/* A animação de entrada da página (transform) faria a tela cheia ficar presa dentro do conteúdo, sem rolar com a roda do mouse. */
+body.fundo-travado-cheia .conteudo, .conteudo:has(.fin-tela-cheia) { animation: none !important; transform: none !important; filter: none !important; }
+/* Na tela cheia, a roda do mouse sobre a tabela rola a tela (a lista não segura a rolagem). */
+.fin-tela-cheia .lista-rolavel, .fin-tela-cheia .tabela-rolagem { overscroll-behavior: auto; max-height: none; }

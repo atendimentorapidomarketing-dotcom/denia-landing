@@ -8799,7 +8799,7 @@ Botão só com texto = resposta.` })),
   const admEstado = { mes: null, moeda: "BRL" };
   const dinA = c => dinheiroFin(c, admEstado.moeda);
   const hojeUi = () => isoLocal(new Date());
-  const ABAS_ADMIN = { hoje: "O dia", agenda: "Agenda e compromissos", contas: "Banco e caixa", alugueis: "Lojistas e aluguéis", fixas: "Contas fixas", manutencao: "Manutenção e obrigações", documentos: "Documentos e validades", relatorio: "Relatório do mês", cadastros: "Fornecedores e centros de custo", empresas: "Todas as empresas", tarefas: "Tarefas e compromissos", geral: "Agenda de todas as empresas", ajustes: "Ajustes e importação", avisos: "WhatsApp e celular", equipe: "Relatório da equipe" };
+  const ABAS_ADMIN = { hoje: "O dia", agenda: "Agenda e compromissos", contas: "Banco e caixa", cadastrados: "Cadastrados", alugueis: "Lojistas e aluguéis", fixas: "Contas fixas", manutencao: "Manutenção e obrigações", documentos: "Documentos e validades", relatorio: "Relatório do mês", cadastros: "Fornecedores e centros de custo", empresas: "Todas as empresas", tarefas: "Tarefas e compromissos", geral: "Agenda de todas as empresas", ajustes: "Ajustes e importação", avisos: "WhatsApp e celular", equipe: "Relatório da equipe" };
   const ABAS_EQUIPE = ["hoje", "agenda", "manutencao", "tarefas", "geral", "avisos", "equipe"];
   const entradaTxt = (valor, ph, extra = {}) => h("input", { class: "entrada", type: "text", value: valor ?? "", placeholder: ph || "", ...extra });
   const entradaData = valor => h("input", { class: "entrada", type: "date", value: valor || "" });
@@ -8819,7 +8819,7 @@ Botão só com texto = resposta.` })),
     if (!pode("ADMIN") && !ABAS_EQUIPE.includes(aba)) aba = "hoje";
     const corpo = h("div", {}, carregando());
     el.append(corpo);
-    const fn = { hoje: admHoje, agenda: admAgenda, contas: admContas, alugueis: admAlugueis, fixas: admFixas, manutencao: admManutencao, documentos: admDocumentos, relatorio: admRelatorio, cadastros: admCadastros, empresas: admEmpresas, tarefas: admTarefas, geral: admAgendaGeral, ajustes: admAjustes, avisos: admAvisos, equipe: admEquipeRel }[aba];
+    const fn = { hoje: admHoje, agenda: admAgenda, contas: admContas, cadastrados: admCadastrados, alugueis: admAlugueis, fixas: admFixas, manutencao: admManutencao, documentos: admDocumentos, relatorio: admRelatorio, cadastros: admCadastros, empresas: admEmpresas, tarefas: admTarefas, geral: admAgendaGeral, ajustes: admAjustes, avisos: admAvisos, equipe: admEquipeRel }[aba];
     try { await fn(corpo, vivo); } catch (e) { if (vivo()) falha(corpo, e); }
   }
   const recarregarAdm = () => navegar();
@@ -9781,6 +9781,89 @@ Botão só com texto = resposta.` })),
   }
 
   // ----- Cadastros: fornecedores/prestadores e centros de custo (imóveis, pessoas, veículos…)
+  // ----- Cadastrados: tudo o que está cadastrado para pagar e receber, num lugar só (contas fixas, ganhos fixos,
+  // lojistas e avulsos/acordos em aberto), com busca, editar e excluir.
+  async function admCadastrados(el, vivo) {
+    const [op, rr, locs, av] = await Promise.all([fin("opcoes"), fin("recorrentes"), adm("locatarios").catch(() => ({ locatarios: [], descontos: [] })), fin("lancamentos?avulsos_abertos=1").catch(() => ({ lancamentos: [] }))]);
+    if (!vivo()) return;
+    const moeda = (op.config && op.config.moeda) || "BRL", din = c => dinheiroFin(c, moeda);
+    const FREQ = rr.frequencias || op.frequencias || {}, SEM = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+    const recarregar = () => navegar();
+    const confirmarExcluir = (titulo, texto) => modal({ titulo, conteudo: texto, confirmar: "Excluir de vez", perigo: true });
+    const itens = [];
+    for (const i of rr.recorrentes || []) itens.push({
+      grupo: i.tipo === "SAIDA" ? "pagar" : "receber", pausado: !i.ativo, tipo: i.tipo, nome: i.descricao, quem: i.contato || "", categoria: i.categoria || "", valor: i.valor_cent,
+      quando: (i.freq === "semanal" ? `toda ${SEM[i.dia_semana ?? 1]}` : `${FREQ[i.freq || "mensal"] || "Todo mês"}, dia ${i.dia}`) + (i.ate_mes ? ` · até ${mesBr(i.ate_mes)}` : ""),
+      tipoTxt: i.tipo === "SAIDA" ? "Conta fixa a pagar" : "Ganho fixo",
+      editar: () => formContaFixa(op, i, i.tipo, recarregar),
+      pausar: async () => { try { await fin(`recorrentes/${i.id}`, i.ativo ? { metodo: "DELETE" } : { metodo: "PUT", corpo: { ativo: true } }); aviso(i.ativo ? "Pausada." : "Reativada.", "ok"); recarregar(); } catch (e) { aviso(e.message, "erro"); } },
+      excluir: async () => { if (!(await confirmarExcluir(`Excluir “${i.descricao}”?`, "Sai do cadastro e as contas dela que ainda vão vencer (em aberto) são apagadas. O que já foi pago continua no financeiro."))) return; try { await fin(`recorrentes/${i.id}?excluir=1`, { metodo: "DELETE" }); aviso("Excluída.", "ok"); recarregar(); } catch (e) { aviso(e.message, "erro"); } },
+    });
+    for (const l of locs.locatarios || []) {
+      const total = l.aluguel_cent + l.condominio_cent + l.outras_cent, ds = (locs.descontos || []).filter(d => d.locatario_id === l.id);
+      itens.push({
+        grupo: "lojista", pausado: !l.ativo, tipo: "ENTRADA", nome: `${l.nome}${l.unidade ? " — " + l.unidade : ""}`, quem: l.responsavel || "", categoria: "Aluguéis recebidos", valor: total,
+        quando: (l.periodicidade === "semanal" ? `toda ${SEM[l.dia_semana ?? 1]}` : `todo mês, dia ${l.dia_venc}`) + (ds.length ? " · " + ds.map(textoDesconto).join("; ") : ""),
+        tipoTxt: "Aluguel (lojista)" + (l.periodicidade === "semanal" ? " · semanal" : ""),
+        editar: () => editarLocatario(l),
+        pausar: async () => { try { await adm(l.ativo ? `locatarios/${l.id}` : `locatarios/${l.id}/reativar`, l.ativo ? { metodo: "DELETE" } : { metodo: "POST", corpo: {} }); aviso(l.ativo ? "Contrato encerrado." : "Contrato reativado.", "ok"); recarregar(); } catch (e) { aviso(e.message, "erro"); } },
+        textoPausar: l.ativo ? "Encerrar" : "Reativar",
+        excluir: async () => { if (!(await confirmarExcluir(`Excluir ${l.nome}?`, "Apaga o cadastro e as cobranças em aberto deste lojista. O que já foi recebido continua no financeiro. Se o contrato só terminou, use Encerrar."))) return; try { await adm(`locatarios/${l.id}?excluir=1`, { metodo: "DELETE" }); aviso("Excluído.", "ok"); recarregar(); } catch (e) { aviso(e.message, "erro"); } },
+      });
+    }
+    for (const l of av.lancamentos || []) itens.push({
+      grupo: "avulso", pausado: false, tipo: l.tipo, nome: l.descricao, quem: l.contato || "", categoria: l.categoria || "", valor: l.valor_cent,
+      quando: `vence ${dataCurtaFin(l.data)}`, tipoTxt: l.tipo === "SAIDA" ? "Avulso a pagar" : l.origem === "acordo" ? "Parcela de acordo" : "Avulso a receber", data: l.data,
+      editar: () => editarLancamento(op, l, l.tipo, recarregar),
+      excluir: async () => { if (!(await confirmarExcluir("Excluir lançamento?", `${l.descricao} — ${din(l.valor_cent)}`))) return; try { await fin(`lancamentos/${l.id}`, { metodo: "DELETE" }); aviso("Excluído.", "ok"); recarregar(); } catch (e) { aviso(e.message, "erro"); } },
+    });
+    const est = admEstado.cad = admEstado.cad || { ver: "tudo", busca: "", cheia: false };
+    const FILTROS = [["tudo", "Tudo"], ["pagar", "A pagar"], ["receber", "Ganhos fixos"], ["lojista", "Lojistas"], ["avulso", "Avulsos e acordos"], ["pausado", "Pausados e encerrados"]];
+    const passa = i => est.ver === "pausado" ? i.pausado : !i.pausado && (est.ver === "tudo" || i.grupo === est.ver);
+    const qt = v => itens.filter(i => v === "pausado" ? i.pausado : !i.pausado && (v === "tudo" || i.grupo === v)).length;
+    const mensal = (i, f) => f === "semanal" ? i * 52 / 12 : i;
+    const ativos = itens.filter(i => !i.pausado);
+    const pagarMes = Math.round((rr.recorrentes || []).filter(i => i.ativo && i.tipo === "SAIDA").reduce((a, i) => a + ({ semanal: i.valor_cent * 52 / 12, bimestral: i.valor_cent / 2, trimestral: i.valor_cent / 3, semestral: i.valor_cent / 6, anual: i.valor_cent / 12 }[i.freq] ?? i.valor_cent), 0));
+    const receberMes = Math.round((rr.recorrentes || []).filter(i => i.ativo && i.tipo === "ENTRADA").reduce((a, i) => a + i.valor_cent, 0) + (locs.locatarios || []).filter(l => l.ativo).reduce((a, l) => a + mensal(l.aluguel_cent + l.condominio_cent + l.outras_cent, l.periodicidade), 0));
+    const corpo = h("tbody", {});
+    const resumo = h("p", { class: "sub", style: "margin:0 0 6px" });
+    const filtrar = () => {
+      const q = semAcentoBusca(est.busca);
+      const ls = itens.filter(i => passa(i) && (!q || semAcentoBusca([i.nome, i.quem, i.categoria, i.tipoTxt].join(" ")).includes(q)))
+        .sort((a, b) => a.grupo.localeCompare(b.grupo) || String(a.data || "").localeCompare(String(b.data || "")) || a.nome.localeCompare(b.nome, "pt-BR"));
+      resumo.textContent = `${ls.length} cadastro(s)`;
+      trocar(corpo, ls.length ? ls.map(i => h("tr", { class: i.pausado ? "fin-previsto" : "" },
+        h("td", {}, h("strong", { text: i.nome }), h("div", { class: "prb-meta", text: [i.tipoTxt, i.quem].filter(Boolean).join(" · ") })),
+        h("td", { class: i.tipo === "ENTRADA" ? "fin-mais" : "fin-menos", text: (i.tipo === "ENTRADA" ? "+ " : "− ") + din(i.valor) }),
+        h("td", { text: i.quando }), h("td", { text: i.categoria || "—" }),
+        h("td", {}, h("div", { class: "acoes", style: "flex-wrap:nowrap" }, botao("Editar", i.editar, "btn-secundario btn-pequeno"),
+          i.pausar ? botao(i.textoPausar || (i.pausado ? "Reativar" : "Pausar"), i.pausar, "btn-secundario btn-pequeno") : null,
+          botao("Excluir", i.excluir, "btn-perigo btn-pequeno"))))) : h("tr", {}, h("td", { colspan: "5" }, h("p", { class: "sub", style: "margin:8px 0", text: est.busca ? "Nada encontrado com essa busca." : "Nada cadastrado aqui." }))));
+    };
+    const busca = h("input", { class: "entrada fin-busca", type: "search", placeholder: "Buscar nome, quem paga/recebe ou categoria", "aria-label": "Buscar cadastro", value: est.busca });
+    busca.addEventListener("input", () => { est.busca = busca.value; filtrar(); });
+    const chips = h("div", { class: "abas abas-chips", role: "group", "aria-label": "Filtro" }, FILTROS.map(([v, n]) => h("button", { type: "button", class: "aba" + (est.ver === v ? " ativo" : ""), "aria-pressed": est.ver === v ? "true" : "false",
+      onclick: e => { est.ver = v; chips.querySelectorAll(".aba").forEach(b => { b.classList.toggle("ativo", b === e.currentTarget); b.setAttribute("aria-pressed", b === e.currentTarget ? "true" : "false"); }); filtrar(); } }, `${n} (${qt(v)})`)));
+    const painel = h("section", { class: "cartao vidro" + (est.cheia ? " fin-tela-cheia" : ""), style: "margin-top:12px" });
+    const botaoCheia = botao(est.cheia ? "Sair da tela cheia" : "Tela cheia", () => { est.cheia = !est.cheia; painel.classList.toggle("fin-tela-cheia", est.cheia); document.body.classList.toggle("fundo-travado-cheia", est.cheia); botaoCheia.textContent = est.cheia ? "Sair da tela cheia" : "Tela cheia"; }, "btn-secundario btn-pequeno");
+    document.body.classList.toggle("fundo-travado-cheia", Boolean(est.cheia));
+    painel.append(h("div", { class: "fin-lanc-topo" }, h("h3", { style: "margin:0", text: "Tudo o que está cadastrado" }), botaoCheia), h("div", { class: "fin-filtros" }, chips, busca), resumo,
+      h("div", { class: "tabela-rolagem" }, h("table", { class: "tabela fin-tabela" }, h("thead", {}, h("tr", {}, ["Cadastro", "Valor", "Quando", "Categoria", ""].map(c => h("th", { text: c })))), corpo)));
+    filtrar();
+    trocar(el, cabeca("Cadastrados", "Todos os custos e recebimentos cadastrados num lugar só: contas fixas a pagar, ganhos fixos, aluguéis dos lojistas e lançamentos avulsos ou parcelas de acordo em aberto. Edite, pause ou exclua aqui.",
+        botao("+ Conta a pagar", () => formContaFixa(op, null, "SAIDA", recarregar), "btn-primario"),
+        botao("+ Ganho fixo", () => formContaFixa(op, null, "ENTRADA", recarregar), "btn-secundario"),
+        botao("+ Lojista", () => editarLocatario(null), "btn-secundario"),
+        botao("+ Avulso", () => editarLancamento(op, null, "SAIDA", recarregar), "btn-secundario")),
+      h("section", { class: "grade grade-4" },
+        metrica("A pagar por mês (fixas)", din(pagarMes), `${itens.filter(i => i.grupo === "pagar" && !i.pausado).length} conta(s) fixa(s)`),
+        metrica("A receber por mês (fixos)", din(receberMes), `${itens.filter(i => i.grupo === "lojista" && !i.pausado).length} lojista(s) + ${itens.filter(i => i.grupo === "receber" && !i.pausado).length} ganho(s) fixo(s)`),
+        metrica("Sobra fixa por mês", din(receberMes - pagarMes), "antes dos variáveis"),
+        metrica("Avulsos e acordos em aberto", String(itens.filter(i => i.grupo === "avulso").length), din(itens.filter(i => i.grupo === "avulso").reduce((a, i) => a + (i.tipo === "ENTRADA" ? i.valor : -i.valor), 0)) + " (saldo)")),
+      painel);
+  }
+  const semAcentoBusca = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
   // ----- Contas fixas: o cadastro de tudo que se repete (a pagar e a receber), com editar, pausar e excluir.
   async function formContaFixa(op, x, tipoInicial, depois) {
     const tipo = h("select", { class: "entrada", disabled: Boolean(x) }, h("option", { value: "SAIDA", text: "Conta fixa a pagar" }), h("option", { value: "ENTRADA", text: "Ganho fixo a receber" }));
