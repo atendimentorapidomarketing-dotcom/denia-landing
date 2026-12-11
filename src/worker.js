@@ -20,7 +20,7 @@
 //   CONTATO_WHATSAPP, CONTATO_EMAIL  (opcionais) botões de contato do site
 // ============================================================================
 
-import { ajusteInfomix } from "./ajuste-infomix.js";
+import { ajusteInfomix, ajusteInfomix15 } from "./ajuste-infomix.js";
 import { NUCLEO_VERSAO, impressaoDoNucleo } from "./nucleo.js";
 import { apiMarketing, apiAssistente, analisarAvaliacoesPendentes, relatoriosDaSemana, medirPosicoesDaSemana } from "./marketing.js";
 import { retornoMeta, servirMidiaPublica, publicarPendentes } from "./meta.js";
@@ -45,7 +45,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.82.0";
+const VERSAO = "3.83.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -1859,6 +1859,7 @@ export default {
       await vigiarWhatsapp(env).catch(e => console.error("whatsapp", e?.message));
       await vigiarRecebimento(env).catch(e => console.error("vigia de recebimento", e?.message));
       if (await aCada(env, "ajuste_infomix", 10 * 60000)) await ajusteInfomix(env, agora(env)).then(r => r && !r.ja && !r.erro && console.log("ajuste infomix", JSON.stringify(r).slice(0, 2000))).catch(e => console.error("ajuste infomix", e?.message));
+      if (await aCada(env, "ajuste_infomix15", 10 * 60000)) await ajusteInfomix15(env, agora(env)).catch(e => console.error("ajuste infomix 15%", e?.message));
       await financeiroDoCron(env, { ...(await kitZap(env)), openai: openaiBruto, enviarEmail: (para, assunto, texto, anexos) => enviarEmail(env, para, assunto, texto, anexos), emailConfigurado: () => emailConfigurado(env), responsaveis: o => responsaveisDa(env, o) }).catch(e => console.error("financeiro", e?.message));
       await limparBanco(env).catch(e => console.error("limpeza", e?.message));
       await sincronizarTemporada(env, await kitZap(env)).catch(e => console.error("temporada", e?.message));

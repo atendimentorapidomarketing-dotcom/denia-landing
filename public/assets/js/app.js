@@ -327,6 +327,10 @@
       return;
     }
     estado.paginaViva = null;
+    // Recarregar a mesma tela (ex.: depois de "Paguei"/"Recebi") não volta para o topo: guarda onde a pessoa estava.
+    const chaveTela = location.hash + "|" + (estado.org ? estado.org.id : "");
+    const rolagem = estado.ultimaTela === chaveTela ? guardarRolagem($("conteudo")) : null;
+    estado.ultimaTela = chaveTela;
     const id = ++estado.render;
     $("titulo-pagina").replaceChildren(estado.org ? h("span", { class: "migalha", text: estado.org.nome + " / " }) : "", rota.titulo);
     document.title = rota.titulo + " — DENIA";
@@ -353,6 +357,18 @@
     }
     try { await rota.render(el, param, () => id === estado.render); }
     catch (e) { if (id === estado.render) falha(el, e); }
+    if (rolagem && id === estado.render) restaurarRolagem(el, rolagem);
+  }
+  function guardarRolagem(el) {
+    const caixas = [...el.querySelectorAll(".lista-rolavel, .tabela-rolagem, .fin-tela-cheia")].map(x => [x.scrollTop, x.scrollLeft]);
+    return { y: window.scrollY, x: window.scrollX, topo: el.scrollTop, caixas };
+  }
+  function restaurarRolagem(el, r) {
+    const aplicar = () => {
+      window.scrollTo(r.x, r.y); el.scrollTop = r.topo;
+      [...el.querySelectorAll(".lista-rolavel, .tabela-rolagem, .fin-tela-cheia")].forEach((x, i) => { if (r.caixas[i]) { x.scrollTop = r.caixas[i][0]; x.scrollLeft = r.caixas[i][1]; } });
+    };
+    aplicar(); requestAnimationFrame(() => { aplicar(); requestAnimationFrame(aplicar); });
   }
 
   // Celular: listas longas mostram 15 linhas e um botão "Ver mais" (em vez de uma rolagem dentro da página).
@@ -8619,12 +8635,25 @@ Botão só com texto = resposta.` })),
             botao("Editar", () => editarLancamento(op, l, l.tipo, recarregar), "btn-secundario btn-pequeno"),
             botao("Apagar", async () => { if (!(await modal({ titulo: "Apagar lançamento?", conteudo: `${l.descricao} — ${din(l.valor_cent)}`, confirmar: "Apagar", perigo: true }))) return; try { await fin(`lancamentos/${l.id}`, { metodo: "DELETE" }); aviso("Apagado.", "ok"); recarregar(); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario btn-pequeno"))))))))) :
         h("p", { class: "sub", text: todos.length ? "Nada com esse filtro." : mes > mesAtualLocal() ? "Nada programado para este mês." : "Nenhum lançamento neste mês." }));
-      encurtarListas(tabela);
+      if (!finEstado.telaCheia) encurtarListas(tabela);
     };
     busca.addEventListener("input", () => { finEstado.busca = busca.value; desenhar(); });
     const chips = h("div", { class: "abas abas-chips", role: "group", "aria-label": "Filtro" }, filtros.map(([v, n]) => h("button", { type: "button", class: "aba" + (finEstado.filtro === v ? " ativo" : ""), "aria-pressed": finEstado.filtro === v ? "true" : "false",
       onclick: e => { finEstado.filtro = v; chips.querySelectorAll(".aba").forEach(b => { b.classList.toggle("ativo", b === e.currentTarget); b.setAttribute("aria-pressed", b === e.currentTarget ? "true" : "false"); }); desenhar(); } }, n)));
-    blocos.push(h("section", { class: "cartao vidro", style: "margin-top:12px" }, h("h3", { style: "margin:0 0 8px", text: `Lançamentos de ${nomeMesUi(mes)}` }), h("div", { class: "fin-filtros" }, chips, busca), tabela));
+    const painelLanc = h("section", { class: "cartao vidro" + (finEstado.telaCheia ? " fin-tela-cheia" : ""), style: "margin-top:12px" });
+    const botaoTela = botao(finEstado.telaCheia ? "Sair da tela cheia" : "Tela cheia", () => alternarTelaCheia(), "btn-secundario btn-pequeno", { title: "Abrir a lista em tela cheia (Esc para sair)" });
+    function alternarTelaCheia(forcar) {
+      finEstado.telaCheia = forcar !== undefined ? forcar : !finEstado.telaCheia;
+      painelLanc.classList.toggle("fin-tela-cheia", finEstado.telaCheia);
+      document.body.classList.toggle("fundo-travado-cheia", finEstado.telaCheia);
+      botaoTela.textContent = finEstado.telaCheia ? "Sair da tela cheia" : "Tela cheia";
+      desenhar();
+    }
+    if (!finEstado.escTelaCheia) { finEstado.escTelaCheia = true; document.addEventListener("keydown", e => { if (e.key === "Escape" && finEstado.telaCheia && !document.querySelector(".modal")) { const b = document.querySelector(".fin-tela-cheia .fin-sair-cheia"); if (b) b.click(); } }); }
+    botaoTela.classList.add("fin-sair-cheia");
+    document.body.classList.toggle("fundo-travado-cheia", Boolean(finEstado.telaCheia));
+    painelLanc.append(h("div", { class: "fin-lanc-topo" }, h("h3", { style: "margin:0", text: `Lançamentos de ${nomeMesUi(mes)}` }), botaoTela), h("div", { class: "fin-filtros" }, chips, busca), tabela);
+    blocos.push(painelLanc);
     desenhar();
     const analise = h("div", {});
     blocos.push(blocoFluxo());

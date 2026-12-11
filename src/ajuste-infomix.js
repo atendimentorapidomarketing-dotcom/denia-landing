@@ -226,18 +226,8 @@ export async function ajusteInfomix(env, agoraMs = Date.now(), { forcarOrg = nul
     log.push(`Conta fixa pausada (não está na Central ou estava duplicada): ${r.descricao} ${(r.valor_cent / 100).toFixed(2)} dia ${r.dia}`);
   }
 
-  // 4) Ganho fixo: 15% Lojas Thiago, R$ 2.083,33 todo dia 15.
-  const ents = await all("SELECT * FROM fin_recorrente WHERE org_id=? AND tipo='ENTRADA'", org);
-  const t15 = ents.filter(r => /15 ?%|lojas thiago/.test(n0(r.descricao))).sort((a, b) => b.ativo - a.ativo || a.id - b.id);
-  backup.recorrentes.push(...t15);
-  if (t15[0]) {
-    if (t15[0].valor_cent !== c(2083.33) || t15[0].dia !== 15 || !t15[0].ativo) log.push(`15% Lojas Thiago: ${(t15[0].valor_cent / 100).toFixed(2)} dia ${t15[0].dia} → 2083.33 dia 15`);
-    await run("UPDATE fin_recorrente SET valor_cent=?, dia=15, ativo=1, freq='mensal', ultimo_mes=CASE WHEN ultimo_mes IS NULL OR ultimo_mes < '2026-11' THEN '2026-11' ELSE ultimo_mes END WHERE id=?", c(2083.33), t15[0].id);
-    for (const r of t15.slice(1).filter(r => r.ativo)) { await run("UPDATE fin_recorrente SET ativo=0 WHERE id=?", r.id); await apagarLanc(await all("SELECT * FROM fin_lanc WHERE org_id=? AND recorrente_id=? AND pago=0 AND data>=?", org, r.id, A_PARTIR + "-01"), null); log.push(`15% Lojas Thiago duplicado pausado: ${r.descricao}`); }
-  } else {
-    await run("INSERT INTO fin_recorrente(org_id,tipo,descricao,valor_cent,categoria,dia,ativo,ultimo_mes,criado_ms,freq,inicio_mes,contato) VALUES(?,'ENTRADA','15% Lojas Thiago',?,'Outras receitas',15,1,'2026-11',?,'mensal',?,'Thiago')", org, c(2083.33), agoraMs, A_PARTIR);
-    log.push("Ganho fixo cadastrado: 15% Lojas Thiago, 2083.33 todo dia 15");
-  }
+  // 4) 15% Lojas Thiago: já terminou (pedido do fundador, 11/12/2026) — ver encerrar15Thiago.
+  await encerrar15Thiago(env, org, agoraMs, backup, log, apagarLanc);
 
   // 5) Cria o que faltar de dezembro (cobranças e contas) com o cadastro novo.
   await gerarCobrancas(env, org, A_PARTIR, agoraMs).catch(() => 0);
@@ -249,4 +239,35 @@ export async function ajusteInfomix(env, agoraMs = Date.now(), { forcarOrg = nul
   await run("INSERT INTO adm_historico(org_id,tipo,item_id,acao,titulo,detalhe,por,por_id,canal,ms) VALUES(?,?,?,?,?,?,?,?,?,?)",
     org, "FINANCEIRO", null, "AJUSTE", "Cadastro acertado com a Central Administrativa (11/12/2026)", log.join("\n").slice(0, 20000), "DENIA", null, "sistema", agoraMs).catch(() => { });
   return resumo;
+}
+
+// O 15% das lojas do Thiago terminou: a conta fixa de entrada é pausada e o que estava em aberto de dez/2026 em diante sai.
+async function encerrar15Thiago(env, org, agoraMs, backup, log, apagarLanc) {
+  const ents = (await env.DB.prepare("SELECT * FROM fin_recorrente WHERE org_id=? AND tipo='ENTRADA'").bind(org).all()).results || [];
+  const t15 = ents.filter(r => /15 ?%|lojas thiago/.test(n0(r.descricao)));
+  backup.recorrentes.push(...t15);
+  for (const r of t15) {
+    if (r.ativo) { await env.DB.prepare("UPDATE fin_recorrente SET ativo=0 WHERE id=?").bind(r.id).run(); log.push(`Encerrado (já terminou): ${r.descricao}`); }
+    await apagarLanc((await env.DB.prepare("SELECT * FROM fin_lanc WHERE org_id=? AND recorrente_id=? AND pago=0 AND data>=?").bind(org, r.id, A_PARTIR + "-01").all()).results || [], `${r.descricao}`);
+  }
+  // Avulsos trazidos da Central com o mesmo nome.
+  await apagarLanc((await env.DB.prepare("SELECT * FROM fin_lanc WHERE org_id=? AND tipo='ENTRADA' AND pago=0 AND data>=? AND recorrente_id IS NULL AND (lower(descricao) LIKE '%15%%' AND lower(descricao) LIKE '%thiago%')").bind(org, A_PARTIR + "-01").all()).results || [], "15% Lojas Thiago (avulsos)");
+}
+// Para quando o ajuste principal já rodou antes desta correção: roda uma vez, na mesma empresa.
+export async function ajusteInfomix15(env, agoraMs = Date.now()) {
+  const K = "ajuste_infomix_202612_15thiago";
+  if (await env.DB.prepare("SELECT 1 FROM plt_meta WHERE chave=?").bind(K).first().catch(() => null)) return { ja: true };
+  const principal = await env.DB.prepare("SELECT valor FROM plt_meta WHERE chave=?").bind(CHAVE).first().catch(() => null);
+  if (!principal) return { esperando: true }; // o principal ainda não rodou (e ele já encerra o 15%)
+  const org = JSON.parse(principal.valor).org;
+  const backup = { recorrentes: [], lancamentos_apagados: [] }, log = [];
+  const apagarLanc = async (rows, motivo) => {
+    for (const r of rows) { backup.lancamentos_apagados.push(r); await env.DB.prepare("DELETE FROM fin_lanc WHERE id=?").bind(r.id).run(); }
+    if (rows.length && motivo) log.push(`${motivo}: ${rows.length} lançamento(s) em aberto removido(s)`);
+  };
+  await encerrar15Thiago(env, org, agoraMs, backup, log, apagarLanc);
+  await env.DB.prepare("INSERT OR REPLACE INTO plt_meta(chave,valor) VALUES(?,?)").bind(K, JSON.stringify({ org, feito_ms: agoraMs, mudancas: log, backup })).run();
+  await env.DB.prepare("INSERT INTO adm_historico(org_id,tipo,item_id,acao,titulo,detalhe,por,por_id,canal,ms) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .bind(org, "FINANCEIRO", null, "AJUSTE", "15% Lojas Thiago encerrado (já terminou)", log.join("\n") || "Nada em aberto para remover.", "DENIA", null, "sistema", agoraMs).run().catch(() => { });
+  return { org, mudancas: log };
 }

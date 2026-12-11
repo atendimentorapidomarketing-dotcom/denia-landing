@@ -1875,3 +1875,10 @@ html.apr-cheia-ativa, html.apr-cheia-ativa body { overflow: hidden; }
 .msg-resposta { display: flex; gap: 8px; align-items: flex-end; margin-top: 10px; }
 .msg-resposta textarea { flex: 1; }
 @media (max-width: 760px) { .msg-caixa { grid-template-columns: 1fr; } .msg-lista { max-height: 240px; } }
+
+/* Lançamentos do financeiro em tela cheia */
+.fin-lanc-topo { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; }
+.fin-tela-cheia { position: fixed; inset: 0; z-index: 50; margin: 0 !important; border-radius: 0; overflow: auto; overscroll-behavior: contain; background: var(--bg); padding: 18px clamp(12px, 3vw, 32px) 32px; }
+.fin-tela-cheia .lista-rolavel { max-height: none; overflow-y: visible; }
+.fin-tela-cheia .fin-lanc-topo { position: sticky; top: -18px; z-index: 3; background: var(--bg); padding: 10px 0; }
+body.fundo-travado-cheia { overflow: hidden; }
