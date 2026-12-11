@@ -5418,6 +5418,9 @@ test("Ajuste único do Infomix: cadastro igual à Central, Mateus mensal, acordo
   assert.equal(parc.length, 16);
   assert.equal(parc.reduce((s, x) => s + x.valor_cent, 0), 774954);
   assert.deepEqual([parc[0].data, parc[15].valor_cent], ["2026-12-18", 24954]);
+  const cad = await ok(F + "/lancamentos?avulsos_abertos=1");
+  assert.equal(cad.lancamentos.filter(x => x.origem === "acordo").length, 16, "Cadastrados mostra as parcelas do acordo");
+  assert.ok(cad.lancamentos.every(x => !x.pago && !x.recorrente_id && x.origem !== "aluguel"));
   assert.equal(q("SELECT valor_cent FROM fin_lanc WHERE locatario_id=? AND competencia='2026-12' AND origem='aluguel'", info)[0].valor_cent, 387477);
   // Isenção da Limpeza Zona Sul em dezembro: sem cobrança.
   const lz = q("SELECT id FROM adm_locatarios WHERE nome='LIMPEZA ZONA SUL'")[0].id;

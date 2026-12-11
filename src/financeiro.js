@@ -508,6 +508,11 @@ export async function rotasFinanceiro(request, env, k, orgId, papel, resto) {
   }
   if (partes[0] === "lancamentos" && !partes[1]) {
     if (metodo === "GET") {
+      // Cadastrados: tudo o que está em aberto e não é conta fixa nem aluguel (avulsos programados, parcelas de acordo...).
+      if (url.searchParams.get("avulsos_abertos") === "1") {
+        const ls = (await env.DB.prepare("SELECT * FROM fin_lanc WHERE org_id=? AND pago=0 AND recorrente_id IS NULL AND COALESCE(origem,'') NOT IN ('aluguel','recorrente') ORDER BY data, id LIMIT 1500").bind(orgId).all()).results || [];
+        return json({ lancamentos: ls });
+      }
       const mes = mesPedido(), tipo = url.searchParams.get("tipo"), status = url.searchParams.get("status"), q = re(url.searchParams.get("q"), 60);
       let sql = "SELECT * FROM fin_lanc WHERE org_id=? AND data BETWEEN ? AND ?"; const args = [orgId, mes + "-01", mes + "-" + ultimoDia(mes)];
       if (tipo === "ENTRADA" || tipo === "SAIDA") { sql += " AND tipo=?"; args.push(tipo); }
