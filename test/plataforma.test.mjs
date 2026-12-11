@@ -5397,6 +5397,7 @@ test("Ajuste único do Infomix: cadastro igual à Central, Mateus mensal, acordo
   await ok(F + "/recorrentes", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Luz Light", valor: "3.900,00", dia: 27, frequencia: "mensal", inicio_mes: "2026-10" } });
   await ok(F + "/recorrentes", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Segurança Wilson", valor: "900,00", dia: 30, frequencia: "mensal", inicio_mes: "2026-10" } });
   await ok(F + "/recorrentes", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Assinatura antiga", valor: "50,00", dia: 3, frequencia: "mensal", inicio_mes: "2026-10" } });
+  await ok(F + "/recorrentes", { metodo: "POST", corpo: { tipo: "ENTRADA", descricao: "15% Lojas Thiago", valor: "2.083,33", dia: 15, frequencia: "mensal", inicio_mes: "2026-10" } });
   q("UPDATE plt_organizacoes SET nome='Shopping Infomix Botafogo' WHERE id=1");
   const pagos0 = q("SELECT COUNT(*) n, SUM(valor_cent) s FROM fin_lanc WHERE pago=1")[0];
 
@@ -5431,13 +5432,17 @@ test("Ajuste único do Infomix: cadastro igual à Central, Mateus mensal, acordo
   assert.equal(q("SELECT COUNT(*) n FROM fin_lanc WHERE pago=0 AND descricao='Assinatura antiga' AND data>='2026-12-01'")[0].n, 0);
   const totalMes = recs.filter(x => (x.freq || "mensal") === "mensal").reduce((s, x) => s + x.valor_cent, 0);
   assert.equal(totalMes, 4665573, "R$ 46.655,73 por mês, como na Central");
-  assert.equal(q("SELECT valor_cent FROM fin_recorrente WHERE tipo='ENTRADA' AND descricao LIKE '15%'")[0].valor_cent, 208333);
+  assert.equal(q("SELECT COUNT(*) n FROM fin_recorrente WHERE tipo='ENTRADA' AND descricao LIKE '15%' AND ativo=1")[0].n, 0, "15% do Thiago encerrado");
+  assert.equal(q("SELECT COUNT(*) n FROM fin_lanc WHERE pago=0 AND descricao LIKE '15%' AND data>='2026-12-01'")[0].n, 0);
   // Nada pago foi mexido; histórico registrado; backup guardado; uma vez só.
   assert.deepEqual(q("SELECT COUNT(*) n, SUM(valor_cent) s FROM fin_lanc WHERE pago=1")[0], pagos0);
   assert.ok(q("SELECT detalhe FROM adm_historico WHERE acao='AJUSTE'")[0].detalhe.includes("Acordo do Ronny"));
   assert.ok(q("SELECT valor FROM plt_meta WHERE chave='ajuste_infomix_202612_backup'")[0].valor.length > 100);
   const antes = q("SELECT COUNT(*) n FROM fin_lanc")[0].n;
   assert.deepEqual(await ajusteInfomix(p.env, Date.now()), { ja: true });
+  const { ajusteInfomix15 } = await import("../src/ajuste-infomix.js");
+  assert.equal((await ajusteInfomix15(p.env, Date.now())).org, 1);
+  assert.deepEqual(await ajusteInfomix15(p.env, Date.now()), { ja: true });
   assert.equal(q("SELECT COUNT(*) n FROM fin_lanc")[0].n, antes);
   delete p.env.__agora;
 });
