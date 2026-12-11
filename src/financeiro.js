@@ -281,8 +281,12 @@ export async function previstosDoMes(env, orgId, mes) {
     const fim = `${mes}-${String(ultimoDia(mes)).padStart(2, "0")}`;
     const ls = (await env.DB.prepare("SELECT * FROM adm_locatarios WHERE org_id=? AND ativo=1 AND (inicio IS NULL OR inicio <= ?) AND (fim IS NULL OR fim = '' OR fim >= ?)").bind(orgId, fim, mes + "-01").all()).results || [];
     const isentos = new Set(((await env.DB.prepare("SELECT locatario_id FROM adm_isencoes WHERE org_id=? AND mes=?").bind(orgId, mes).all().catch(() => null))?.results || []).map(x => x.locatario_id));
+    const descontos = new Map();
+    for (const d of (await env.DB.prepare("SELECT * FROM adm_descontos WHERE org_id=? AND de_mes<=? AND ate_mes>=?").bind(orgId, mes, mes).all().catch(() => null))?.results || []) { if (!descontos.has(d.locatario_id)) descontos.set(d.locatario_id, []); descontos.get(d.locatario_id).push(d); }
     for (const l of ls) {
-      const total = (l.aluguel_cent || 0) + (l.condominio_cent || 0) + (l.outras_cent || 0);
+      let total = (l.aluguel_cent || 0) + (l.condominio_cent || 0) + (l.outras_cent || 0);
+      for (const d of descontos.get(l.id) || []) total -= d.tipo === "PCT" ? Math.round((l.aluguel_cent || 0) * d.valor / 100) : Math.round(d.valor);
+      total = Math.max(0, total);
       if (total <= 0 || isentos.has(l.id)) continue;
       const datas = l.periodicidade === "semanal" ? ocorrencias({ freq: "semanal", dia_semana: l.dia_semana ?? 1, inicio_mes: mes }, mes) : [`${mes}-${String(Math.min(Math.max(1, l.dia_venc || 5), ultimoDia(mes))).padStart(2, "0")}`];
       for (const data of datas) {
