@@ -48,7 +48,9 @@ export const DDL_ADMIN = [
     pix TEXT, documento TEXT, endereco TEXT, obs TEXT, ativo INTEGER NOT NULL DEFAULT 1, criado_ms INTEGER)`,
   "CREATE INDEX IF NOT EXISTS adm_cadastros_org ON adm_cadastros(org_id, tipo)",
   // Mês isento de aluguel (a cobrança daquele mês não é gerada).
-  "CREATE TABLE IF NOT EXISTS adm_isencoes (org_id INTEGER NOT NULL, locatario_id INTEGER NOT NULL, mes TEXT NOT NULL, motivo TEXT, por TEXT, ms INTEGER, PRIMARY KEY (org_id, locatario_id, mes))"
+  "CREATE TABLE IF NOT EXISTS adm_isencoes (org_id INTEGER NOT NULL, locatario_id INTEGER NOT NULL, mes TEXT NOT NULL, motivo TEXT, por TEXT, ms INTEGER, PRIMARY KEY (org_id, locatario_id, mes))",
+  // Desconto por período (ex.: 50% por 10 meses, R$ 1.000 por 3 meses): a cobrança de cada mês já sai com o desconto.
+  "CREATE TABLE IF NOT EXISTS adm_descontos (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, locatario_id INTEGER NOT NULL, tipo TEXT NOT NULL, valor REAL NOT NULL, de_mes TEXT NOT NULL, ate_mes TEXT NOT NULL, motivo TEXT, por TEXT, ms INTEGER)"
 ];
 const ALTERS_ADMIN = ["ALTER TABLE adm_locatarios ADD COLUMN periodicidade TEXT", "ALTER TABLE adm_locatarios ADD COLUMN dia_semana INTEGER", "ALTER TABLE adm_config ADD COLUMN recibo_emissor TEXT", "ALTER TABLE adm_config ADD COLUMN endereco TEXT",
   // Pontos a conferir escritos à mão para o relatório de um mês.
@@ -235,14 +237,36 @@ export async function saldosNa(env, orgId, data) {
 // ---------------------------------------------------------------------------
 // Aluguéis: a cobrança do mês de cada locatário vira um "a receber" no Financeiro (uma vez só).
 // ---------------------------------------------------------------------------
+export async function descontosDoMes(env, orgId, mes) {
+  const rs = (await env.DB.prepare("SELECT * FROM adm_descontos WHERE org_id=? AND de_mes<=? AND ate_mes>=? ORDER BY id").bind(orgId, mes, mes).all().catch(() => null))?.results || [];
+  const m = new Map(); for (const d of rs) { if (!m.has(d.locatario_id)) m.set(d.locatario_id, []); m.get(d.locatario_id).push(d); }
+  return m;
+}
+// Valor da cobrança do mês já com os descontos (percentual sobre o aluguel; valor fixo abatido do total).
+export function valorComDesconto(total, l, descontos) {
+  let v = total;
+  for (const d of descontos || []) v -= d.tipo === "PCT" ? Math.round((l.aluguel_cent || 0) * d.valor / 100) : Math.round(d.valor);
+  return Math.max(0, v);
+}
+// Cobranças em aberto do lojista (de um mês até outro) recalculadas com o aluguel e os descontos atuais.
+export async function reprecificarCobrancas(env, orgId, l, de, ate) {
+  const abertas = (await env.DB.prepare("SELECT id, competencia, valor_cent FROM fin_lanc WHERE org_id=? AND locatario_id=? AND pago=0 AND origem='aluguel' AND competencia BETWEEN ? AND ?").bind(orgId, l.id, de, ate).all()).results || [];
+  let n = 0;
+  for (const a of abertas) {
+    const v = valorComDesconto((l.aluguel_cent || 0) + (l.condominio_cent || 0) + (l.outras_cent || 0), l, (await descontosDoMes(env, orgId, a.competencia)).get(l.id));
+    if (v !== a.valor_cent && v > 0) { await env.DB.prepare("UPDATE fin_lanc SET valor_cent=? WHERE id=?").bind(v, a.id).run(); n++; }
+  }
+  return n;
+}
 export async function gerarCobrancas(env, orgId, mes, agoraMs) {
   await garantirAdmin(env);
+  const descontos = await descontosDoMes(env, orgId, mes);
   const fimMes = `${mes}-${String(ultimoDia(mes)).padStart(2, "0")}`;
   const ls = (await env.DB.prepare("SELECT * FROM adm_locatarios WHERE org_id=? AND ativo=1 AND (inicio IS NULL OR inicio <= ?) AND (fim IS NULL OR fim = '' OR fim >= ?)").bind(orgId, fimMes, mes + "-01").all()).results || [];
   const isentos = new Set(((await env.DB.prepare("SELECT locatario_id FROM adm_isencoes WHERE org_id=? AND mes=?").bind(orgId, mes).all()).results || []).map(x => x.locatario_id));
   let n = 0;
   for (const l of ls) {
-    const total = (l.aluguel_cent || 0) + (l.condominio_cent || 0) + (l.outras_cent || 0);
+    const total = valorComDesconto((l.aluguel_cent || 0) + (l.condominio_cent || 0) + (l.outras_cent || 0), l, descontos.get(l.id));
     if (total <= 0 || isentos.has(l.id)) continue;
     // Aluguel semanal: uma cobrança por semana, no dia da semana combinado.
     const datas = l.periodicidade === "semanal"
@@ -1332,7 +1356,8 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
       const ls = (await env.DB.prepare("SELECT * FROM adm_locatarios WHERE org_id=? ORDER BY ativo DESC, unidade, nome").bind(orgId).all()).results || [];
       const abertos = (await env.DB.prepare("SELECT * FROM fin_lanc WHERE org_id=? AND tipo='ENTRADA' AND pago=0 AND locatario_id IS NOT NULL ORDER BY data").bind(orgId).all()).results || [];
       const isencoes = (await env.DB.prepare("SELECT * FROM adm_isencoes WHERE org_id=? AND mes >= ? ORDER BY mes").bind(orgId, somarMes(hoje.slice(0, 7), -12)).all()).results || [];
-      return json({ hoje, isencoes, locatarios: ls.map(l => {
+      const descontos = (await env.DB.prepare("SELECT * FROM adm_descontos WHERE org_id=? AND ate_mes >= ? ORDER BY de_mes").bind(orgId, hoje.slice(0, 7)).all().catch(() => null))?.results || [];
+      return json({ hoje, isencoes, descontos, locatarios: ls.map(l => {
         const ab = abertos.filter(a => a.locatario_id === l.id).map(a => ({ ...a, ...encargosAtraso(a.valor_cent, a.data, hoje, l.multa_pct, l.juros_pct) }));
         const reajusteProximo = l.reajuste_mes ? (() => { const m = Number(hoje.slice(5, 7)); const ano = Number(hoje.slice(0, 4)) + (l.reajuste_mes < m ? 1 : 0); return `${ano}-${String(l.reajuste_mes).padStart(2, "0")}`; })() : null;
         return { ...l, em_aberto: ab, em_aberto_cent: ab.reduce((s, a) => s + a.valor_cent, 0), vencido_cent: ab.filter(a => a.data < hoje).reduce((s, a) => s + a.valor_cent, 0), reajuste_proximo: reajusteProximo,
@@ -1377,10 +1402,30 @@ export async function rotasAdmin(request, env, k, orgId, papel, resto) {
         await env.DB.prepare("UPDATE adm_locatarios SET aluguel_cent=? WHERE id=?").bind(novo, id1).run();
         await env.DB.prepare("INSERT INTO adm_reajustes(org_id,locatario_id,indice,pct,de_cent,para_cent,vale_de,por,ms) VALUES(?,?,?,?,?,?,?,?,?)").bind(orgId, id1, re(c.indice, 20) || l.indice || null, pct, l.aluguel_cent, novo, vale, quem, ms).run();
         // A cobrança do mês em que passa a valer (ainda em aberto) já sai com o valor novo.
-        const total = novo + (l.condominio_cent || 0) + (l.outras_cent || 0);
-        const atual = await env.DB.prepare("UPDATE fin_lanc SET valor_cent=? WHERE org_id=? AND locatario_id=? AND competencia>=? AND pago=0 AND origem='aluguel'").bind(total, orgId, id1, vale).run();
-        return json({ ok: true, de_cent: l.aluguel_cent, para_cent: novo, cobrancas_atualizadas: atual.meta?.changes || 0 });
+        const atualizadas = await reprecificarCobrancas(env, orgId, { ...l, aluguel_cent: novo }, vale, "9999-12");
+        return json({ ok: true, de_cent: l.aluguel_cent, para_cent: novo, cobrancas_atualizadas: atualizadas });
       }
+    }
+    // Desconto por período: as cobranças em aberto desses meses já passam a sair com o desconto.
+    if (id1 && partes[2] === "desconto" && (metodo === "POST" || metodo === "DELETE")) {
+      const l = await env.DB.prepare("SELECT * FROM adm_locatarios WHERE id=? AND org_id=?").bind(id1, orgId).first();
+      if (!l) return json({ erro: "Locatário não encontrado." }, 404);
+      let de, ate;
+      if (metodo === "DELETE") {
+        const d = await env.DB.prepare("SELECT * FROM adm_descontos WHERE id=? AND org_id=? AND locatario_id=?").bind(Number(url.searchParams.get("d")), orgId, id1).first();
+        if (!d) return json({ erro: "Desconto não encontrado." }, 404);
+        await env.DB.prepare("DELETE FROM adm_descontos WHERE id=?").bind(d.id).run(); de = d.de_mes; ate = d.ate_mes;
+      } else {
+        const { c, erro } = await corpo(); if (erro) return erro;
+        const tipo = c.tipo === "PCT" ? "PCT" : "VALOR";
+        const valor = tipo === "PCT" ? Number(String(c.valor ?? "").replace(",", ".")) : centavos(c.valor);
+        if (!Number.isFinite(valor) || valor <= 0 || (tipo === "PCT" && valor > 100)) return json({ erro: tipo === "PCT" ? "Percentual entre 0 e 100." : "Valor do desconto inválido." }, 400);
+        de = mesValido(c.de_mes) ? c.de_mes : hoje.slice(0, 7);
+        const meses = inteiro(c.meses, 1, 120, 1); ate = somarMes(de, meses - 1);
+        await env.DB.prepare("INSERT INTO adm_descontos(org_id,locatario_id,tipo,valor,de_mes,ate_mes,motivo,por,ms) VALUES(?,?,?,?,?,?,?,?,?)").bind(orgId, id1, tipo, valor, de, ate, re(c.motivo, 200) || null, quem, ms).run();
+      }
+      const n0 = await reprecificarCobrancas(env, orgId, l, de, ate);
+      return json({ ok: true, cobrancas_atualizadas: n0 }, metodo === "POST" ? 201 : 200);
     }
     // Isentar o aluguel de um mês (ou desfazer a isenção). A cobrança em aberto daquele mês sai do a receber.
     if (metodo === "POST" && id1 && partes[2] === "isentar") {

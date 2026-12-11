@@ -5354,3 +5354,90 @@ test("Avaliações 5★ no automático: a rodada rápida de 1 minuto busca e res
   const st = p.env.DB.q("SELECT google_id, status FROM plt_mk_avaliacoes WHERE marca_id=? ORDER BY google_id", marca);
   assert.deepEqual(st.map(x => [x.google_id, x.status]), [["cinco", "RESPONDIDA"], ["quatro", "PENDENTE"]]);
 });
+
+test("Lojistas: desconto por período (50% por 10 meses, R$ 1.000 por 3 meses) já sai na cobrança e no previsto", async () => {
+  const p = await criarPlataforma({});
+  p.env.__agora = () => Date.parse("2099-10-20T15:00:00Z");
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const A = "/api/orgs/1/adm";
+  const ok = async (caminho, op = {}) => { const r = await p.req(caminho, { quem: "admin", ...op }); assert.ok(r.status < 300, `${caminho}: ${r.status} ${JSON.stringify(r.dados)}`); return r.dados; };
+  const id = (await ok(A + "/locatarios", { metodo: "POST", corpo: { nome: "Conserta Info", unidade: "Stand 09", aluguel: "2.629,00", dia_venc: 15 } })).id;
+  assert.equal(p.env.DB.q("SELECT valor_cent FROM fin_lanc WHERE locatario_id=? AND competencia='2099-10'", id)[0].valor_cent, 262900);
+  const r = await ok(`${A}/locatarios/${id}/desconto`, { metodo: "POST", corpo: { tipo: "PCT", valor: "50", de_mes: "2099-10", meses: 10 } });
+  assert.equal(r.cobrancas_atualizadas, 1);
+  assert.equal(p.env.DB.q("SELECT valor_cent FROM fin_lanc WHERE locatario_id=? AND competencia='2099-10'", id)[0].valor_cent, 131450);
+  await ok(`${A}/locatarios/gerar?mes=2099-11`, { metodo: "POST" });
+  assert.equal(p.env.DB.q("SELECT valor_cent FROM fin_lanc WHERE locatario_id=? AND competencia='2099-11'", id)[0].valor_cent, 131450);
+  await ok(`${A}/locatarios/gerar?mes=2100-08`, { metodo: "POST" });
+  assert.equal(p.env.DB.q("SELECT valor_cent FROM fin_lanc WHERE locatario_id=? AND competencia='2100-08'", id)[0].valor_cent, 262900, "terminou o desconto: cheio");
+  const lista = await ok(A + "/locatarios");
+  assert.equal(lista.descontos.length, 1);
+  await ok(`${A}/locatarios/${id}/desconto?d=${lista.descontos[0].id}`, { metodo: "DELETE" });
+  assert.equal(p.env.DB.q("SELECT valor_cent FROM fin_lanc WHERE locatario_id=? AND competencia='2099-11'", id)[0].valor_cent, 262900, "removido: volta ao cheio");
+  delete p.env.__agora;
+});
+
+test("Ajuste único do Infomix: cadastro igual à Central, Mateus mensal, acordo do Ronny, sem duplicar e uma vez só", async () => {
+  const { ajusteInfomix, LOJISTAS, CONTAS } = await import("../src/ajuste-infomix.js");
+  const p = await criarPlataforma({});
+  p.env.__agora = () => Date.parse("2026-12-11T15:00:00Z");
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const A = "/api/orgs/1/adm", F = "/api/orgs/1/fin";
+  const ok = async (caminho, op = {}) => { const r = await p.req(caminho, { quem: "admin", ...op }); assert.ok(r.status < 300, `${caminho}: ${r.status} ${JSON.stringify(r.dados)}`); return r.dados; };
+  const q = (sql, ...b) => p.env.DB.q(sql, ...b);
+  // Como estava: parte dos lojistas, Mateus semanal, um lojista a mais, Infonerd com out/nov em aberto, conta duplicada.
+  const mat = (await ok(A + "/locatarios", { metodo: "POST", corpo: { nome: "BARBEARIA BOTAFOGO", unidade: "Sala 06 e 07", aluguel: "1050", periodicidade: "semanal", dia_semana: 1 } })).id;
+  const info = (await ok(A + "/locatarios", { metodo: "POST", corpo: { nome: "INFONERD", unidade: "Stand 02", aluguel: "3874,77", dia_venc: 15 } })).id;
+  const ci = (await ok(A + "/locatarios", { metodo: "POST", corpo: { nome: "CONSERTA INFO", unidade: "Stand 09", aluguel: "2629", dia_venc: 15 } })).id;
+  for (const x of LOJISTAS.slice(0, 5)) await ok(A + "/locatarios", { metodo: "POST", corpo: { nome: x.nome, unidade: x.unidade, aluguel: String(x.aluguel + 100).replace(".", ","), dia_venc: x.dia } });
+  const fantasma = (await ok(A + "/locatarios", { metodo: "POST", corpo: { nome: "Loja que saiu", unidade: "Stand 99", aluguel: "900", dia_venc: 5 } })).id;
+  for (const m of ["2026-10", "2026-11"]) q("INSERT INTO fin_lanc(org_id,tipo,descricao,valor_cent,categoria,data,pago,locatario_id,competencia,origem,chave_externa) VALUES(1,'ENTRADA','Aluguel',387477,'Aluguéis recebidos',?,0,?,?,'aluguel',?)", m + "-15", info, m, `alug:${info}:${m}`);
+  q("INSERT INTO fin_lanc(org_id,tipo,descricao,valor_cent,categoria,data,pago,locatario_id,competencia,origem,chave_externa) VALUES(1,'ENTRADA','Aluguel dez (Central)',262900,'Aluguéis recebidos','2026-12-15',0,?,'2026-12','central','central:cob:x1')", ci);
+  await ok(F + "/recorrentes", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Luz", valor: "3.500,00", dia: 27, frequencia: "mensal", inicio_mes: "2026-10" } });
+  await ok(F + "/recorrentes", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Luz Light", valor: "3.900,00", dia: 27, frequencia: "mensal", inicio_mes: "2026-10" } });
+  await ok(F + "/recorrentes", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Segurança Wilson", valor: "900,00", dia: 30, frequencia: "mensal", inicio_mes: "2026-10" } });
+  await ok(F + "/recorrentes", { metodo: "POST", corpo: { tipo: "SAIDA", descricao: "Assinatura antiga", valor: "50,00", dia: 3, frequencia: "mensal", inicio_mes: "2026-10" } });
+  q("UPDATE plt_organizacoes SET nome='Shopping Infomix Botafogo' WHERE id=1");
+  const pagos0 = q("SELECT COUNT(*) n, SUM(valor_cent) s FROM fin_lanc WHERE pago=1")[0];
+
+  const r = await ajusteInfomix(p.env, Date.parse("2026-12-11T15:00:00Z"));
+  assert.equal(r.org, 1, JSON.stringify(r));
+  const ativos = q("SELECT * FROM adm_locatarios WHERE org_id=1 AND ativo=1");
+  assert.equal(ativos.length, LOJISTAS.length, "um por lojista da Central");
+  assert.equal(q("SELECT ativo FROM adm_locatarios WHERE id=?", fantasma)[0].ativo, 0, "quem não está na Central é encerrado");
+  const m = q("SELECT * FROM adm_locatarios WHERE id=?", mat)[0];
+  assert.deepEqual([m.aluguel_cent, m.periodicidade, m.dia_venc], [420000, "mensal", 15]);
+  const dezMat = q("SELECT valor_cent, data FROM fin_lanc WHERE locatario_id=? AND pago=0 AND data>='2026-12-01'", mat);
+  assert.deepEqual(dezMat, [{ valor_cent: 420000, data: "2026-12-15" }], "Mateus: só a mensal de R$ 4.200 no dia 15");
+  // Conserta Info: 50%; a cobrança trazida da Central não duplica com a da DENIA.
+  assert.deepEqual(q("SELECT valor_cent FROM fin_lanc WHERE locatario_id=? AND competencia='2026-12' AND pago=0", ci).map(x => x.valor_cent), [131450]);
+  // Ronny: out/nov viraram 16 parcelas semanais (15 de 500 e a última de 249,54); dezembro do dia 15 continua.
+  assert.equal(q("SELECT COUNT(*) n FROM fin_lanc WHERE locatario_id=? AND competencia IN ('2026-10','2026-11') AND origem='aluguel'", info)[0].n, 0);
+  const parc = q("SELECT valor_cent, data FROM fin_lanc WHERE locatario_id=? AND origem='acordo' ORDER BY data", info);
+  assert.equal(parc.length, 16);
+  assert.equal(parc.reduce((s, x) => s + x.valor_cent, 0), 774954);
+  assert.deepEqual([parc[0].data, parc[15].valor_cent], ["2026-12-18", 24954]);
+  assert.equal(q("SELECT valor_cent FROM fin_lanc WHERE locatario_id=? AND competencia='2026-12' AND origem='aluguel'", info)[0].valor_cent, 387477);
+  // Isenção da Limpeza Zona Sul em dezembro: sem cobrança.
+  const lz = q("SELECT id FROM adm_locatarios WHERE nome='LIMPEZA ZONA SUL'")[0].id;
+  assert.equal(q("SELECT COUNT(*) n FROM fin_lanc WHERE locatario_id=? AND competencia='2026-12'", lz)[0].n, 0);
+  // Contas fixas: as 17 da Central, Luz sem duplicar e com o valor certo; a que não existe na Central pausada.
+  const recs = q("SELECT * FROM fin_recorrente WHERE org_id=1 AND tipo='SAIDA' AND ativo=1");
+  assert.equal(recs.length, CONTAS.length);
+  assert.deepEqual(recs.filter(x => /luz/i.test(x.descricao)).map(x => x.valor_cent), [401727]);
+  assert.deepEqual(recs.filter(x => /seguran/i.test(x.descricao)).map(x => [x.dia, x.valor_cent]).sort(), [[15, 99000], [30, 99000]]);
+  assert.equal(q("SELECT COUNT(*) n FROM fin_lanc WHERE pago=0 AND tipo='SAIDA' AND descricao LIKE 'Luz%' AND data LIKE '2026-12%'")[0].n, 1);
+  assert.equal(q("SELECT valor_cent FROM fin_lanc WHERE pago=0 AND tipo='SAIDA' AND descricao LIKE 'Luz%' AND data LIKE '2026-12%'")[0].valor_cent, 401727);
+  assert.equal(q("SELECT COUNT(*) n FROM fin_lanc WHERE pago=0 AND descricao='Assinatura antiga' AND data>='2026-12-01'")[0].n, 0);
+  const totalMes = recs.filter(x => (x.freq || "mensal") === "mensal").reduce((s, x) => s + x.valor_cent, 0);
+  assert.equal(totalMes, 4665573, "R$ 46.655,73 por mês, como na Central");
+  assert.equal(q("SELECT valor_cent FROM fin_recorrente WHERE tipo='ENTRADA' AND descricao LIKE '15%'")[0].valor_cent, 208333);
+  // Nada pago foi mexido; histórico registrado; backup guardado; uma vez só.
+  assert.deepEqual(q("SELECT COUNT(*) n, SUM(valor_cent) s FROM fin_lanc WHERE pago=1")[0], pagos0);
+  assert.ok(q("SELECT detalhe FROM adm_historico WHERE acao='AJUSTE'")[0].detalhe.includes("Acordo do Ronny"));
+  assert.ok(q("SELECT valor FROM plt_meta WHERE chave='ajuste_infomix_202612_backup'")[0].valor.length > 100);
+  const antes = q("SELECT COUNT(*) n FROM fin_lanc")[0].n;
+  assert.deepEqual(await ajusteInfomix(p.env, Date.now()), { ja: true });
+  assert.equal(q("SELECT COUNT(*) n FROM fin_lanc")[0].n, antes);
+  delete p.env.__agora;
+});

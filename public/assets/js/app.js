@@ -9652,6 +9652,19 @@ Botão só com texto = resposta.` })),
       h("div", { class: "fin-duas" }, campo("Percentual (%)", pct), campo("Aluguel novo", novo)), campo("Vale a partir de", vale, "A cobrança desse mês (se ainda aberta) já sai com o valor novo.")], "Aplicar reajuste",
       async () => { const r = await adm(`locatarios/${l.id}/reajuste`, { metodo: "POST", corpo: { pct: pct.value, novo_valor: novo.value, indice: indice.value, vale_de: vale.value } }); aviso(`Reajustado: ${dinA(r.de_cent)} → ${dinA(r.para_cent)}.`, "ok"); recarregarAdm(); });
   }
+  const mesBr = m => String(m || "").split("-").reverse().join("/");
+  const textoDesconto = d => `desconto ${d.tipo === "PCT" ? String(d.valor).replace(".", ",") + "%" : dinA(d.valor)} de ${mesBr(d.de_mes)} a ${mesBr(d.ate_mes)}`;
+  async function descontoLojista(l, atuais) {
+    const tipo = h("select", { class: "entrada" }, h("option", { value: "PCT", text: "Percentual (%)" }), h("option", { value: "VALOR", text: "Valor fixo (R$)" }));
+    const valor = h("input", { class: "entrada", type: "text", inputmode: "decimal", placeholder: "Ex.: 50 ou 1.000,00" });
+    const de = h("input", { class: "entrada", type: "month", value: mesAtualLocal() }), meses = h("input", { class: "entrada", type: "number", min: "1", max: "120", value: "1" });
+    const motivo = entradaTxt("", "Ex.: acordo, obra na loja");
+    const lista = atuais.length ? h("ul", { class: "prb-lista" }, atuais.map(d => h("li", {}, h("span", { text: textoDesconto(d) + (d.motivo ? ` · ${d.motivo}` : "") + " " }),
+      botao("Remover", async () => { try { await adm(`locatarios/${l.id}/desconto?d=${d.id}`, { metodo: "DELETE" }); aviso("Desconto removido.", "ok"); recarregarAdm(); } catch (e) { aviso(e.message, "erro"); } }, "btn-secundario btn-pequeno")))) : null;
+    await formulario(`Desconto — ${l.nome}`, [h("p", { class: "sub", text: "A cobrança de cada mês do período já sai com o desconto, inclusive as que estão em aberto." }), lista,
+      h("div", { class: "fin-duas" }, campo("Tipo", tipo), campo("Desconto", valor)), h("div", { class: "fin-duas" }, campo("A partir de", de), campo("Por quantos meses", meses)), campo("Motivo", motivo)], "Aplicar desconto",
+      async () => { await adm(`locatarios/${l.id}/desconto`, { metodo: "POST", corpo: { tipo: tipo.value, valor: valor.value, de_mes: de.value, meses: Number(meses.value), motivo: motivo.value } }); aviso("Desconto aplicado.", "ok"); recarregarAdm(); });
+  }
   async function admAlugueis(el, vivo) {
     const r = await adm("locatarios");
     if (!vivo()) return;
@@ -9659,13 +9672,14 @@ Botão só com texto = resposta.` })),
     const total = ativos.reduce((s, l) => s + l.aluguel_cent + l.condominio_cent + l.outras_cent, 0), aberto = ativos.reduce((s, l) => s + l.em_aberto_cent, 0), vencido = ativos.reduce((s, l) => s + l.vencido_cent, 0);
     const linha = l => {
       return h("tr", {},
-        h("td", {}, h("strong", { text: l.nome }), h("div", { class: "prb-meta", text: [l.unidade, l.responsavel, l.telefone, ...(r.isencoes || []).filter(x => x.locatario_id === l.id).map(x => `isento ${x.mes.split("-").reverse().join("/")}`)].filter(Boolean).join(" · ") })),
+        h("td", {}, h("strong", { text: l.nome }), h("div", { class: "prb-meta", text: [l.unidade, l.responsavel, l.telefone, ...(r.isencoes || []).filter(x => x.locatario_id === l.id).map(x => `isento ${x.mes.split("-").reverse().join("/")}`), ...(r.descontos || []).filter(x => x.locatario_id === l.id).map(textoDesconto)].filter(Boolean).join(" · ") })),
         h("td", { text: dinA(l.aluguel_cent + l.condominio_cent + l.outras_cent) + (l.periodicidade === "semanal" ? " / semana" : "") }), h("td", { text: l.periodicidade === "semanal" ? `toda ${["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"][l.dia_semana ?? 1]}` : `dia ${l.dia_venc}` }),
         h("td", {}, l.em_aberto.length ? h("div", {}, l.em_aberto.map(a => h("div", { class: "prb-meta" }, `${dataCurtaFin(a.data)}: ${dinA(a.valor_cent)}${a.dias > 0 ? ` · ${a.dias} dias de atraso${a.total > a.valor_cent ? ` · com multa e juros ${dinA(a.total)}` : ""}` : ""} `,
           botao("Recebi", () => darBaixa({ ...a, tipo: "ENTRADA" }), "btn-primario btn-pequeno")))) : selo("Em dia", "ok")),
         h("td", { text: [l.fim ? `contrato até ${dataCurtaFin(l.fim)}${l.contrato_vence_dias !== null && l.contrato_vence_dias <= 60 ? " (vencendo)" : ""}` : "", l.reajuste_proximo ? `reajuste ${l.indice || ""} em ${l.reajuste_proximo.split("-").reverse().join("/")}` : ""].filter(Boolean).join(" · ") || "—" }),
         h("td", {}, h("div", { class: "acoes", style: "flex-wrap:wrap;min-width:220px" }, botao("Editar", () => editarLocatario(l), "btn-secundario btn-pequeno"),
           l.ativo ? botao("Reajuste", () => reajustar(l), "btn-secundario btn-pequeno") : null,
+          l.ativo ? botao("Desconto", () => descontoLojista(l, (r.descontos || []).filter(x => x.locatario_id === l.id)), "btn-secundario btn-pequeno") : null,
           l.ativo ? botao("Isentar mês", async () => {
             const mesI = h("input", { class: "entrada", type: "month", value: mesAtualLocal() }), motivo = entradaTxt("", "Ex.: obra na loja, acordo");
             await formulario(`Isentar ${l.nome}`, [h("p", { class: "sub", text: "A cobrança daquele mês sai do a receber e não volta." }), campo("Mês", mesI), campo("Motivo", motivo)], "Isentar",
