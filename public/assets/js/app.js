@@ -1382,6 +1382,12 @@
   // Profissionais
   // ---------------------------------------------------------------------------
 
+  const MODOS_PROF = [
+    ["NORMAL", "Profissional (orça e faz o serviço)", "A DENIA pede valor e horário, passa ao cliente com a margem da central e agenda com ele."],
+    ["ORCAMENTO", "Só orçamento (não faz visita nem serviço)", "Ele só passa o valor. Quando o cliente aprovar, o fechamento vai para o WhatsApp abaixo e para a equipe — nunca para ele."],
+    ["ENCAMINHA", "Só passar o contato (parceiro)", "A central não orça nem agenda: o cliente recebe o WhatsApp dele e ele recebe o do cliente. É o único caso em que a DENIA troca contatos."],
+    ["ATENDENTE", "Atendente da área (recebe avisos, faz visitas)", "Não é consultada como profissional. Recebe no WhatsApp todo pedido e todo fechamento desta área (ex.: a atendente que vai nas visitas de marcenaria)."]
+  ];
   async function paginaProfissionais(el, _p, vivo) {
     el.appendChild(cabeca("Profissionais", "Quem a IA consulta em cada área. Cadastre, troque o WhatsApp ou desative aqui; a IA passa a usar na hora. A ordem define quem é consultado primeiro."));
     const area = h("div", {}, carregando());
@@ -1398,14 +1404,16 @@
       const ar = h("select", { class: "entrada" }, [h("option", { value: "", text: "Escolha a área…" }), ...cats.map(k => h("option", { value: k.id, selected: k.id === p.area, text: nomeArea(k.id) }))]);
       const serv = h("textarea", { class: "entrada", maxlength: "400", style: "min-height:70px", placeholder: "O que ele faz, em poucas palavras. Ex.: pendura quadros, instala prateleiras, cortinas e suporte de TV, monta móveis." }, p.servicos || "");
       const ordem = h("input", { class: "entrada", type: "number", min: "0", value: p.ordem ?? "", placeholder: "1 = primeiro" });
-      const soOrc = h("input", { type: "checkbox", checked: Number(p.so_orcamento) === 1 });
+      const modoAtual = p.funcao === "ENCAMINHA" ? "ENCAMINHA" : p.funcao === "ATENDENTE" ? "ATENDENTE" : Number(p.so_orcamento) === 1 ? "ORCAMENTO" : "NORMAL";
+      const modo = h("select", { class: "entrada" }, MODOS_PROF.map(([v, t]) => h("option", { value: v, selected: v === modoAtual, text: t })));
+      const dicaModo = h("p", { class: "sub", style: "margin:4px 0 0" });
       const fechar = h("input", { class: "entrada", inputmode: "tel", value: p.fechar_com ? telefone(p.fechar_com) : "", placeholder: "(21) 99999-8888 — quem agenda o serviço" });
       const blocoFechar = campo("Quando o cliente aprovar, enviar o fechamento para (WhatsApp)", fechar, "A confirmação também chega à equipe no Telegram. Esse número precisa ter falado com a DENIA nas últimas 24 h (regra do WhatsApp); grupo de WhatsApp não é possível pela API oficial.");
-      const ajustar = () => blocoFechar.classList.toggle("oculto", !soOrc.checked); soOrc.addEventListener("change", ajustar); ajustar();
+      const ajustar = () => { blocoFechar.classList.toggle("oculto", modo.value !== "ORCAMENTO"); dicaModo.textContent = (MODOS_PROF.find(m => m[0] === modo.value) || [])[2] || ""; }; modo.addEventListener("change", ajustar); ajustar();
       return modal({ titulo: p.id ? "Editar profissional" : "Novo profissional", conteudo: [campo("Nome", nome), campo("WhatsApp", tel), campo("Área", ar), campo("O que faz (a IA lê isto para escolher)", serv), campo("Ordem na área", ordem),
-        h("label", { class: "fin-check" }, soOrc, " Só orçamento: ele passa o valor, mas não faz visita nem serviço (a DENIA nunca agenda com ele)"), blocoFechar], confirmar: "Salvar" }).then(async ok => {
+        campo("Como a DENIA usa este contato", h("div", {}, modo, dicaModo)), blocoFechar], confirmar: "Salvar" }).then(async ok => {
         if (!ok) return;
-        try { await eng("professionals", { metodo: "POST", corpo: { id: p.id, nome: nome.value, telefone: tel.value, area: ar.value, servicos: serv.value, ordem: ordem.value === "" ? undefined : Number(ordem.value), ativo: true, so_orcamento: soOrc.checked, fechar_com: soOrc.checked ? fechar.value : "" } }); aviso("Profissional salvo. A IA já usa.", "ok"); paginaProfissionaisRecarregar(); }
+        try { await eng("professionals", { metodo: "POST", corpo: { id: p.id, nome: nome.value, telefone: tel.value, area: ar.value, servicos: serv.value, ordem: ordem.value === "" ? undefined : Number(ordem.value), ativo: true, so_orcamento: modo.value === "ORCAMENTO", fechar_com: modo.value === "ORCAMENTO" ? fechar.value : "", funcao: ["ENCAMINHA", "ATENDENTE"].includes(modo.value) ? modo.value : "" } }); aviso("Profissional salvo. A IA já usa.", "ok"); paginaProfissionaisRecarregar(); }
         catch (e) { aviso(e.message, "erro"); }
       });
     };
@@ -1416,13 +1424,28 @@
     function paginaProfissionaisRecarregar() { el.replaceChildren(); paginaProfissionais(el, _p, vivo); }
     const ativos = lista.filter(p => p.ativo), inativos = lista.filter(p => !p.ativo);
     const grupos = cats.map(k => [k, ativos.filter(p => p.area === k.id)]);
+    const editarMargens = async () => {
+      let m; try { m = await eng("margins"); } catch (e) { aviso(e.message, "erro"); return; }
+      const padrao = h("input", { class: "entrada", type: "number", min: "0", max: "500", step: "1", value: m.padrao });
+      const minimo = h("input", { class: "entrada", type: "number", min: "0", step: "5", value: m.minimo_reais || "" , placeholder: "0" });
+      const arred = h("input", { type: "checkbox", checked: m.arredondar !== false });
+      const porArea = cats.map(k => [k.id, h("input", { class: "entrada", type: "number", min: "0", max: "500", step: "1", value: m.areas?.[k.id] ?? "", placeholder: `padrão (${m.padrao}%)` })]);
+      const ok = await modal({ titulo: "Margem da central", conteudo: [
+        h("p", { class: "sub", text: "Quanto a central soma ao valor que o profissional passa. O profissional nunca vê o valor do cliente: a DENIA segura qualquer mensagem que mostraria esse valor a ele." }),
+        campo("Margem padrão (%)", padrao), campo("Ganho mínimo por serviço (R$)", minimo, "Ex.: 50 — mesmo em serviço barato, a central ganha pelo menos isso."),
+        h("label", { class: "fin-check" }, arred, " Arredondar como uma atendente (R$ 387 → R$ 390; nada de R$ 580,50)"),
+        h("h4", { style: "margin:12px 0 4px", text: "Por área (vazio = padrão)" }), ...porArea.map(([id, inp]) => campo(nomeArea(id) + " (%)", inp))], confirmar: "Salvar" });
+      if (!ok) return;
+      try { await eng("margins", { metodo: "POST", corpo: { padrao: padrao.value, minimo_reais: minimo.value || 0, arredondar: arred.checked, areas: Object.fromEntries(porArea.map(([id, inp]) => [id, inp.value])) } }); aviso("Margens salvas. Valem nos próximos orçamentos.", "ok"); }
+      catch (e) { aviso(e.message, "erro"); }
+    };
     area.replaceChildren(
-      pode("ADMIN") ? h("div", { class: "acoes", style: "margin-bottom:12px" }, botao("+ Novo profissional", () => editar(), "btn-primario")) : null,
+      pode("ADMIN") ? h("div", { class: "acoes", style: "margin-bottom:12px" }, botao("+ Novo profissional", () => editar(), "btn-primario"), botao("Margem da central", editarMargens, "btn-secundario")) : null,
       h("div", { class: "grade" }, grupos.map(([k, ps]) => h("section", { class: "cartao vidro" },
         h("h3", { style: "margin:0 0 4px", text: nomeArea(k.id) }),
         h("p", { class: "sub", text: k.rotulo }),
         ps.length ? h("ul", { class: "prb-lista" }, ps.map(p => h("li", { class: "prb-item", style: "border-color:var(--borda)" },
-          h("div", {}, h("strong", { text: p.nome }), Number(p.so_orcamento) === 1 ? [" ", selo("Só orçamento", "aviso")] : null, h("p", { class: "prb-meta", text: telefone(p.telefone) + (Number(p.so_orcamento) === 1 ? ` · fechamento: ${p.fechar_com ? telefone(p.fechar_com) : "só equipe (Telegram)"}` : "") }), p.servicos ? h("p", { class: "prb-detalhe", text: p.servicos }) : null,
+          h("div", {}, h("strong", { text: p.nome }), Number(p.so_orcamento) === 1 && !p.funcao ? [" ", selo("Só orçamento", "aviso")] : null, p.funcao === "ENCAMINHA" ? [" ", selo("Só passa o contato", "aviso")] : null, p.funcao === "ATENDENTE" ? [" ", selo("Atendente da área", "ok")] : null, h("p", { class: "prb-meta", text: telefone(p.telefone) + (Number(p.so_orcamento) === 1 ? ` · fechamento: ${p.fechar_com ? telefone(p.fechar_com) : "só equipe (Telegram)"}` : "") }), p.servicos ? h("p", { class: "prb-detalhe", text: p.servicos }) : null,
             pode("ADMIN") ? h("div", { class: "acoes" }, botao("Editar", () => editar(p), "btn-secundario btn-pequeno"), botao("Desativar", () => desativar(p), "btn-secundario btn-pequeno")) : null)))) :
           h("p", { class: "prb-urgente", style: "display:inline-block", text: "Ninguém cadastrado: a IA avisa a equipe quando chegar pedido desta área." })))),
       inativos.length ? h("details", { class: "cartao vidro", style: "margin-top:12px" }, h("summary", { text: `Desativados (${inativos.length})` }),

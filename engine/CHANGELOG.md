@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.31.0
+- Profissional "só passa o contato" (ex.: os dois Carlos, estofador e ar-condicionado/lava e seca): a central não orça nem agenda; o cliente recebe o WhatsApp do técnico e o técnico recebe o do cliente. É o único caso em que contatos são trocados.
+- "Atendente da área" (ex.: Quézia, que faz as visitas de marcenaria): não é consultada como profissional; recebe no WhatsApp todo pedido novo e todo fechamento da área. A IA sabe que as visitas daquela área são feitas por ela.
+- Margem da central por área (na plataforma), ganho mínimo por serviço e arredondamento como uma atendente faria (R$ 387 → R$ 390).
+- Sigilo: mensagem que mostraria ao profissional o valor passado ao cliente é segurada e a equipe é avisada.
+- Ajuste único: desfaz se a unificação Marcos/Qézia tiver juntado a atendente Quézia (com U); Quézia na marcenaria vira atendente da área; os dois Carlos viram "só passa o contato"; Flávio fica por último na fila do chaveiro (reserva). A unificação agora só reconhece "Qézia" sem U.
+
 ## 34.30.0
 - Marcenaria: "Qézia/Marco" e o Marcos são a mesma pessoa. Fica um cadastro só, marcado como "só orçamento" (o fechamento vai para a equipe), e o outro número vira número extra dele, para as respostas continuarem reconhecidas. Roda uma vez.
 

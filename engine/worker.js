@@ -37,8 +37,8 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
-const VERSAO = "34.30.0";
-const SCHEMA_VERSAO = "34.29.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
+const VERSAO = "34.31.0";
+const SCHEMA_VERSAO = "34.31.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
 const GRAPH = "v25.0";
@@ -91,6 +91,7 @@ const PRESTADORES_PADRAO = [
   { id: "HIG-PAULO", area: "HIGIENIZACAO", nome: "Paulo", telefone: "5521980347727" }
 ];
 const PRESTADORES = PRESTADORES_PADRAO.map(p => ({ ...p })); // o que vale agora (carregado do banco)
+const ATENDENTES_AREA = []; // atendentes de uma área (ex.: marcenaria): recebem os avisos e fazem as visitas
 
 const CATEGORIAS = {
   MARCENARIA: { rotulo: "Marcenaria (móveis planejados/sob medida, armários, portas de madeira)", modo: "DOMICILIO" },
@@ -312,8 +313,14 @@ async function carregarPrestadores(c, forcar) {
       await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('prestadores_semeados','1')").run();
       r = (await c.db.prepare("SELECT * FROM d30_prestadores ORDER BY ordem, nome").all())?.results || [];
     }
-    PRESTADORES.length = 0;
-    for (const p of r) if (Number(p.ativo) === 1) PRESTADORES.push({ id: p.id, area: p.area, nome: p.nome, telefone: digitos(p.telefone), servicos: p.servicos || "", soOrcamento: Number(p.so_orcamento) === 1, fecharCom: digitos(p.fechar_com || "") });
+    PRESTADORES.length = 0; ATENDENTES_AREA.length = 0;
+    for (const p of r) {
+      if (Number(p.ativo) !== 1) continue;
+      const funcao = String(p.funcao || "").toUpperCase();
+      // Atendente da área: não é consultada como profissional; recebe os avisos da área e faz as visitas.
+      if (funcao === "ATENDENTE") { ATENDENTES_AREA.push({ id: p.id, area: p.area, nome: p.nome, telefone: digitos(p.telefone) }); continue; }
+      PRESTADORES.push({ id: p.id, area: p.area, nome: p.nome, telefone: digitos(p.telefone), servicos: p.servicos || "", soOrcamento: Number(p.so_orcamento) === 1, fecharCom: digitos(p.fechar_com || ""), encaminha: funcao === "ENCAMINHA" });
+    }
     CACHE_PREST = { em: c.agora(), db: c.env.DB };
   } catch (e) { console.warn("prestadores", e?.message); }
 }
@@ -327,7 +334,7 @@ function prestSoOrcamento(consulta) {
 function categoriasParaIA() {
   return Object.entries(CATEGORIAS).map(([k, v]) => {
     const ps = PRESTADORES.filter(p => p.area === k);
-    return `${k}: ${v.rotulo}${ps.length ? ` — profissionais: ${ps.map(p => p.nome + (p.servicos ? ` (faz: ${txt(p.servicos, 160)})` : "") + (p.soOrcamento ? " [SÓ ORÇAMENTO: passa o valor, mas NÃO faz visita nem serviço; quem agenda é a equipe — nunca diga que ele vai atender]" : "")).join("; ")}` : " — sem profissional cadastrado"}`;
+    return `${k}: ${v.rotulo}${ps.length ? ` — profissionais: ${ps.map(p => p.nome + (p.servicos ? ` (faz: ${txt(p.servicos, 160)})` : "") + (p.soOrcamento ? " [SÓ ORÇAMENTO: passa o valor, mas NÃO faz visita nem serviço; quem agenda é a equipe — nunca diga que ele vai atender]" : "") + (p.encaminha ? " [SÓ PASSA O CONTATO: a central não orça nem agenda; o sistema passa ao cliente o contato do técnico e avisa o técnico]" : "")).join("; ")}` : " — sem profissional cadastrado"}${ATENDENTES_AREA.some(a => a.area === k) ? ` — visitas e fechamento desta área: a atendente ${ATENDENTES_AREA.filter(a => a.area === k).map(a => primeiroNome(a.nome)).join("/")} (da nossa equipe) vai até o cliente; se precisar de visita, diga que nossa equipe agenda` : ""}`;
   }).join("\n");
 }
 async function carregarTelsExtras(c, forcar) {
@@ -545,7 +552,8 @@ const SQL_INDICES_LEGADO = [
   `ALTER TABLE d30_dossie ADD COLUMN bloqueado INTEGER NOT NULL DEFAULT 0`,
   // Profissional "só orçamento": passa o valor, mas não faz a visita; o fechamento vai para outro WhatsApp e para a equipe.
   `ALTER TABLE d30_prestadores ADD COLUMN so_orcamento INTEGER NOT NULL DEFAULT 0`,
-  `ALTER TABLE d30_prestadores ADD COLUMN fechar_com TEXT`
+  `ALTER TABLE d30_prestadores ADD COLUMN fechar_com TEXT`,
+  `ALTER TABLE d30_prestadores ADD COLUMN funcao TEXT`
 ];
 
 let schemaPronto = false;
@@ -1862,6 +1870,12 @@ function quandoRetorna(c, r) {
 async function enviarAoPrestador(c, { consulta, caso, texto, chave, inicial = false }) {
   const to = consulta.prestador_tel;
   const t = ocultarTelefones(texto).trim();
+  // Sigilo: o valor passado ao cliente (com a parte da central) nunca chega ao profissional.
+  const vCli = Number(consulta.valor_cliente || 0), vPrest = Number(consulta.valor_prestador || 0);
+  if (vCli && vCli !== vPrest && valoresMonetarios(t).includes(vCli)) {
+    await alertarEquipe(c, `Segurei uma mensagem para ${consulta.prestador_nome} (caso #${consulta.caso_id}) porque ela mostrava o valor passado ao cliente (${moeda(vCli)}). Ele só pode saber o valor dele. Texto: "${txt(t, 300)}"`, "sigilo:" + (chave || consulta.id), consulta.caso_id);
+    return { ok: false, erro: "mensagem segurada: mostrava o valor do cliente ao profissional" };
+  }
   if (!dentroHorarioPrestador(c) || await estaPausado(c, to)) {
     await c.db.prepare("INSERT INTO d30_agendados(consulta_id,caso_id,para,texto,inicial,status,criado_ms) VALUES(?,?,?,?,?,'PENDENTE',?)")
       .bind(consulta.id, caso?.casoId || consulta.caso_id, to, t, inicial ? 1 : 0, c.agora()).run();
@@ -2413,7 +2427,7 @@ intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTR
 - fatos: apenas o que foi informado nas mensagens novas (ou correção); deixe "" o que não mudou.
 - categoria: uma das CATEGORIAS, escolhida seguindo o TREINAMENTO DA EMPRESA (o treinamento manda). Aparelho ou eletrodoméstico com defeito (inclusive queimado por ligar em 110/220 V) NUNCA é ELETRICA. categoria_confianca: ALTA só quando não há nenhuma dúvida; senão MEDIA ou BAIXA (o caso vai para a equipe, sem errar o profissional).
 - pronto_para_profissional: true quando já se sabe o que precisa ser feito e em qual item, o suficiente para um profissional dar valor e disponibilidade.
-- resposta_para_profissional: preencha quando houver PERGUNTA DO PROFISSIONAL PENDENTE e as mensagens novas a respondem, ou quando a intencao for PEDE_ALTERACAO ou PERGUNTA_PARA_PROFISSIONAL; texto objetivo, sem dados pessoais.
+- resposta_para_profissional: preencha quando houver PERGUNTA DO PROFISSIONAL PENDENTE e as mensagens novas a respondem, ou quando a intencao for PEDE_ALTERACAO ou PERGUNTA_PARA_PROFISSIONAL; texto objetivo, sem dados pessoais; NUNCA cite o valor que passamos ao cliente, nossa margem ou quanto a central ganha (o profissional só sabe o valor dele).
 - descricao_anexos: descrição objetiva das imagens/documentos anexados (leia textos visíveis). Se for comprovante de pagamento, comprovante_pagamento=true (isso não confirma o pagamento).
 - resumo_caso: 1 ou 2 frases atualizadas sobre o caso ativo.`;
 
@@ -2960,6 +2974,62 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
   return { texto: d.resposta };
 }
 
+// Atendente da área (ex.: a atendente que faz as visitas de marcenaria): recebe no WhatsApp tudo o que é da área.
+async function avisarAtendentesArea(c, area, texto, chave, casoId = null, exceto = "") {
+  const lista = ATENDENTES_AREA.filter(a => a.area === area && a.telefone !== digitos(exceto));
+  let enviados = 0;
+  for (const a of lista) {
+    if (chave && !(await reservarChave(c, `atend-area:${a.id}:${chave}`))) continue;
+    const r = await c.saida.texto(a.telefone, texto, { papel: "EQUIPE", casoId }).catch(e => ({ ok: false, erro: e?.message }));
+    if (r?.ok) enviados++;
+    else await evento(c, casoId, "AVISO_ATENDENTE_FALHOU", `${a.nome}: ${r?.erro || "não enviado"} (ela precisa ter mandado mensagem nas últimas 24 h)`).catch(() => { });
+  }
+  return { enviados, total: lista.length };
+}
+function textoCasoParaEquipe(caso, pessoa) {
+  const f = caso.fatos || {};
+  return `${pessoa?.nome || f.nome || "Cliente"} (${digitos(pessoa?.telefone || caso.telefone)}): ${txt(f.problema || f.servico || "—", 160)}${f.bairro ? ` · ${f.bairro}` : ""}`;
+}
+
+// Profissional "só passa o contato" (ex.: estofador, ar-condicionado): a central não orça nem agenda. O cliente
+// recebe o contato do técnico e o técnico recebe o contato do cliente. É o ÚNICO caso em que contatos são trocados.
+async function passarContatoDoTecnico(c, caso, pessoa, p) {
+  const f = caso.fatos || {};
+  const cliTel = digitos(pessoa?.telefone || caso.telefone);
+  const necessidade = txt(String(f.problema || f.servico || "").replace(/[.\s]+$/, ""), 140);
+  const r = await c.saida.texto(p.telefone, `${saudacaoSP(c.agora())}, ${primeiroNome(p.nome)}! Indicação da Central de Atendimento: ${pessoa?.nome || "cliente"} — WhatsApp ${cliTel}${f.bairro ? `, em ${f.bairro}` : ""} — precisa de ${necessidade || "um serviço"}. Passei seu contato e pode chamar direto.`, { papel: "prestador", prestador: p.nome, casoId: caso.casoId }).catch(e => ({ ok: false, erro: e?.message }));
+  await evento(c, caso.casoId, "CONTATO_REPASSADO", `${p.nome} (${p.area}) ↔ cliente${r?.ok ? "" : ` — aviso ao técnico não chegou: ${r?.erro || "erro"}`}`).catch(() => { });
+  if (!r?.ok) await alertarEquipe(c, `Passei ao cliente ${textoCasoParaEquipe(caso, pessoa)} o contato de ${p.nome}, mas o aviso não chegou ao técnico (${r?.erro || "erro"}). Avise-o pelo celular: ${p.telefone}.`, "repasse-falhou:" + caso.casoId, caso.casoId);
+  await mudarEtapa(c, caso, "CONCLUIDO");
+  const tel = p.telefone.replace(/^55(\d{2})(\d{4,5})(\d{4})$/, "($1) $2-$3");
+  return { texto: `Esse serviço é feito pelo técnico ${primeiroNome(p.nome)}, que é nosso parceiro. O WhatsApp dele é ${tel}. Já passei seu contato para ele também, então ele pode te chamar. 😊`, fixa: true };
+}
+
+// Margem da central: percentual por área (configurado na plataforma) e arredondamento como uma atendente faria
+// (nada de R$ 580,50). O profissional nunca fica sabendo desse valor.
+let CACHE_MARGENS = { em: -1, db: null, v: {} };
+async function margensDaCentral(c) {
+  if (CACHE_MARGENS.db === c.env.DB && CACHE_MARGENS.em >= 0 && c.agora() - CACHE_MARGENS.em < 60000) return CACHE_MARGENS.v;
+  let v = {};
+  try { v = JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='margens'").first())?.valor || "{}") || {}; } catch { v = {}; }
+  CACHE_MARGENS = { em: c.agora(), db: c.env.DB, v };
+  return v;
+}
+function arredondarComoGente(centavos) {
+  const reais = centavos / 100;
+  const passo = reais < 100 ? 5 : reais < 1000 ? 10 : 50;
+  return Math.ceil(reais / passo) * passo * 100;
+}
+async function valorParaCliente(c, area, valorPrest) {
+  const m = await margensDaCentral(c);
+  const pctArea = Number(m?.areas?.[area]);
+  const pct = Number.isFinite(pctArea) && pctArea >= 0 ? pctArea : Math.max(0, Number(m?.padrao ?? c.env.MARKUP_PERCENT ?? 50));
+  const minimo = Math.max(0, Number(m?.minimo_reais || 0)) * 100;
+  let v = Math.round(valorPrest * (1 + pct / 100));
+  if (minimo && v - valorPrest < minimo) v = valorPrest + minimo;
+  return m?.arredondar === false ? v : arredondarComoGente(v);
+}
+
 // "escolhido": profissional indicado pela equipe (pelo Telegram). Aí a DENIA consulta exatamente ele,
 // mesmo sem categoria certa, e encerra a consulta anterior do caso.
 async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) {
@@ -2992,9 +3062,12 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     const MOTIVO = { FALHA: "a mensagem não chegou (WhatsApp sem conversa aberta há 24 h ou erro de envio)", EXPIRADA: "não respondeu a tempo", RECUSADA: "não pode pegar", ENCERRADA: "consulta encerrada" };
     const daArea = PRESTADORES.filter(x => x.area === area);
     const linhasEq = daArea.map(x => { const k = [...hist].reverse().find(h => h.prestador_id === x.id); return `• ${x.nome} — ${x.telefone}${k ? ` (${MOTIVO[k.status] || String(k.status).toLowerCase()})` : ""}`; });
+    await avisarAtendentesArea(c, area, `📌 Pedido sem profissional disponível (${CATEGORIAS[area]?.rotulo.split(" (")[0] || area}): ${textoCasoParaEquipe(caso, pessoa)}. Precisa de você.`, "semprof:" + caso.casoId, caso.casoId);
     await alertarEquipe(c, `Nenhum profissional de ${CATEGORIAS[area]?.rotulo || area} conseguiu receber/pegar o caso #${caso.casoId} (cliente ${nomeCli}: ${txt(caso.fatos.problema || caso.fatos.servico, 120)}${caso.fatos.bairro ? ", " + caso.fatos.bairro : ""}). Chame um deles pelo celular:\n${linhasEq.join("\n") || "(nenhum cadastrado nesta área)"}`, "semprest:" + caso.casoId, caso.casoId);
     return { texto: "Um momento, por favor.", fixa: true };
   }
+  if (p.encaminha) return await passarContatoDoTecnico(c, caso, pessoa, p);
+  await avisarAtendentesArea(c, area, `📌 Novo pedido (${CATEGORIAS[area]?.rotulo.split(" (")[0] || area}): ${textoCasoParaEquipe(caso, pessoa)}.${p.soOrcamento ? ` Pedi o orçamento a ${primeiroNome(p.nome)}.` : ` Consultando ${primeiroNome(p.nome)}.`}`, "novo:" + caso.casoId, caso.casoId);
   const agora = c.agora();
   const ins = await c.db.prepare(`INSERT INTO d30_consultas(caso_id,cliente_id,cliente_tel,prestador_id,prestador_tel,prestador_nome,area,status,criado_ms,atualizado_ms)
     VALUES(?,?,?,?,?,?,?,'ENVIANDO',?,?) RETURNING *`).bind(caso.casoId, pessoa.id, caso.telefone, p.id, telefoneDestinoPrestador(c, p), p.nome, area, agora, agora).first();
@@ -3097,6 +3170,7 @@ async function fecharComEquipe(c, caso, consulta, prest, chaveLote, preferencia)
   await alertarEquipe(c, texto + (prest.fecharCom ? (enviado ? `\n(Enviado também para o WhatsApp ${prest.fecharCom}.)` : `\n⚠️ Não chegou ao WhatsApp ${prest.fecharCom} (essa pessoa precisa ter mandado mensagem para a DENIA nas últimas 24 h).`) : ""), `fechar:equipe:${caso.casoId}:${consulta.id}`, caso.casoId);
   await atualizarConsulta(c, consulta.id, { status: "ENCERRADA" });
   await mudarEtapa(c, caso, "EQUIPE");
+  await avisarAtendentesArea(c, consulta.area, texto, "fechar:" + caso.casoId, caso.casoId, enviado ? prest.fecharCom : "");
   await evento(c, caso.casoId, "FECHAMENTO_EQUIPE", `Cliente aprovou o orçamento de ${prest.nome} (só orçamento): enviado à equipe${prest.fecharCom ? ` e ao ${prest.fecharCom}` : ""}`).catch(() => { });
   return { texto: "Perfeito! Já passei para a nossa equipe, que vai confirmar o dia e o horário com você em seguida. 😊", fixa: true };
 }
@@ -3711,8 +3785,7 @@ async function tratarRespostaPrestador(c, { caso, consulta, d, textoTodo, chaveL
     const soOrc = prestSoOrcamento(consulta);
     const dispFinal = soOrc ? "" : disp || consulta.disponibilidade || "";
     if (!valorPrest && !dispFinal) { await responder(soOrc ? `Obrigada! Me passa só o valor do orçamento? (caso ${caso.casoId})` : `Obrigada! Me passa o valor e quando você pode atender? (caso ${caso.casoId})`, "pedevalor"); return; }
-    const markup = Math.max(0, Number(c.env.MARKUP_PERCENT ?? 50));
-    const valorCliente = valorPrest ? (composicao === "SIM" ? valorPrest : Math.round(valorPrest * (1 + markup / 100))) : 0;
+    const valorCliente = valorPrest ? (composicao === "SIM" ? valorPrest : await valorParaCliente(c, consulta.area, valorPrest)) : 0;
     const partes = [];
     if (dispFinal) partes.push(`Temos disponibilidade ${dispFinal}.`);
     if (valorCliente) partes.push(`O valor fica ${moeda(valorCliente)}.`);
@@ -4207,6 +4280,7 @@ async function cron(c) {
   if (sobram(c) > 20) await cobrarProfissionais(c).catch(e => console.error("profissionais sem resposta", e?.message));
   if (sobram(c) > 20) await varrerPedidosDeNaoContato(c).catch(e => console.error("varrer não contatar", e?.message));
   await unificarMarcosQezia(c).catch(e => console.error("marcos/qezia", e?.message));
+  await ajusteCentral202612(c).catch(e => console.error("ajuste central", e?.message));
   if (sobram(c) > 20) await fecharOrcamentos(c).catch(e => console.error("fechar orçamentos", e?.message));
   if (sobram(c) > 20) await pendenciasDoDia(c).catch(e => console.error("pendências do dia", e?.message));
   if (sobram(c) > 20) await acompanharServicos(c).catch(e => console.error("acompanhamento de serviços", e?.message));
@@ -4397,14 +4471,53 @@ async function varrerPedidosDeNaoContato(c) {
 // Uma vez (pedido do fundador, 14/12/2026): "Qézia/Marco" da marcenaria e o Marcos são a mesma pessoa, que agora só
 // passa orçamento. Fica um cadastro só (os outros números viram números extras dele, para a DENIA reconhecer as
 // respostas), marcado como "só orçamento", com o WhatsApp de fechamento que já estiver em algum deles.
+// Ajuste único (dez/2026) com as regras da Central:
+// - Quézia (com U) é a ATENDENTE; Qézia (sem U) é a esposa do Marcos. Se a unificação anterior juntou a atendente
+//   ao Marcos, desfaz. Atendente cadastrada na marcenaria vira "atendente da área" (recebe avisos, faz visitas).
+// - Os dois Carlos (estofador e ar-condicionado/lava e seca) só recebem o contato do cliente.
+// - Flávio (chaveiro) fica por último na fila: só é chamado quando o chaveiro principal não pode.
+async function ajusteCentral202612(c) {
+  if (await c.db.prepare("SELECT 1 ok FROM d30_meta WHERE chave='ajuste_central_202612'").first().catch(() => null)) return;
+  const feito = { ms: c.agora(), acoes: [] };
+  const ehAtendente = n => /\bqu[eé]zia/i.test(String(n || ""));
+  let uni = null;
+  try { uni = JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='unificar_marcos_qezia'").first())?.valor || "null"); } catch { uni = null; }
+  for (const k of uni?.cadastros || []) {
+    if (!ehAtendente(k.nome)) continue;
+    if (k.id === uni.principal) { feito.acoes.push(`ATENÇÃO: ${k.nome} ficou como cadastro principal do Marcos — revisar em Profissionais`); continue; }
+    await c.db.prepare("UPDATE d30_prestadores SET ativo=1, so_orcamento=?, atualizado_ms=? WHERE id=?").bind(Number(k.so_orcamento) === 1 ? 1 : 0, c.agora(), k.id).run();
+    await c.db.prepare("DELETE FROM d30_prestador_tels WHERE telefone=?").bind(digitos(k.telefone)).run();
+    feito.acoes.push(`${k.nome} separada do Marcos`);
+  }
+  const todos = (await c.db.prepare("SELECT * FROM d30_prestadores WHERE ativo=1").all())?.results || [];
+  for (const p of todos) {
+    if (p.area === "MARCENARIA" && ehAtendente(p.nome) && !p.funcao) {
+      await c.db.prepare("UPDATE d30_prestadores SET funcao='ATENDENTE', so_orcamento=0, atualizado_ms=? WHERE id=?").bind(c.agora(), p.id).run();
+      feito.acoes.push(`${p.nome}: atendente da marcenaria`);
+    }
+    if (["ESTOFADOR", "ASSISTENCIA_TECNICA"].includes(p.area) && /\bcarlos\b/i.test(p.nome) && !p.funcao) {
+      await c.db.prepare("UPDATE d30_prestadores SET funcao='ENCAMINHA', atualizado_ms=? WHERE id=?").bind(c.agora(), p.id).run();
+      feito.acoes.push(`${p.nome}: só passa o contato`);
+    }
+  }
+  const chav = todos.filter(p => p.area === "CHAVEIRO");
+  const flavio = chav.find(p => /\bfl[aá]vio\b/i.test(p.nome));
+  if (flavio && chav.length > 1) {
+    const max = Math.max(...chav.filter(p => p.id !== flavio.id).map(p => Number(p.ordem) || 0));
+    if (Number(flavio.ordem) <= max) { await c.db.prepare("UPDATE d30_prestadores SET ordem=?, atualizado_ms=? WHERE id=?").bind(max + 1, c.agora(), flavio.id).run(); feito.acoes.push(`${flavio.nome}: reserva do chaveiro`); }
+  }
+  if (feito.acoes.length) await evento(c, null, "PROFISSIONAL", "Ajuste da Central: " + feito.acoes.join("; ")).catch(() => { });
+  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('ajuste_central_202612',?)").bind(JSON.stringify(feito)).run();
+  await carregarTelsExtras(c, true);
+}
 async function unificarMarcosQezia(c) {
   if (await c.db.prepare("SELECT 1 ok FROM d30_meta WHERE chave='unificar_marcos_qezia'").first().catch(() => null)) return;
   await carregarPrestadores(c, true);
-  const rs = ((await c.db.prepare("SELECT * FROM d30_prestadores WHERE ativo=1 AND area='MARCENARIA'").all())?.results || []).filter(p => /\bmarcos?\b|q[uü]?[eé]zia/i.test(String(p.nome || "")));
+  const rs = ((await c.db.prepare("SELECT * FROM d30_prestadores WHERE ativo=1 AND area='MARCENARIA'").all())?.results || []).filter(p => /\bmarcos?\b|\bq[eé]zia/i.test(String(p.nome || "")));
   const feito = { ms: c.agora(), cadastros: rs.map(p => ({ id: p.id, nome: p.nome, telefone: p.telefone, so_orcamento: p.so_orcamento, fechar_com: p.fechar_com })) };
   if (rs.length) {
     // Principal: o que a equipe já marcou como só orçamento; senão o cadastrado como "Marcos"; senão o primeiro.
-    rs.sort((a, b) => (Number(b.so_orcamento) - Number(a.so_orcamento)) || (/q[uü]?[eé]zia/i.test(a.nome) - /q[uü]?[eé]zia/i.test(b.nome)) || (Number(a.ordem) - Number(b.ordem)));
+    rs.sort((a, b) => (Number(b.so_orcamento) - Number(a.so_orcamento)) || (/\bq[eé]zia/i.test(a.nome) - /\bq[eé]zia/i.test(b.nome)) || (Number(a.ordem) - Number(b.ordem)));
     const [principal, ...outros] = rs;
     const fecharCom = rs.map(p => digitos(p.fechar_com || "")).find(Boolean) || null;
     await c.db.prepare("UPDATE d30_prestadores SET so_orcamento=1, fechar_com=COALESCE(fechar_com, ?), atualizado_ms=? WHERE id=?").bind(fecharCom, c.agora(), principal.id).run();
@@ -5501,6 +5614,23 @@ async function platformApi(request, env, caminho, metodo) {
     await evento(c, null, "PAUSA_GERAL", `${ativa ? "ativada" : "desativada"} por ${txt(corpo?.autor, 120) || "platform"}`);
     return json({ sucesso: true, pausa_geral: ativa });
   }
+  // Margem da central por área (o que se soma ao valor do profissional) e arredondamento.
+  if (caminho === "/platform/margins" && metodo === "GET") {
+    const m = await margensDaCentral(c);
+    return json({ sucesso: true, padrao: Number(m.padrao ?? c.env.MARKUP_PERCENT ?? 50), minimo_reais: Number(m.minimo_reais || 0), arredondar: m.arredondar !== false, areas: m.areas || {}, categorias: Object.entries(CATEGORIAS).map(([id, v]) => ({ id, rotulo: v.rotulo })) });
+  }
+  if (caminho === "/platform/margins" && metodo === "POST") {
+    const num = (v, max) => { const n = Number(String(v ?? "").replace(",", ".")); return Number.isFinite(n) && n >= 0 && n <= max ? Math.round(n * 10) / 10 : null; };
+    const padrao = num(corpo?.padrao, 500);
+    if (padrao === null) return json({ sucesso: false, erro: "Margem padrão inválida (0 a 500%)." }, 400);
+    const areas = {};
+    for (const [k, v] of Object.entries(corpo?.areas || {})) { if (!CATEGORIAS[k] || v === "" || v === null) continue; const n = num(v, 500); if (n === null) return json({ sucesso: false, erro: `Margem inválida em ${k}.` }, 400); areas[k] = n; }
+    const valor = { padrao, minimo_reais: num(corpo?.minimo_reais, 100000) || 0, arredondar: corpo?.arredondar !== false, areas };
+    await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('margens',?)").bind(JSON.stringify(valor)).run();
+    CACHE_MARGENS = { em: -1, db: null, v: {} };
+    await evento(c, null, "MARGENS", `Margens alteradas por ${txt(corpo?.autor, 120) || "plataforma"}`);
+    return json({ sucesso: true, ...valor });
+  }
   if (caminho === "/platform/professionals" && metodo === "GET") {
     await carregarPrestadores(c, true);
     const todos = (await c.db.prepare("SELECT * FROM d30_prestadores ORDER BY ordem, nome").all())?.results || [];
@@ -5525,6 +5655,10 @@ async function platformApi(request, env, caminho, metodo) {
     await c.db.prepare(`INSERT INTO d30_prestadores(id,nome,telefone,area,servicos,ordem,ativo,atualizado_ms) VALUES(?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET nome=excluded.nome, telefone=excluded.telefone, area=excluded.area, servicos=excluded.servicos, ordem=excluded.ordem, ativo=excluded.ativo, atualizado_ms=excluded.atualizado_ms`)
       .bind(id, nome, telefone, area, txt(corpo?.servicos, 400) || null, ordem, corpo?.ativo === false ? 0 : 1, c.agora()).run();
+    if (corpo?.funcao !== undefined) {
+      const funcao = ["ENCAMINHA", "ATENDENTE"].includes(String(corpo.funcao || "").toUpperCase()) ? String(corpo.funcao).toUpperCase() : null;
+      await c.db.prepare("UPDATE d30_prestadores SET funcao=? WHERE id=?").bind(funcao, id).run();
+    }
     if (corpo?.so_orcamento !== undefined || corpo?.fechar_com !== undefined)
       await c.db.prepare("UPDATE d30_prestadores SET so_orcamento=?, fechar_com=? WHERE id=?").bind(corpo?.so_orcamento ? 1 : 0, fecharCom || null, id).run();
     await evento(c, null, "PROFISSIONAL", `${atual ? "Alterado" : "Cadastrado"}: ${nome} (${area}) por ${txt(corpo?.autor, 120) || "plataforma"}`);
