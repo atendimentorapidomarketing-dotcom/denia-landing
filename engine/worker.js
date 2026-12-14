@@ -37,8 +37,8 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
-const VERSAO = "34.28.0";
-const SCHEMA_VERSAO = "33.6.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
+const VERSAO = "34.29.0";
+const SCHEMA_VERSAO = "34.29.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
 const GRAPH = "v25.0";
@@ -313,15 +313,21 @@ async function carregarPrestadores(c, forcar) {
       r = (await c.db.prepare("SELECT * FROM d30_prestadores ORDER BY ordem, nome").all())?.results || [];
     }
     PRESTADORES.length = 0;
-    for (const p of r) if (Number(p.ativo) === 1) PRESTADORES.push({ id: p.id, area: p.area, nome: p.nome, telefone: digitos(p.telefone), servicos: p.servicos || "" });
+    for (const p of r) if (Number(p.ativo) === 1) PRESTADORES.push({ id: p.id, area: p.area, nome: p.nome, telefone: digitos(p.telefone), servicos: p.servicos || "", soOrcamento: Number(p.so_orcamento) === 1, fecharCom: digitos(p.fechar_com || "") });
     CACHE_PREST = { em: c.agora(), db: c.env.DB };
   } catch (e) { console.warn("prestadores", e?.message); }
+}
+// Profissional "só orçamento" (pelo cadastro): o valor vem dele, mas o serviço é marcado pela equipe com outra pessoa.
+function prestSoOrcamento(consulta) {
+  if (!consulta) return null;
+  const p = PRESTADORES.find(x => x.id === consulta.prestador_id) || PRESTADORES.find(x => digitos(x.telefone) === digitos(consulta.prestador_tel));
+  return p && p.soOrcamento ? p : null;
 }
 // Para a IA: cada área com os profissionais e o que cada um faz.
 function categoriasParaIA() {
   return Object.entries(CATEGORIAS).map(([k, v]) => {
     const ps = PRESTADORES.filter(p => p.area === k);
-    return `${k}: ${v.rotulo}${ps.length ? ` — profissionais: ${ps.map(p => p.nome + (p.servicos ? ` (faz: ${txt(p.servicos, 160)})` : "")).join("; ")}` : " — sem profissional cadastrado"}`;
+    return `${k}: ${v.rotulo}${ps.length ? ` — profissionais: ${ps.map(p => p.nome + (p.servicos ? ` (faz: ${txt(p.servicos, 160)})` : "") + (p.soOrcamento ? " [SÓ ORÇAMENTO: passa o valor, mas NÃO faz visita nem serviço; quem agenda é a equipe — nunca diga que ele vai atender]" : "")).join("; ")}` : " — sem profissional cadastrado"}`;
   }).join("\n");
 }
 async function carregarTelsExtras(c, forcar) {
@@ -536,7 +542,10 @@ const SQL_INDICES_LEGADO = [
   // Memória visível: a equipe corrige (a IA respeita) ou pede para não guardar memória de alguém.
   `ALTER TABLE d30_dossie ADD COLUMN editado_por TEXT`,
   `ALTER TABLE d30_dossie ADD COLUMN editado_ms INTEGER`,
-  `ALTER TABLE d30_dossie ADD COLUMN bloqueado INTEGER NOT NULL DEFAULT 0`
+  `ALTER TABLE d30_dossie ADD COLUMN bloqueado INTEGER NOT NULL DEFAULT 0`,
+  // Profissional "só orçamento": passa o valor, mas não faz a visita; o fechamento vai para outro WhatsApp e para a equipe.
+  `ALTER TABLE d30_prestadores ADD COLUMN so_orcamento INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE d30_prestadores ADD COLUMN fechar_com TEXT`
 ];
 
 let schemaPronto = false;
@@ -2913,6 +2922,7 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
   // Cliente respondendo à proposta.
   if (caso.etapa === "AGUARDANDO_CLIENTE" || caso.etapa === "AGUARDANDO_ENDERECO") {
     if (d.intencao === "ACEITA_PROPOSTA" || (caso.etapa === "AGUARDANDO_ENDERECO" && caso.fatos.endereco)) return await clienteAceitou(c, caso, consulta, chaveLote);
+    if (d.intencao === "PEDE_OUTRO_HORARIO" && consulta && prestSoOrcamento(consulta)) return await clienteAceitou(c, caso, consulta, chaveLote, d.fatos.preferencia_horario || d.resposta_para_profissional || "");
     if (d.intencao === "PEDE_OUTRO_HORARIO" && consulta) {
       const pref = d.fatos.preferencia_horario || d.resposta_para_profissional || "outro dia/horário";
       const r = await enviarAoPrestador(c, { consulta, caso, texto: `${primeiroNome(consulta.prestador_nome) || "Oi"}, o cliente do caso ${caso.casoId} não consegue nesse horário e pediu outra opção (${pref}). Você teria outro dia ou horário?`, chave: "horario:" + chaveLote });
@@ -2995,7 +3005,7 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
   const necessidade = txt(String(f.problema || f.servico || "").replace(/[.\s]+$/, ""), 140);
   const linhas = [
     `${saudacaoSP(c.agora())}, ${primeiroNome(p.nome)}! Cliente${f.bairro ? ` em ${f.bairro}` : ""} precisando de ${necessidade}${f.marca || f.modelo ? ` (${[f.marca, f.modelo].filter(Boolean).join(" ")})` : ""}.`,
-    "Consegue pegar? Se sim, me passa o valor e quando pode."
+    p.soOrcamento ? "Consegue me passar só o orçamento (valor)? O agendamento fica com a nossa equipe." : "Consegue pegar? Se sim, me passa o valor e quando pode."
   ];
   const r = await enviarAoPrestador(c, { consulta: ins, caso, texto: linhas.join("\n"), chave: `consulta:${ins.id}`, inicial: true });
   if (r.ok) {
@@ -3040,12 +3050,14 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
   return { texto: "Um momento, por favor.", fixa: true };
 }
 
-async function clienteAceitou(c, caso, consulta, chaveLote) {
+async function clienteAceitou(c, caso, consulta, chaveLote, preferencia = "") {
   if (!consulta) return { texto: "Um momento, por favor.", fixa: true };
   if (CATEGORIAS[consulta.area]?.modo === "DOMICILIO" && !caso.fatos.endereco) {
     await mudarEtapa(c, caso, "AGUARDANDO_ENDERECO");
     return { texto: "Ótimo! Qual é o endereço completo do atendimento?", fixa: true };
   }
+  const soOrc = prestSoOrcamento(consulta);
+  if (soOrc) return await fecharComEquipe(c, caso, consulta, soOrc, chaveLote, preferencia);
   const partes = [`${primeiroNome(consulta.prestador_nome) || "Oi"}, o cliente do caso ${caso.casoId} aprovou`];
   if (consulta.valor_prestador) partes.push(`o valor de ${moeda(consulta.valor_prestador)}`);
   if (consulta.disponibilidade) partes.push(`para ${consulta.disponibilidade}`);
@@ -3058,6 +3070,35 @@ async function clienteAceitou(c, caso, consulta, chaveLote) {
   }
   await alertarEquipe(c, `Cliente aprovou o caso #${caso.casoId}, mas a confirmação não chegou ao profissional (${r.erro}). Fazer manualmente.`, "falha-aceite:" + chaveLote, caso.casoId);
   return { texto: "Um momento, por favor.", fixa: true };
+}
+
+// Profissional "só orçamento": o cliente aprovou, mas quem vai fazer e quando é a equipe que decide. A confirmação
+// vai para o WhatsApp de fechamento do cadastro (se houver) e para a equipe (Telegram/painel); nada vai para ele.
+async function fecharComEquipe(c, caso, consulta, prest, chaveLote, preferencia) {
+  const cli = caso.clienteId ? await c.db.prepare("SELECT nome, telefone FROM pessoas WHERE id=?").bind(caso.clienteId).first().catch(() => null) : null;
+  const f = caso.fatos || {};
+  const linhas = [
+    `✅ Fechamento para agendar: ${cli?.nome || f.nome || "Cliente"} (${digitos(cli?.telefone || caso.telefone)}) aprovou o orçamento.`,
+    `Serviço: ${txt(f.problema || f.servico || "—", 160)}${f.bairro ? ` · ${f.bairro}` : ""}`,
+    f.endereco ? `Endereço: ${txt(f.endereco, 200)}` : null,
+    consulta.valor_cliente ? `Valor para o cliente: ${moeda(consulta.valor_cliente)}${consulta.valor_prestador && consulta.valor_prestador !== consulta.valor_cliente ? ` (orçamento de ${prest.nome}: ${moeda(consulta.valor_prestador)})` : ""}` : consulta.valor_prestador ? `Orçamento de ${prest.nome}: ${moeda(consulta.valor_prestador)}` : null,
+    preferencia || f.preferencia_horario ? `Preferência do cliente: ${txt(preferencia || f.preferencia_horario, 120)}` : null,
+    `${prest.nome} só passa orçamento: agende o serviço com outro profissional e combine o dia com o cliente.`,
+  ].filter(Boolean);
+  const texto = linhas.join("\n");
+  let enviado = false;
+  if (prest.fecharCom) {
+    if (await reservarChave(c, `fechar-equipe:${caso.casoId}:${consulta.id}`)) {
+      const r = await c.saida.texto(prest.fecharCom, texto, { papel: "EQUIPE", casoId: caso.casoId }).catch(e => ({ ok: false, erro: e?.message }));
+      enviado = Boolean(r?.ok);
+      if (!enviado) await evento(c, caso.casoId, "FECHAMENTO_FALHOU", `WhatsApp ${prest.fecharCom}: ${r?.erro || "não enviado"} (fora da janela de 24 h?)`).catch(() => { });
+    } else enviado = true;
+  }
+  await alertarEquipe(c, texto + (prest.fecharCom ? (enviado ? `\n(Enviado também para o WhatsApp ${prest.fecharCom}.)` : `\n⚠️ Não chegou ao WhatsApp ${prest.fecharCom} (essa pessoa precisa ter mandado mensagem para a DENIA nas últimas 24 h).`) : ""), `fechar:equipe:${caso.casoId}:${consulta.id}`, caso.casoId);
+  await atualizarConsulta(c, consulta.id, { status: "ENCERRADA" });
+  await mudarEtapa(c, caso, "EQUIPE");
+  await evento(c, caso.casoId, "FECHAMENTO_EQUIPE", `Cliente aprovou o orçamento de ${prest.nome} (só orçamento): enviado à equipe${prest.fecharCom ? ` e ao ${prest.fecharCom}` : ""}`).catch(() => { });
+  return { texto: "Perfeito! Já passei para a nossa equipe, que vai confirmar o dia e o horário com você em seguida. 😊", fixa: true };
 }
 
 // ============================================================================
@@ -3667,14 +3708,15 @@ async function tratarRespostaPrestador(c, { caso, consulta, d, textoTodo, chaveL
       await responder(`Só pra eu confirmar: ${moeda(valorPrest)} já é o valor final pro cliente ou é só a sua parte?`, "composicao");
       return;
     }
-    const dispFinal = disp || consulta.disponibilidade || "";
-    if (!valorPrest && !dispFinal) { await responder(`Obrigada! Me passa o valor e quando você pode atender? (caso ${caso.casoId})`, "pedevalor"); return; }
+    const soOrc = prestSoOrcamento(consulta);
+    const dispFinal = soOrc ? "" : disp || consulta.disponibilidade || "";
+    if (!valorPrest && !dispFinal) { await responder(soOrc ? `Obrigada! Me passa só o valor do orçamento? (caso ${caso.casoId})` : `Obrigada! Me passa o valor e quando você pode atender? (caso ${caso.casoId})`, "pedevalor"); return; }
     const markup = Math.max(0, Number(c.env.MARKUP_PERCENT ?? 50));
     const valorCliente = valorPrest ? (composicao === "SIM" ? valorPrest : Math.round(valorPrest * (1 + markup / 100))) : 0;
     const partes = [];
     if (dispFinal) partes.push(`Temos disponibilidade ${dispFinal}.`);
     if (valorCliente) partes.push(`O valor fica ${moeda(valorCliente)}.`);
-    partes.push(dispFinal ? "Podemos confirmar?" : "Podemos seguir com esse valor?");
+    partes.push(dispFinal ? "Podemos confirmar?" : soOrc ? "Podemos seguir com esse valor? Se sim, nossa equipe combina o dia e o horário com você." : "Podemos seguir com esse valor?");
     await atualizarConsulta(c, consulta.id, { valor_prestador: valorPrest || null, valor_cliente: valorCliente || null, valor_final: composicao || null, disponibilidade: dispFinal || null, status: "RESPONDIDA" });
     const r = await avisarCliente(partes.join(" "), "proposta");
     if (r.ok) { await mudarEtapa(c, caso, "AGUARDANDO_CLIENTE"); await responder("Obrigado! Vou confirmar com o cliente e retorno.", "prop-ok"); }
@@ -5452,9 +5494,14 @@ async function platformApi(request, env, caminho, metodo) {
     if (outro) return json({ sucesso: false, erro: `Esse WhatsApp já é de ${outro.nome}.` }, 409);
     const atual = await c.db.prepare("SELECT ordem FROM d30_prestadores WHERE id=?").bind(id).first();
     const ordem = Number.isFinite(Number(corpo?.ordem)) ? Number(corpo.ordem) : atual ? Number(atual.ordem) : Number((await c.db.prepare("SELECT COALESCE(MAX(ordem),0)+1 n FROM d30_prestadores").first())?.n || 0);
+    const fecharTel = digitos(corpo?.fechar_com);
+    const fecharCom = fecharTel ? (fecharTel.startsWith("55") ? fecharTel : "55" + fecharTel) : "";
+    if (fecharCom && !/^55\d{10,11}$/.test(fecharCom)) return json({ sucesso: false, erro: "WhatsApp do fechamento inválido. Use DDD + número." }, 400);
     await c.db.prepare(`INSERT INTO d30_prestadores(id,nome,telefone,area,servicos,ordem,ativo,atualizado_ms) VALUES(?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET nome=excluded.nome, telefone=excluded.telefone, area=excluded.area, servicos=excluded.servicos, ordem=excluded.ordem, ativo=excluded.ativo, atualizado_ms=excluded.atualizado_ms`)
       .bind(id, nome, telefone, area, txt(corpo?.servicos, 400) || null, ordem, corpo?.ativo === false ? 0 : 1, c.agora()).run();
+    if (corpo?.so_orcamento !== undefined || corpo?.fechar_com !== undefined)
+      await c.db.prepare("UPDATE d30_prestadores SET so_orcamento=?, fechar_com=? WHERE id=?").bind(corpo?.so_orcamento ? 1 : 0, fecharCom || null, id).run();
     await evento(c, null, "PROFISSIONAL", `${atual ? "Alterado" : "Cadastrado"}: ${nome} (${area}) por ${txt(corpo?.autor, 120) || "plataforma"}`);
     await carregarPrestadores(c, true);
     return json({ sucesso: true, id });

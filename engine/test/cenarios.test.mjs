@@ -2436,3 +2436,32 @@ test("Orçamento sem resposta com 2 atendimentos abertos: nenhuma cobrança ao c
   for (let i = 0; i < 10; i++) { await a.avancar(11 * 60000); await a.cron(); }
   assert.equal(a.para(CLI).length - antes, 0, a.para(CLI).slice(antes).map(m => m.texto).join(" | "));
 });
+
+test("Profissional só orçamento: pede só o valor, proposta sem data dele e o fechamento vai para outro WhatsApp + equipe, nunca para ele", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  const FECHA = "5521977776666";
+  const { profissionais } = await (await api(a, "/platform/professionals")).json();
+  const carlos = profissionais.find(p => p.telefone === CARLOS_ESTOF);
+  const r = await (await api(a, "/platform/professionals", { method: "POST", body: JSON.stringify({ ...carlos, so_orcamento: true, fechar_com: "(21) 97777-6666" }) })).json();
+  assert.equal(r.sucesso, true, JSON.stringify(r));
+  assert.equal(a.DB.q("SELECT so_orcamento, fechar_com FROM d30_prestadores WHERE id=?", carlos.id)[0].fechar_com, FECHA);
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "troca de tecido do sofá", bairro: "Copacabana", endereco: "Rua X, 10" } });
+  await a.cliente(CLI, "Quero trocar o tecido do sofá, moro em Copacabana, Rua X, 10", { nome: "Maria" });
+  assert.match(a.ultimoPara(CARLOS_ESTOF), /só o orçamento/);
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 60000, valor_e_final: "SIM", disponibilidade: "amanhã às 14h" });
+  await a.cliente(CARLOS_ESTOF, "600 o valor final, posso amanhã às 14h");
+  const prop = a.ultimoPara(CLI);
+  assert.match(prop, /R\$ 600,00/);
+  assert.doesNotMatch(prop, /amanhã às 14h/, "não promete a data dele");
+  assert.match(prop, /nossa equipe combina o dia/);
+  const antesProf = a.para(CARLOS_ESTOF).length;
+  a.llmCliente = () => decisao({ resposta: "Ótimo!", intencao: "ACEITA_PROPOSTA" });
+  await a.cliente(CLI, "Pode marcar");
+  assert.match(a.ultimoPara(CLI), /passei para a nossa equipe/);
+  assert.equal(a.para(CARLOS_ESTOF).length, antesProf, "nada vai para o profissional só orçamento");
+  assert.match(a.ultimoPara(FECHA), /Fechamento para agendar[\s\S]*Maria[\s\S]*Rua X, 10[\s\S]*R\$ 600,00[\s\S]*só passa orçamento/);
+  assert.ok(a.telegram.some(t => /Fechamento para agendar/.test(t)), "equipe no Telegram");
+  assert.equal(a.DB.q("SELECT etapa FROM d30_casos")[0].etapa, "EQUIPE");
+  for (let i = 0; i < 6; i++) { await a.avancar(11 * 60000); await a.cron(); }
+  assert.equal(a.para(CARLOS_ESTOF).length, antesProf, "sem lembretes para ele depois");
+});
