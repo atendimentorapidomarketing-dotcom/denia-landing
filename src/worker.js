@@ -45,7 +45,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.85.0";
+const VERSAO = "3.86.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -92,6 +92,8 @@ const ROTAS_ENGINE = [
   ["GET", /^professionals$/, "VISUALIZADOR"],
   ["POST", /^professionals$/, "ADMIN", "PROFISSIONAIS"],
   ["POST", /^professionals\/[\w-]{1,40}\/delete$/, "ADMIN", "PROFISSIONAIS"],
+  ["GET", /^margins$/, "ADMIN"],
+  ["POST", /^margins$/, "ADMIN", "PROFISSIONAIS"],
   ["GET", /^training$/, "VISUALIZADOR"],
   ["POST", /^training$/, "ADMIN", "TREINAMENTO"],
   ["GET", /^training\/versions$/, "VISUALIZADOR"],
@@ -762,7 +764,7 @@ async function proxyEngine(request, env, sessao, orgId, papel, caminho) {
     if (lido.erro) return lido.erro;
     corpo = lido.corpo;
     const autor = sessao.usuario.nome ? `${sessao.usuario.nome} <${sessao.usuario.email}>` : sessao.usuario.email;
-    if (/^(memory\/\d+|training|training\/restore|learning\/suggestions\/\d+|pause|conversations\/\d+\/(type|note)|cases\/\d+\/review|professionals(\/[\w-]+\/delete)?)$/.test(caminho)) corpo.autor = autor;
+    if (/^(memory\/\d+|training|training\/restore|learning\/suggestions\/\d+|pause|conversations\/\d+\/(type|note)|cases\/\d+\/review|margins|professionals(\/[\w-]+\/delete)?)$/.test(caminho)) corpo.autor = autor;
   }
   const params = {};
   const q = new URL(request.url).searchParams;
@@ -779,6 +781,7 @@ async function proxyEngine(request, env, sessao, orgId, papel, caminho) {
             caminho === "training" ? `Versão ${r.dados.versao ?? ""}` :
               caminho === "telegram/connect" ? (corpo.forcar ? "Conectou o Telegram (forçado)" : "Conectou o Telegram") :
               caminho === "professionals" ? `${txt(corpo.nome, 60)} (${txt(corpo.area, 30)})` :
+              caminho === "margins" ? "Alterou a margem da central" :
                 caminho.startsWith("professionals/") ? `Desativou o profissional ${caminho.split("/")[1]}` :
               caminho.startsWith("cases/") ? `Caso #${caminho.split("/")[1]} → ${txt(corpo.etapa, 30)}` :
                 caminho.startsWith("conversations/") ? `Conversa #${caminho.split("/")[1]}: ${caminho.split("/")[2]}` :

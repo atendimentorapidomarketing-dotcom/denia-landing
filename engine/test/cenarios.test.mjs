@@ -2481,3 +2481,62 @@ test("Marcos e Qézia (marcenaria) são a mesma pessoa: um cadastro só, só or�
   await a.cron();
   assert.equal(a.DB.q("SELECT COUNT(*) n FROM d30_prestadores WHERE area='MARCENARIA' AND ativo=1")[0].n, 2, "uma vez só");
 });
+
+test("Carlos só passa o contato: cliente recebe o WhatsApp do técnico, técnico recebe o do cliente, sem orçamento", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  await a.cron(); // ajuste único da Central: os dois Carlos viram "só passa o contato"
+  assert.equal(a.DB.q("SELECT funcao FROM d30_prestadores WHERE id='ESTOF-CARLOS'")[0].funcao, "ENCAMINHA");
+  assert.equal(a.DB.q("SELECT funcao FROM d30_prestadores WHERE id='ASSIST-CARLOS'")[0].funcao, "ENCAMINHA");
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "troca de tecido do sofá", bairro: "Copacabana" } });
+  await a.cliente(CLI, "Quero trocar o tecido do sofá, moro em Copacabana", { nome: "Maria" });
+  assert.match(a.ultimoPara(CLI), /técnico Carlos[\s\S]*\(21\) 98383-8318/);
+  assert.match(a.ultimoPara(CARLOS_ESTOF), /Indicação da Central[\s\S]*Maria[\s\S]*\d{12}[\s\S]*tecido do sofá/);
+  assert.doesNotMatch(a.ultimoPara(CARLOS_ESTOF), /valor|R\$/);
+  assert.equal(a.DB.q("SELECT etapa FROM d30_casos")[0].etapa, "CONCLUIDO");
+  assert.equal(a.DB.q("SELECT COUNT(*) n FROM d30_consultas")[0].n, 0, "nada de consulta de orçamento");
+});
+
+test("Atendente da marcenaria (Quézia com U) recebe pedidos e fechamentos; Qézia sem U continua sendo do Marcos", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  const QUEZIA = "5521955554444";
+  // Cenário do risco: atendente cadastrada na marcenaria antes da unificação Marcos/Qézia.
+  await (await api(a, "/platform/professionals", { method: "POST", body: JSON.stringify({ nome: "Quézia (atendente)", telefone: "21 95555-4444", area: "MARCENARIA" }) })).json();
+  await a.cron();
+  const q = a.DB.q("SELECT * FROM d30_prestadores WHERE telefone=?", QUEZIA)[0];
+  assert.deepEqual([q.ativo, q.funcao], [1, "ATENDENTE"], "atendente separada do Marcos");
+  assert.equal(a.DB.q("SELECT COUNT(*) n FROM d30_prestador_tels WHERE telefone=?", QUEZIA)[0].n, 0);
+  assert.equal(a.DB.q("SELECT prestador_id FROM d30_prestador_tels WHERE telefone='5521998652205'").length, 0, "Qézia/Marco segue como cadastro principal");
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "armário planejado de cozinha", bairro: "Tijuca", endereco: "Rua Y, 5" } });
+  await a.cliente(CLI, "Quero um armário planejado de cozinha, Tijuca, Rua Y, 5", { nome: "Ana" });
+  assert.match(a.ultimoPara(QUEZIA), /📌 Novo pedido \(Marcenaria\)[\s\S]*Ana[\s\S]*armário/);
+  const consulta = a.DB.q("SELECT * FROM d30_consultas")[0];
+  assert.notEqual(consulta.prestador_tel, QUEZIA, "atendente não é consultada como profissional");
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 100000, valor_e_final: "NAO" });
+  await a.cliente(consulta.prestador_tel, "Fica 1000 a minha parte");
+  assert.match(a.ultimoPara(CLI), /R\$ 1\.500,00/, "margem padrão 50% arredondada");
+  a.llmCliente = () => decisao({ resposta: "Ótimo!", intencao: "ACEITA_PROPOSTA" });
+  await a.cliente(CLI, "Pode fechar");
+  assert.match(a.ultimoPara(QUEZIA), /Fechamento para agendar[\s\S]*Ana/);
+});
+
+test("Margem por área com arredondamento humano e sigilo: o valor do cliente nunca chega ao profissional", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  const r = await (await api(a, "/platform/margins", { method: "POST", body: JSON.stringify({ padrao: 50, minimo_reais: 60, areas: { ELETRICA: 37 } }) })).json();
+  assert.equal(r.sucesso, true, JSON.stringify(r));
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "trocar disjuntor", bairro: "Tijuca", endereco: "Rua Z, 1" } });
+  await a.cliente(CLI, "Preciso trocar um disjuntor, Tijuca, Rua Z, 1", { nome: "Bia" });
+  const consulta = a.DB.q("SELECT * FROM d30_consultas")[0];
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 28300, valor_e_final: "NAO", disponibilidade: "amanhã às 9h" });
+  await a.cliente(consulta.prestador_tel, "283 a minha parte, amanhã 9h");
+  // 283 × 1,37 = 387,71 → R$ 390 (arredondado)
+  assert.match(a.ultimoPara(CLI), /R\$ 390,00/);
+  // Uma mensagem ao profissional que mostraria R$ 390 é segurada.
+  const antes = a.para(consulta.prestador_tel).length;
+  a.llmCliente = () => decisao({ resposta: "Vou perguntar!", intencao: "PERGUNTA_PARA_PROFISSIONAL", resposta_para_profissional: "A cliente achou caro R$ 390,00, o material está incluso?" });
+  await a.cliente(CLI, "Achei caro 390, o material está incluso?");
+  assert.equal(a.para(consulta.prestador_tel).length, antes, "não vazou o valor do cliente");
+  assert.ok([...a.telegram, ...(await a.avisos())].some(t => /Segurei uma mensagem/.test(t)));
+  // Serviço barato: ganho mínimo de R$ 60.
+  const g = await (await api(a, "/platform/margins")).json();
+  assert.deepEqual([g.padrao, g.minimo_reais, g.areas.ELETRICA], [50, 60, 37]);
+});
