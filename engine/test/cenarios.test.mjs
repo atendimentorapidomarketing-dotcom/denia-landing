@@ -2465,3 +2465,19 @@ test("Profissional só orçamento: pede só o valor, proposta sem data dele e o 
   for (let i = 0; i < 6; i++) { await a.avancar(11 * 60000); await a.cron(); }
   assert.equal(a.para(CARLOS_ESTOF).length, antesProf, "sem lembretes para ele depois");
 });
+
+test("Marcos e Qézia (marcenaria) são a mesma pessoa: um cadastro só, só orçamento, e o outro número continua reconhecido", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  const MARCOS = "5521988887777";
+  const r = await (await api(a, "/platform/professionals", { method: "POST", body: JSON.stringify({ nome: "Marcos", telefone: "21 98888-7777", area: "MARCENARIA", so_orcamento: true, fechar_com: "21 97777-6666" }) })).json();
+  assert.equal(r.sucesso, true, JSON.stringify(r));
+  await a.cron();
+  const ativos = a.DB.q("SELECT * FROM d30_prestadores WHERE area='MARCENARIA' AND ativo=1");
+  assert.deepEqual(ativos.map(p => p.nome).sort(), ["João", "Marcos"]);
+  const marcos = ativos.find(p => p.nome === "Marcos");
+  assert.deepEqual([marcos.so_orcamento, marcos.fechar_com], [1, "5521977776666"]);
+  assert.equal(a.DB.q("SELECT prestador_id FROM d30_prestador_tels WHERE telefone='5521998652205'")[0].prestador_id, marcos.id, "o número da Qézia é do Marcos");
+  assert.equal(a.DB.q("SELECT ativo FROM d30_prestadores WHERE id='MARC-QEZIA'")[0].ativo, 0);
+  await a.cron();
+  assert.equal(a.DB.q("SELECT COUNT(*) n FROM d30_prestadores WHERE area='MARCENARIA' AND ativo=1")[0].n, 2, "uma vez só");
+});

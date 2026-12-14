@@ -1,5 +1,8 @@
 # Changelog — DENIA Engine
 
+## 34.30.0
+- Marcenaria: "Qézia/Marco" e o Marcos são a mesma pessoa. Fica um cadastro só, marcado como "só orçamento" (o fechamento vai para a equipe), e o outro número vira número extra dele, para as respostas continuarem reconhecidas. Roda uma vez.
+
 ## 34.29.0
 - Profissional "só orçamento" (cadastro do profissional): a DENIA pede só o valor, a proposta ao cliente não promete data com ele e, quando o cliente aprova (ou pede outro horário), o fechamento vai para o WhatsApp escolhido no cadastro e para a equipe no Telegram — nunca para o profissional. O caso passa para a equipe.
 - A IA sabe que esse profissional não faz visita nem serviço.

@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
-const VERSAO = "34.29.0";
+const VERSAO = "34.30.0";
 const SCHEMA_VERSAO = "34.29.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -4206,6 +4206,7 @@ async function cron(c) {
   if (sobram(c) > 20) await garantirModelosMotor(c).catch(e => console.error("modelos do motor", e?.message));
   if (sobram(c) > 20) await cobrarProfissionais(c).catch(e => console.error("profissionais sem resposta", e?.message));
   if (sobram(c) > 20) await varrerPedidosDeNaoContato(c).catch(e => console.error("varrer não contatar", e?.message));
+  await unificarMarcosQezia(c).catch(e => console.error("marcos/qezia", e?.message));
   if (sobram(c) > 20) await fecharOrcamentos(c).catch(e => console.error("fechar orçamentos", e?.message));
   if (sobram(c) > 20) await pendenciasDoDia(c).catch(e => console.error("pendências do dia", e?.message));
   if (sobram(c) > 20) await acompanharServicos(c).catch(e => console.error("acompanhamento de serviços", e?.message));
@@ -4392,6 +4393,30 @@ async function varrerPedidosDeNaoContato(c) {
   const linhas = (await c.db.prepare("SELECT m.conteudo, p.telefone, p.nome FROM mensagens m JOIN pessoas p ON p.id=m.pessoa_id WHERE m.empresa_id=? AND UPPER(m.direcao)='ENTRADA' AND m.criado_em > datetime('now','-30 day') ORDER BY m.id DESC LIMIT 5000").bind(EMPRESA_ID).all().catch(() => null))?.results || [];
   for (const l of linhas) if (l.telefone && pediuParaNaoReceber(l.conteudo) && !(await naoQuerContato(c, l.telefone))) await marcarNaoContatar(c, l.telefone, l.nome);
   await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('varredura_nao_contatar',?)").bind(String(c.agora())).run();
+}
+// Uma vez (pedido do fundador, 14/12/2026): "Qézia/Marco" da marcenaria e o Marcos são a mesma pessoa, que agora só
+// passa orçamento. Fica um cadastro só (os outros números viram números extras dele, para a DENIA reconhecer as
+// respostas), marcado como "só orçamento", com o WhatsApp de fechamento que já estiver em algum deles.
+async function unificarMarcosQezia(c) {
+  if (await c.db.prepare("SELECT 1 ok FROM d30_meta WHERE chave='unificar_marcos_qezia'").first().catch(() => null)) return;
+  await carregarPrestadores(c, true);
+  const rs = ((await c.db.prepare("SELECT * FROM d30_prestadores WHERE ativo=1 AND area='MARCENARIA'").all())?.results || []).filter(p => /\bmarcos?\b|q[uü]?[eé]zia/i.test(String(p.nome || "")));
+  const feito = { ms: c.agora(), cadastros: rs.map(p => ({ id: p.id, nome: p.nome, telefone: p.telefone, so_orcamento: p.so_orcamento, fechar_com: p.fechar_com })) };
+  if (rs.length) {
+    // Principal: o que a equipe já marcou como só orçamento; senão o cadastrado como "Marcos"; senão o primeiro.
+    rs.sort((a, b) => (Number(b.so_orcamento) - Number(a.so_orcamento)) || (/q[uü]?[eé]zia/i.test(a.nome) - /q[uü]?[eé]zia/i.test(b.nome)) || (Number(a.ordem) - Number(b.ordem)));
+    const [principal, ...outros] = rs;
+    const fecharCom = rs.map(p => digitos(p.fechar_com || "")).find(Boolean) || null;
+    await c.db.prepare("UPDATE d30_prestadores SET so_orcamento=1, fechar_com=COALESCE(fechar_com, ?), atualizado_ms=? WHERE id=?").bind(fecharCom, c.agora(), principal.id).run();
+    for (const o of outros) {
+      await c.db.prepare("UPDATE d30_prestadores SET ativo=0, so_orcamento=1, atualizado_ms=? WHERE id=?").bind(c.agora(), o.id).run();
+      if (digitos(o.telefone) !== digitos(principal.telefone)) await c.db.prepare("INSERT OR REPLACE INTO d30_prestador_tels(telefone,prestador_id,criado_ms) VALUES(?,?,?)").bind(digitos(o.telefone), principal.id, c.agora()).run();
+    }
+    feito.principal = principal.id;
+    await evento(c, null, "PROFISSIONAL", `Marcos e Qézia (marcenaria) unificados em ${principal.nome}: só orçamento${outros.length ? `; ${outros.map(o => o.nome + " " + o.telefone).join(", ")} virou número extra dele` : ""}.`).catch(() => { });
+  }
+  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('unificar_marcos_qezia',?)").bind(JSON.stringify(feito)).run();
+  await carregarTelsExtras(c, true);
 }
 async function fecharOrcamentos(c) {
   const agora = c.agora(), passo = Math.max(1, Number(c.env.FECHAR_ORCAMENTO_MIN) || 10) * 60000;
