@@ -1,5 +1,9 @@
 # Changelog — DENIA Engine
 
+## 34.29.0
+- Profissional "só orçamento" (cadastro do profissional): a DENIA pede só o valor, a proposta ao cliente não promete data com ele e, quando o cliente aprova (ou pede outro horário), o fechamento vai para o WhatsApp escolhido no cadastro e para a equipe no Telegram — nunca para o profissional. O caso passa para a equipe.
+- A IA sabe que esse profissional não faz visita nem serviço.
+
 ## 34.28.0
 - A DENIA não cobra mais o cliente sobre o orçamento ("conseguiu ver?", "quer que eu reserve?", pedido de endereço repetido): pedido da empresa, estava perturbando. Ela só atende quando o cliente escreve.
 - Orçamento sem resposta: a equipe recebe um único aviso 💰 depois de 30 min (3 × FECHAR_ORCAMENTO_MIN), para ligar se quiser.

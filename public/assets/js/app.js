@@ -1398,9 +1398,14 @@
       const ar = h("select", { class: "entrada" }, [h("option", { value: "", text: "Escolha a área…" }), ...cats.map(k => h("option", { value: k.id, selected: k.id === p.area, text: nomeArea(k.id) }))]);
       const serv = h("textarea", { class: "entrada", maxlength: "400", style: "min-height:70px", placeholder: "O que ele faz, em poucas palavras. Ex.: pendura quadros, instala prateleiras, cortinas e suporte de TV, monta móveis." }, p.servicos || "");
       const ordem = h("input", { class: "entrada", type: "number", min: "0", value: p.ordem ?? "", placeholder: "1 = primeiro" });
-      return modal({ titulo: p.id ? "Editar profissional" : "Novo profissional", conteudo: [campo("Nome", nome), campo("WhatsApp", tel), campo("Área", ar), campo("O que faz (a IA lê isto para escolher)", serv), campo("Ordem na área", ordem)], confirmar: "Salvar" }).then(async ok => {
+      const soOrc = h("input", { type: "checkbox", checked: Number(p.so_orcamento) === 1 });
+      const fechar = h("input", { class: "entrada", inputmode: "tel", value: p.fechar_com ? telefone(p.fechar_com) : "", placeholder: "(21) 99999-8888 — quem agenda o serviço" });
+      const blocoFechar = campo("Quando o cliente aprovar, enviar o fechamento para (WhatsApp)", fechar, "A confirmação também chega à equipe no Telegram. Esse número precisa ter falado com a DENIA nas últimas 24 h (regra do WhatsApp); grupo de WhatsApp não é possível pela API oficial.");
+      const ajustar = () => blocoFechar.classList.toggle("oculto", !soOrc.checked); soOrc.addEventListener("change", ajustar); ajustar();
+      return modal({ titulo: p.id ? "Editar profissional" : "Novo profissional", conteudo: [campo("Nome", nome), campo("WhatsApp", tel), campo("Área", ar), campo("O que faz (a IA lê isto para escolher)", serv), campo("Ordem na área", ordem),
+        h("label", { class: "fin-check" }, soOrc, " Só orçamento: ele passa o valor, mas não faz visita nem serviço (a DENIA nunca agenda com ele)"), blocoFechar], confirmar: "Salvar" }).then(async ok => {
         if (!ok) return;
-        try { await eng("professionals", { metodo: "POST", corpo: { id: p.id, nome: nome.value, telefone: tel.value, area: ar.value, servicos: serv.value, ordem: ordem.value === "" ? undefined : Number(ordem.value), ativo: true } }); aviso("Profissional salvo. A IA já usa.", "ok"); paginaProfissionaisRecarregar(); }
+        try { await eng("professionals", { metodo: "POST", corpo: { id: p.id, nome: nome.value, telefone: tel.value, area: ar.value, servicos: serv.value, ordem: ordem.value === "" ? undefined : Number(ordem.value), ativo: true, so_orcamento: soOrc.checked, fechar_com: soOrc.checked ? fechar.value : "" } }); aviso("Profissional salvo. A IA já usa.", "ok"); paginaProfissionaisRecarregar(); }
         catch (e) { aviso(e.message, "erro"); }
       });
     };
@@ -1417,7 +1422,7 @@
         h("h3", { style: "margin:0 0 4px", text: nomeArea(k.id) }),
         h("p", { class: "sub", text: k.rotulo }),
         ps.length ? h("ul", { class: "prb-lista" }, ps.map(p => h("li", { class: "prb-item", style: "border-color:var(--borda)" },
-          h("div", {}, h("strong", { text: p.nome }), h("p", { class: "prb-meta", text: telefone(p.telefone) }), p.servicos ? h("p", { class: "prb-detalhe", text: p.servicos }) : null,
+          h("div", {}, h("strong", { text: p.nome }), Number(p.so_orcamento) === 1 ? [" ", selo("Só orçamento", "aviso")] : null, h("p", { class: "prb-meta", text: telefone(p.telefone) + (Number(p.so_orcamento) === 1 ? ` · fechamento: ${p.fechar_com ? telefone(p.fechar_com) : "só equipe (Telegram)"}` : "") }), p.servicos ? h("p", { class: "prb-detalhe", text: p.servicos }) : null,
             pode("ADMIN") ? h("div", { class: "acoes" }, botao("Editar", () => editar(p), "btn-secundario btn-pequeno"), botao("Desativar", () => desativar(p), "btn-secundario btn-pequeno")) : null)))) :
           h("p", { class: "prb-urgente", style: "display:inline-block", text: "Ninguém cadastrado: a IA avisa a equipe quando chegar pedido desta área." })))),
       inativos.length ? h("details", { class: "cartao vidro", style: "margin-top:12px" }, h("summary", { text: `Desativados (${inativos.length})` }),
