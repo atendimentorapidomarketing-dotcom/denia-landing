@@ -1934,5 +1934,19 @@ body.fundo-travado-cheia .conteudo, .conteudo:has(.fin-tela-cheia) { animation: 
 .cerebro-holo-topo button { font: inherit; color: #fff; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.3); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
 .cerebro-mao { position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%; border: 2px solid #8fb1ff; box-shadow: 0 0 14px #5b7cff; pointer-events: none; transition: background .1s; }
 .cerebro-mao.pinca { background: rgba(143,177,255,.55); transform-origin: center; }
-.cerebro-camera { position: absolute; left: 12px; top: 12px; width: 150px; border-radius: 10px; transform: scaleX(-1); opacity: .55; border: 1px solid rgba(255,255,255,.2); pointer-events: none; }
+.cerebro-camera { position: absolute; left: 12px; top: 12px; width: 150px; border-radius: 10px; transform: scaleX(-1); opacity: .8; border: 1px solid rgba(255,255,255,.2); pointer-events: none; }
 @media (max-width: 600px) { .cerebro-camera { width: 96px; } }
+.cerebro-camera { overflow: hidden; aspect-ratio: 4 / 3; }
+.cerebro-camera video, .cerebro-camera canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cerebro-camera canvas { opacity: 1; }
+.cerebro-mao { will-change: transform; }
+.espera-tela { position: fixed; inset: 0; z-index: 900; background: radial-gradient(ellipse at 50% 40%, #1b2350 0%, #05070f 70%); color: #e8edff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px; }
+.espera-orbe { width: min(34vmin, 260px); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #b9c8ff, #5b7cff 45%, #2a2f8f 75%); box-shadow: 0 0 80px rgba(91,124,255,.55); animation: espera-pulso 3.2s ease-in-out infinite; }
+@keyframes espera-pulso { 0%, 100% { transform: scale(1); box-shadow: 0 0 60px rgba(91,124,255,.45); } 50% { transform: scale(1.05); box-shadow: 0 0 110px rgba(91,124,255,.75); } }
+.espera-relogio { font-size: clamp(2.4rem, 9vmin, 6rem); font-weight: 300; letter-spacing: .04em; }
+.espera-texto { opacity: .7; font-size: clamp(1rem, 2.6vmin, 1.5rem); max-width: 720px; }
+.espera-sair { position: absolute; bottom: 18px; font: inherit; font-size: .85rem; color: rgba(232,237,255,.6); background: transparent; border: 1px solid rgba(232,237,255,.25); border-radius: 999px; padding: 6px 14px; cursor: pointer; }
+body.modo-espera #assistente { z-index: 950; }
+body.modo-espera .avisos, body.modo-espera #avisos { z-index: 960; }
+.aviso-grande { font-size: 1.05rem; padding: 14px 18px; }
+@media (prefers-reduced-motion: reduce) { .espera-orbe { animation: none; } }

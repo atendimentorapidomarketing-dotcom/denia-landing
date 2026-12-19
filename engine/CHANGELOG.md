@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.92.0 (motor sem mudança: 34.35.0)
+- Mão no cérebro mais precisa e estável: filtro One Euro no cursor e no giro (parado não treme, rápido não atrasa), pinça com histerese e confirmação em 2 quadros, parte sob o cursor só troca após 3 quadros, leitura a cada quadro novo da câmera (até 60 por segundo), área de toque maior e o esqueleto da mão desenhado na prévia da câmera.
+- Passar para outro aparelho na hora: a DENIA aberta no aparelho certo (TV, computador, tablet ou celular) assume sozinha em segundos, com som, e continua falando se a conversa era por voz; funciona também falando "passa pra TV" no meio da conversa ao vivo. Com o app fechado, chega a notificação.
+- Modo espera (TV): a DENIA fica aberta em tela cheia com a tela acesa, esperando a conversa chegar; com a Alexa, uma Rotina liga a TV e abre o modo espera.
+
 ## Plataforma 3.91.0 (motor sem mudança: 34.35.0)
 - Cérebro 1.2 — modo holograma: tela preta com 4 vistas do cérebro para a pirâmide de acrílico (efeito de holograma), em tela cheia.
 - Controle com a mão pela câmera do computador (MediaPipe, roda no próprio navegador e é grátis): apontar move o cursor, pinça rápida abre a parte, pinça segurando gira, duas mãos em pinça dão zoom.

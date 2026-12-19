@@ -14,10 +14,10 @@ export async function rotasContinuar(request, env, sessao, caminho, { json, lerC
     if (erro) return erro;
     const mensagens = (Array.isArray(corpo?.mensagens) ? corpo.mensagens : []).slice(-20)
       .map(m => ({ papel: m?.papel === "denia" ? "denia" : "usuario", texto: String(m?.texto || "").slice(0, 2000) })).filter(m => m.texto);
-    const dados = { mensagens, org_id: Number(corpo?.org_id) || null, aparelho: String(corpo?.aparelho || "").slice(0, 40), para: String(corpo?.para || "").slice(0, 30), ms: agoraMs };
+    const dados = { mensagens, org_id: Number(corpo?.org_id) || null, aparelho: String(corpo?.aparelho || "").slice(0, 40), para: ["celular", "computador", "tv", "tablet"].includes(corpo?.para) ? corpo.para : "", voz: Boolean(corpo?.voz), ms: agoraMs };
     await env.DB.prepare("INSERT OR REPLACE INTO plt_meta(chave,valor) VALUES(?,?)").bind(chave(uid), JSON.stringify(dados)).run();
-    const destino = dados.para ? ` no ${dados.para}` : " neste aparelho";
-    const n = await notificarUsuarios(env, [uid], { titulo: "Continuar com a DENIA", texto: `Toque para continuar a conversa${destino}.`, url: "/app?continuar=1#/denia", org: dados.org_id, tag: "continuar", urgente: true }).catch(() => 0);
+    const destino = dados.para ? ` no ${dados.para === "tv" ? "TV" : dados.para}` : " neste aparelho";
+    const n = await notificarUsuarios(env, [uid], { titulo: "Continuar com a DENIA", texto: `Toque para continuar a conversa${destino}.`, url: `/app?continuar=1${dados.voz ? "&voz=1" : ""}#/denia`, org: dados.org_id, tag: "continuar", urgente: true }).catch(() => 0);
     return json({ ok: true, aparelhos: n });
   }
   if (request.method === "GET") {
