@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.32.0
+- Aprender com as atendentes: toda noite (22 h) a DENIA estuda as conversas em que uma atendente respondeu — inclusive as que ela não participou — e as correções da equipe no Telegram. Quando a atendente assume logo depois dela, compara as duas respostas.
+- Exemplos reais (situação → como a atendente resolveu → por quê) ficam guardados (até 400) e os mais parecidos entram no atendimento de cada cliente.
+- Correções e cuidados legais viram lições na hora; preço praticado vai para aprovação.
+- Margem praticada: mede, por área, quanto as atendentes somam ao valor do profissional (mensagens delas e financeiro) e mostra na tela de margem.
+- Plataforma: painel "Aprendendo com as atendentes" em Aprendizados, com exemplos que podem ser apagados.
+
 ## 34.31.0
 - Profissional "só passa o contato" (ex.: os dois Carlos, estofador e ar-condicionado/lava e seca): a central não orça nem agenda; o cliente recebe o WhatsApp do técnico e o técnico recebe o do cliente. É o único caso em que contatos são trocados.
 - "Atendente da área" (ex.: Quézia, que faz as visitas de marcenaria): não é consultada como profissional; recebe no WhatsApp todo pedido novo e todo fechamento da área. A IA sabe que as visitas daquela área são feitas por ela.

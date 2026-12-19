@@ -2540,3 +2540,65 @@ test("Margem por área com arredondamento humano e sigilo: o valor do cliente nu
   const g = await (await api(a, "/platform/margins")).json();
   assert.deepEqual([g.padrao, g.minimo_reais, g.areas.ELETRICA], [50, 60, 37]);
 });
+
+test("Aprende com as atendentes: estuda conversas e correções, guarda exemplos reais e consulta antes de responder", async () => {
+  const TOKEN = "token-da-plataforma-123456";
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: TOKEN } });
+  const H = { authorization: "Bearer " + TOKEN };
+  // DENIA responde e a atendente assume logo depois; outra conversa é só da atendente.
+  a.llmCliente = () => decisao({ resposta: "Qual é o seu endereço?" });
+  await a.cliente(CLI, "Meu sofá está manchado, quanto fica a limpeza?");
+  await a.eco(CLI, "Oi! Me manda uma foto do sofá e quantos lugares ele tem? Assim te passo o valor certinho 😊");
+  await a.cliente("5521977770011", "Vocês fazem limpeza de colchão?");
+  await a.eco("5521977770011", "Fazemos sim! É casal ou solteiro?");
+  a.DB.q("INSERT INTO d30_eventos(caso_id,tipo,descricao,criado_ms) VALUES(NULL,'INSTRUCAO_EQUIPE','Ana: antes de passar valor de higienização, peça foto e quantos lugares',?)", a.agora);
+  let viu = "";
+  a.llmAtendentes = (e) => { viu = e; return {
+    exemplos: [{ area: "HIGIENIZACAO", situacao: "Cliente pergunta quanto fica a limpeza do sofá manchado", resposta: "Me manda uma foto do sofá e quantos lugares ele tem? Assim te passo o valor certinho 😊", porque: "o preço depende do tamanho e da sujeira" },
+      { area: "HIGIENIZACAO", situacao: "Cliente pergunta se fazem limpeza de colchão", resposta: "Fazemos sim! É casal ou solteiro?", porque: "confirma e já pergunta o que define o preço" }],
+    correcoes: [{ denia: "Pediu o endereço antes de entender o sofá", atendente: "Pediu foto e número de lugares", licao: "Em limpeza de estofado, peça foto e tamanho antes do endereço" }],
+    licoes: [], precos: [{ area: "HIGIENIZACAO", servico: "Limpeza de sofá 3 lugares", valor: "R$ 250" }],
+    riscos: [{ situacao: "Prometer que a mancha sai 100%", cuidado: "Nunca garanta que toda mancha sai; diga que o profissional avalia" }],
+    resumo: "As atendentes pedem foto antes do valor." }; };
+  const r = await (await a.http("/platform/study/run", { method: "POST", headers: H, body: JSON.stringify({ tipo: "atendentes" }) })).json();
+  assert.match(viu, /ATENDENTE \(ASSUMIU DEPOIS DA DENIA\): Oi! Me manda uma foto/);
+  assert.match(viu, /CLIENTE: Vocês fazem limpeza de colchão/, "estuda conversa só da atendente");
+  assert.match(viu, /peça foto e quantos lugares/, "estuda as correções da equipe");
+  assert.doesNotMatch(viu, /5521977770011/, "sem telefones");
+  assert.equal(r.resultado.exemplos_novos, 2);
+  assert.equal(r.resultado.assumiu, 2, "nas duas conversas a atendente entrou logo depois da DENIA");
+  assert.equal(r.resultado.licoes_novas, 2);
+  assert.equal(a.DB.q("SELECT COUNT(*) n FROM d30_sugestoes WHERE status='PENDENTE' AND tipo='PRECO_PRATICADO'")[0].n, 1, "preço vai para aprovação");
+  const st = await (await a.http("/platform/study", { headers: H })).json();
+  assert.match(st.licoes, /peça foto e tamanho antes do endereço/);
+  assert.match(st.licoes, /Cuidado legal: Nunca garanta/);
+  assert.ok(st.relatorios.some(x => x.tipo === "APRENDIZADO_ATENDENTES" && x.exemplos_total === 2));
+  // Cliente novo em situação parecida: a DENIA recebe como a atendente resolveu.
+  let entrada = "";
+  a.llmCliente = (e) => { entrada = e; return decisao({ resposta: "Me manda uma foto do sofá?" }); };
+  await a.cliente("5521977770022", "Boa tarde, quanto custa limpar um sofá?");
+  assert.match(entrada, /COMO AS ATENDENTES RESOLVERAM SITUAÇÕES PARECIDAS[\s\S]*limpeza do sofá manchado[\s\S]*Me manda uma foto/);
+  assert.equal(a.DB.q("SELECT usos FROM d30_exemplos WHERE situacao LIKE '%sofá manchado%'")[0].usos, 1);
+  // Conversa sem relação não recebe exemplo.
+  a.llmCliente = (e) => { entrada = e; return decisao({ resposta: "Certo!" }); };
+  await a.cliente("5521977770033", "Preciso trocar um disjuntor que desarma");
+  assert.doesNotMatch(entrada, /COMO AS ATENDENTES RESOLVERAM/);
+  // A empresa pode apagar um exemplo.
+  const ex = await (await a.http("/platform/examples", { headers: H })).json();
+  assert.equal(ex.total, 2);
+  await a.http(`/platform/examples/${ex.exemplos[0].id}/delete`, { method: "POST", headers: H, body: "{}" });
+  assert.equal(a.DB.q("SELECT COUNT(*) n FROM d30_exemplos")[0].n, 1);
+});
+
+test("Margem praticada: compara o valor do profissional com o que a atendente passou ao cliente, por área", async () => {
+  const TOKEN = "token-da-plataforma-123456";
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: TOKEN } });
+  await a.http("/platform/margins", { headers: { authorization: "Bearer " + TOKEN } }); // cria as tabelas
+  const pares = [[20000, "R$ 320"], [10000, "Fica R$ 160,00"], [30000, "O valor é R$ 450"]]; // 60%, 60%, 50%
+  pares.forEach(([vp, msg], i) => {
+    a.DB.q("INSERT INTO d30_consultas(caso_id,prestador_tel,prestador_id,prestador_nome,area,status,valor_prestador,criado_ms,atualizado_ms) VALUES(?,?,?,?,?,?,?,?,?)", 500 + i, "5521966142206", "ELET-WILLIAM", "William", "ELETRICA", "ENCERRADA", vp, a.agora, a.agora);
+    a.DB.q("INSERT INTO mensagens(empresa_id,pessoa_id,caso_id,direcao,origem,conteudo) VALUES(1,1,?,'SAIDA','HUMANO',?)", 500 + i, msg);
+  });
+  const m = await (await a.http("/platform/margins", { headers: { authorization: "Bearer " + TOKEN } })).json();
+  assert.deepEqual(m.praticado.ELETRICA, { pct: 60, n: 3 });
+});

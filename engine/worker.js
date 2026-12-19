@@ -37,8 +37,8 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
-const VERSAO = "34.31.0";
-const SCHEMA_VERSAO = "34.31.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
+const VERSAO = "34.32.0";
+const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
 const GRAPH = "v25.0";
@@ -553,7 +553,8 @@ const SQL_INDICES_LEGADO = [
   // Profissional "só orçamento": passa o valor, mas não faz a visita; o fechamento vai para outro WhatsApp e para a equipe.
   `ALTER TABLE d30_prestadores ADD COLUMN so_orcamento INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE d30_prestadores ADD COLUMN fechar_com TEXT`,
-  `ALTER TABLE d30_prestadores ADD COLUMN funcao TEXT`
+  `ALTER TABLE d30_prestadores ADD COLUMN funcao TEXT`,
+  `CREATE TABLE IF NOT EXISTS d30_exemplos (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL UNIQUE, area TEXT, situacao TEXT NOT NULL, resposta TEXT NOT NULL, porque TEXT, palavras TEXT, origem TEXT, usos INTEGER NOT NULL DEFAULT 0, criado_ms INTEGER NOT NULL)`
 ];
 
 let schemaPronto = false;
@@ -849,6 +850,123 @@ async function estiloDaEquipe(c) {
     cacheEstilo = { em: c.agora(), valor: ex.map(t => "- " + t).join("\n") };
   } catch (e) { cacheEstilo = { em: c.agora(), valor: "" }; }
   return cacheEstilo.valor;
+}
+
+// ============================================================================
+// APRENDER COM AS ATENDENTES
+// Toda noite a DENIA estuda as conversas em que uma atendente respondeu (inclusive as que a DENIA nem tocou) e as
+// correções que a equipe deu pelo Telegram. Guarda EXEMPLOS reais (situação → como a atendente resolveu → por quê),
+// que ela consulta antes de responder um cliente em situação parecida, e transforma correções em lições. Preço
+// novo continua indo para aprovação. Também mede a margem que as atendentes praticam de verdade, por área.
+// ============================================================================
+const INSTRUCOES_ATENDENTES = `Você é a mentora das atendentes da Central de Atendimento e está ensinando a assistente DENIA a atender como as MELHORES atendentes humanas — e melhor ainda. Abaixo estão as conversas de hoje em que uma ATENDENTE (pessoa da equipe) respondeu clientes ou profissionais, e as CORREÇÕES que a equipe deu à DENIA pelo Telegram.
+Estude: como a atendente entende o que o cliente quer, como responde (tom, tamanho, empatia), como conduz até fechar o serviço, como lida com preço, objeção, reclamação e atraso, quando pede foto ou endereço, e o que ela evitou dizer.
+Quando a atendente assumiu logo depois da DENIA (marcado "ASSUMIU DEPOIS DA DENIA"), compare as duas: o que a DENIA fez de errado ou de menos e por que a atendente agiu diferente. Cada CORREÇÃO DA EQUIPE também vira uma correção, com o porquê.
+Regras: nada de nomes, telefones, endereços ou dados pessoais em nada do que você escrever; nos exemplos troque valores em dinheiro por [valor]; não ensine nada que exponha a empresa a processo (prometer garantia, prazo ou resultado que não dependa da central, culpar o cliente ou o profissional, falar mal de concorrente, pedir dados sensíveis, contar ao profissional quanto o cliente paga ou passar contato de profissional ao cliente) — se a atendente ou a DENIA fez isso, registre em "riscos".
+Responda em JSON: {"exemplos":[{"area":"MARCENARIA|ASSISTENCIA_TECNICA|ELETRODOMESTICO|REFORMA|ELETRICA|CHAVEIRO|ESTOFADOR|HIGIENIZACAO|PEQUENOS_REPAROS|BALCAO|GERAL","situacao":"o que o cliente disse ou precisava, em 1 frase","resposta":"como a atendente respondeu (pode encurtar)","porque":"por que essa resposta funciona, em 1 frase"}],"correcoes":[{"denia":"o que a DENIA fez","atendente":"o que a atendente ou a equipe fez","licao":"regra curta no imperativo"}],"licoes":["regra curta no imperativo, válida para qualquer conversa"],"precos":[{"area":"","servico":"","valor":"R$ ... que a atendente passou ao cliente"}],"riscos":[{"situacao":"","cuidado":"regra curta no imperativo"}],"resumo":"2 frases: o que as atendentes fazem que a DENIA ainda não faz"}
+No máximo 8 exemplos (os melhores e mais variados), 5 correções, 5 lições, 5 preços e 3 riscos. Sem nada para aprender, devolva listas vazias.`;
+const PALAVRAS_VAZIAS = new Set("para com uma umas uns pelo pela pelos pelas mais muito como quando onde qual quais voce voces esta estou isso essa esse esses essas aqui tambem porque entao ainda sobre depois antes tenho temos fazer favor obrigado obrigada boa bom tarde noite tudo bem gostaria queria quero preciso precisa poderia pode seria cliente".split(" "));
+function palavrasChave(t) { return [...new Set(norm(String(t || "")).split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !PALAVRAS_VAZIAS.has(w)))]; }
+const MAX_EXEMPLOS = 400;
+async function guardarExemplo(c, e, origem) {
+  const situacao = ocultarTelefones(txt(e?.situacao, 300)), resposta = ocultarTelefones(txt(e?.resposta, 400));
+  if (situacao.length < 8 || resposta.length < 4 || /\b(cpf|rg)\b/i.test(situacao + resposta)) return false;
+  const area = CATEGORIAS[String(e?.area || "").toUpperCase()] ? String(e.area).toUpperCase() : null;
+  const hash = await hmacHex("exemplo", norm(situacao) + "|" + norm(resposta));
+  const r = await c.db.prepare("INSERT OR IGNORE INTO d30_exemplos(hash,area,situacao,resposta,porque,palavras,origem,criado_ms) VALUES(?,?,?,?,?,?,?,?)")
+    .bind(hash, area, situacao, resposta, ocultarTelefones(txt(e?.porque, 240)) || null, palavrasChave(situacao).join(" "), origem, c.agora()).run().catch(() => null);
+  return Boolean(r?.meta?.changes);
+}
+// Os exemplos reais mais parecidos com o que o cliente está dizendo agora (palavras em comum + mesma área).
+async function exemplosParecidos(c, texto, area) {
+  const chaves = palavrasChave(texto);
+  if (!chaves.length) return [];
+  const rs = (await c.db.prepare("SELECT id, area, situacao, resposta, porque, palavras FROM d30_exemplos ORDER BY id DESC LIMIT ?").bind(MAX_EXEMPLOS).all().catch(() => null))?.results || [];
+  const escolhidos = rs.map(e => {
+    const ps = new Set(String(e.palavras || "").split(" "));
+    return { e, s: chaves.filter(w => ps.has(w)).length + (area && e.area === area ? 1.5 : 0) };
+  }).filter(x => x.s >= 2).sort((a, b) => b.s - a.s).slice(0, 4).map(x => x.e);
+  if (escolhidos.length) await c.db.prepare(`UPDATE d30_exemplos SET usos=usos+1 WHERE id IN (${escolhidos.map(() => "?").join(",")})`).bind(...escolhidos.map(e => e.id)).run().catch(() => { });
+  return escolhidos;
+}
+function formatarExemplos(lista) {
+  return lista.map(e => `- Situação: ${e.situacao}\n  Atendente: ${e.resposta}${e.porque ? `\n  Por quê: ${e.porque}` : ""}`).join("\n");
+}
+const msDe = v => Date.parse(String(v || "").replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(v || "")) ? "" : "Z"));
+async function aprenderComAtendentes(c, { forcar = false } = {}) {
+  if (!c.env.OPENAI_API_KEY || c.sim) return null;
+  const agora = c.agora(), dia = dataSP(agora);
+  if (!forcar && horaSP(agora) < 22) return null;
+  if (!forcar && !(await reservarChave(c, "atendentes:" + dia))) return null;
+  const linhas = (await c.db.prepare(`SELECT m.pessoa_id, m.direcao, m.origem, m.conteudo, m.criado_em, p.tipo FROM mensagens m LEFT JOIN pessoas p ON p.id=m.pessoa_id
+    WHERE m.empresa_id=? AND m.criado_em > datetime('now','-1 day') AND m.pessoa_id IN (SELECT DISTINCT pessoa_id FROM mensagens WHERE empresa_id=? AND origem='HUMANO' AND direcao='SAIDA' AND criado_em > datetime('now','-1 day') LIMIT 20)
+    ORDER BY m.pessoa_id, m.id LIMIT 800`).bind(EMPRESA_ID, EMPRESA_ID).all().catch(() => null))?.results || [];
+  const correcoesEquipe = ((await c.db.prepare("SELECT tipo, descricao FROM d30_eventos WHERE tipo IN ('INSTRUCAO_EQUIPE','EQUIPE_TELEGRAM') AND criado_ms > ? ORDER BY id DESC LIMIT 30").bind(agora - 86400000).all().catch(() => null))?.results || [])
+    .map(e => "- " + ocultarTelefones(txt(e.descricao, 400)));
+  if (!linhas.length && !correcoesEquipe.length) return { vazio: true };
+  const porPessoa = new Map(), ultimaDenia = new Map();
+  let assumiu = 0;
+  for (const m of linhas) {
+    const o = String(m.origem || "").toUpperCase(), saida = String(m.direcao).toUpperCase() === "SAIDA";
+    let quem = !saida ? (String(m.tipo || "").toUpperCase() === "TECNICO" ? "PROFISSIONAL" : "CLIENTE") : o === "HUMANO" ? "ATENDENTE" : o === "LIGACAO" ? "LIGAÇÃO (resumo)" : "DENIA";
+    if (quem === "DENIA") ultimaDenia.set(m.pessoa_id, msDe(m.criado_em));
+    if (quem === "ATENDENTE" && ultimaDenia.has(m.pessoa_id) && msDe(m.criado_em) - ultimaDenia.get(m.pessoa_id) < 30 * 60000) { quem = "ATENDENTE (ASSUMIU DEPOIS DA DENIA)"; assumiu++; ultimaDenia.delete(m.pessoa_id); }
+    if (!porPessoa.has(m.pessoa_id)) porPessoa.set(m.pessoa_id, []);
+    porPessoa.get(m.pessoa_id).push(`[${String(m.criado_em || "").slice(11, 16)}] ${quem}: ${ocultarTelefones(txt(m.conteudo, 300))}`);
+  }
+  const transcricao = [...porPessoa.values()].map((l, i) => `--- Conversa ${i + 1}\n${l.join("\n")}`).join("\n").slice(0, 40000);
+  const treino = await carregarTreinamento(c);
+  const o = await openaiJSON(c, INSTRUCOES_ATENDENTES, `LIÇÕES QUE A DENIA JÁ TEM (não repita):\n${treino.dados?.licoes_diarias || "(nenhuma)"}\n\nCORREÇÕES DA EQUIPE HOJE (Telegram):\n${correcoesEquipe.join("\n") || "(nenhuma)"}\n\nCONVERSAS DE HOJE COM ATENDENTES:\n${transcricao || "(nenhuma)"}\n\nResponda em JSON.`, [], 2000);
+  let exemplos = 0;
+  for (const e of (Array.isArray(o?.exemplos) ? o.exemplos : []).slice(0, 8)) if (await guardarExemplo(c, e, "ATENDENTE")) exemplos++;
+  await c.db.prepare("DELETE FROM d30_exemplos WHERE id NOT IN (SELECT id FROM d30_exemplos ORDER BY usos DESC, id DESC LIMIT ?)").bind(MAX_EXEMPLOS).run().catch(() => { });
+  const correcoes = (Array.isArray(o?.correcoes) ? o.correcoes : []).slice(0, 5).map(x => ({ denia: ocultarTelefones(txt(x?.denia, 300)), atendente: ocultarTelefones(txt(x?.atendente, 300)), licao: ocultarTelefones(txt(x?.licao, 280)) })).filter(x => x.licao);
+  const riscos = (Array.isArray(o?.riscos) ? o.riscos : []).slice(0, 3).map(x => ({ situacao: ocultarTelefones(txt(x?.situacao, 300)), cuidado: ocultarTelefones(txt(x?.cuidado, 280)) })).filter(x => x.cuidado);
+  const licoes = [...correcoes.map(x => x.licao), ...riscos.map(x => "Cuidado legal: " + x.cuidado), ...(Array.isArray(o?.licoes) ? o.licoes : []).slice(0, 5)];
+  const licoesNovas = await incorporarLicoes(c, licoes, "aprendizado com as atendentes (automático)");
+  let precos = 0;
+  for (const x of (Array.isArray(o?.precos) ? o.precos : []).slice(0, 5)) {
+    const servico = ocultarTelefones(txt(x?.servico, 140)), valor = txt(x?.valor, 80);
+    if (!servico || !valoresMonetarios(valor).length) continue;
+    const area = CATEGORIAS[String(x?.area || "").toUpperCase()]?.rotulo.split(" (")[0] || "";
+    const titulo = `${servico}${area ? ` (${area})` : ""}`;
+    const hash = await hmacHex("sugestao", "PRECO_PRATICADO|" + norm(titulo));
+    await c.db.prepare(`INSERT INTO d30_sugestoes(hash,tipo,titulo,conteudo,evidencia,ocorrencias,status,criado_ms) VALUES(?,?,?,?,?,1,'PENDENTE',?) ON CONFLICT(hash) DO UPDATE SET ocorrencias=d30_sugestoes.ocorrencias+1`)
+      .bind(hash, "PRECO_PRATICADO", titulo, `As atendentes passaram ${valor} ao cliente.`, "Aprendizado com as atendentes de " + dia.split("-").reverse().join("/"), agora).run().catch(() => { });
+    precos++;
+  }
+  const margem = await margemPraticada(c).catch(() => ({ areas: {} }));
+  const total = Number((await c.db.prepare("SELECT COUNT(*) n FROM d30_exemplos").first().catch(() => null))?.n || 0);
+  const relatorio = { dia, conversas: porPessoa.size, assumiu, correcoes_equipe: correcoesEquipe.length, exemplos_novos: exemplos, exemplos_total: total, licoes_novas: licoesNovas, precos_para_aprovar: precos,
+    resumo: ocultarTelefones(txt(o?.resumo, 400)), correcoes, riscos, margem: margem.areas };
+  await evento(c, null, "APRENDIZADO_ATENDENTES", relatorio.resumo || "Aprendizado com as atendentes", relatorio);
+  return relatorio;
+}
+// Margem que as atendentes praticam de verdade, por área: compara o valor que o profissional pediu com o valor
+// que a atendente passou ao cliente (mensagens dela no mesmo atendimento) ou o lançado no financeiro.
+async function margemPraticada(c) {
+  const ks = (await c.db.prepare("SELECT caso_id, area, valor_prestador FROM d30_consultas WHERE valor_prestador > 0 AND COALESCE(valor_final,'') <> 'SIM' AND criado_ms > ? ORDER BY id DESC LIMIT 400").bind(c.agora() - 180 * 86400000).all().catch(() => null))?.results || [];
+  const porArea = {};
+  for (const k of ks) {
+    const vp = Number(k.valor_prestador);
+    let vc = 0;
+    const f = await c.db.prepare("SELECT valor_cliente_centavos v FROM financeiro_casos WHERE caso_id=?").bind(k.caso_id).first().catch(() => null);
+    if (Number(f?.v) > 0) vc = Number(f.v);
+    if (!vc) {
+      const ms = (await c.db.prepare("SELECT conteudo FROM mensagens WHERE caso_id=? AND origem='HUMANO' AND direcao='SAIDA' ORDER BY id DESC LIMIT 20").bind(k.caso_id).all().catch(() => null))?.results || [];
+      const vals = ms.flatMap(m => valoresMonetarios(m.conteudo)).filter(v => v > vp && v <= vp * 4);
+      if (vals.length) vc = Math.max(...vals);
+    }
+    if (!vc || vc < vp) continue;
+    (porArea[k.area] ||= []).push(((vc - vp) / vp) * 100);
+  }
+  const areas = {};
+  for (const [a, l] of Object.entries(porArea)) {
+    if (l.length < 3) continue;
+    const o = l.slice().sort((x, y) => x - y), meio = Math.floor(o.length / 2);
+    areas[a] = { pct: Math.round(o.length % 2 ? o[meio] : (o[meio - 1] + o[meio]) / 2), n: o.length };
+  }
+  return { areas };
 }
 
 // Ficha do cliente no sistema de cadastro (CRM). Contrato: GET CRM_CONSULTA_URL?telefone=55DDDNUMERO
@@ -2431,7 +2549,7 @@ intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTR
 - descricao_anexos: descrição objetiva das imagens/documentos anexados (leia textos visíveis). Se for comprovante de pagamento, comprovante_pagamento=true (isso não confirma o pagamento).
 - resumo_caso: 1 ou 2 frases atualizadas sobre o caso ativo.`;
 
-function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", ficha = "", memoria = "", reunioes = "", calendario = "" }) {
+function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", exemplos = "", ficha = "", memoria = "", reunioes = "", calendario = "" }) {
   // Ordem pensada para o cache da OpenAI: o que é igual para todos os clientes vem primeiro (treinamento,
   // categorias, jeito da equipe) e é cobrado a 10%; o que muda por cliente vem depois.
   return `TREINAMENTO DA EMPRESA (siga sempre):
@@ -2442,7 +2560,10 @@ ${categoriasParaIA()}
 
 COMO A EQUIPE FALA (mensagens reais das atendentes; imite o tom e o tamanho, não o conteúdo):
 ${estilo || "(sem exemplos ainda)"}
-
+${exemplos ? `
+COMO AS ATENDENTES RESOLVERAM SITUAÇÕES PARECIDAS (casos reais; siga o raciocínio e o jeito, adaptando a ESTE cliente; nunca copie valores, nomes, datas ou promessas — valores só os de VALORES AUTORIZADOS):
+${exemplos}
+` : ""}
 MEMÓRIA COMPLETA DO CLIENTE (toda a relação desde o primeiro contato — LEIA ANTES DE RESPONDER):
 ${memoria || "(primeiro contato: não há conversas anteriores)"}
 
@@ -2734,11 +2855,12 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   let autorizados = await autorizadosParaCaso(c, consulta);
   const treinamento = await carregarTreinamento(c);
   const novas = (atrasoMs ? `(ATENÇÃO: estas mensagens chegaram há cerca de ${Math.max(1, Math.round(atrasoMs / 60000))} min e ainda não tinham sido respondidas. Comece com um pedido de desculpas breve e natural pela demora. ANTES, leia o HISTÓRICO: se alguém da equipe já respondeu ou o assunto já foi resolvido, deixe "resposta" vazia e não mande nada.)\n` : "") + msgs.map(m => `- ${m.conteudo || "(vazio)"}`).join("\n");
-  const [perfil, estilo, ficha, memoria, reunioes] = await Promise.all([perfilCliente(c, pessoa), estiloDaEquipe(c), fichaCRM(c, tel), memoriaDoCliente(c, pessoa), reunioesDoCliente(c, tel)]);
+  const [perfil, estilo, ficha, memoria, reunioes, parecidos] = await Promise.all([perfilCliente(c, pessoa), estiloDaEquipe(c), fichaCRM(c, tel), memoriaDoCliente(c, pessoa), reunioesDoCliente(c, tel),
+    exemplosParecidos(c, [msgs.map(m => m.conteudo).join(" "), caso?.fatos?.servico, caso?.fatos?.problema].filter(Boolean).join(" "), caso?.fatos?.categoria).catch(() => [])]);
 
   let d;
   try {
-    const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, montarEntradaCliente({ agora: c.agora(), treinamento, caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()) }), anexos);
+    const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, montarEntradaCliente({ agora: c.agora(), treinamento, caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()) }), anexos);
     d = normalizarDecisaoCliente(bruto);
     capturarRespostaCurta(d, msgs, hist);
   } catch (e) {
@@ -4301,6 +4423,7 @@ async function cron(c) {
   if (sobram(c) > 15) await entregarGuardadasPendentes(c).catch(e => console.error("guardadas pendentes", e?.message));
   if (sobram(c) > 30) await prepararMemorias(c, 1).catch(e => console.error("memórias", e));
   if (sobram(c) > 30) await estudoDiario(c).catch(e => console.error("estudo", e?.message));
+  if (sobram(c) > 30) await aprenderComAtendentes(c).catch(e => console.error("atendentes", e?.message));
   if (sobram(c) > 30 && horaSP(agora) >= 22) await pesquisaSemanal(c).catch(e => console.error("estudo na internet", e?.message));
   const dia = dataSP(agora);
   if (await reservarChave(c, "limpeza:" + dia)) {
@@ -5174,6 +5297,7 @@ async function platformApi(request, env, caminho, metodo) {
     for (const t of tels) { if (sobram(c) < 25) break; await processarPendentes(c, t.telefone); }
     const memorias = sobram(c) > 30 ? await prepararMemorias(c, 1).catch(() => 0) : 0;
     if (sobram(c) > 30) await estudoDiario(c).catch(e => console.error("estudo", e?.message));
+    if (sobram(c) > 30) await aprenderComAtendentes(c).catch(e => console.error("atendentes", e?.message));
     if (sobram(c) > 30 && horaSP(c.agora()) >= 22) await pesquisaSemanal(c).catch(e => console.error("pesquisa", e?.message));
     return json({ sucesso: true, enviadas, conversas: tels.length, memorias });
   }
@@ -5186,7 +5310,7 @@ async function platformApi(request, env, caminho, metodo) {
     return json({ sucesso: true, avisos: [...fixos, ...ev.map(e => ({ id: e.id, caso_id: e.caso_id, texto: e.descricao, em: e.criado_ms }))] });
   }
   if (caminho === "/platform/study" && metodo === "GET") {
-    const ev = (await c.db.prepare("SELECT tipo, descricao, dados, criado_ms FROM d30_eventos WHERE tipo IN ('ESTUDO_DIARIO','PESQUISA_SEMANAL') ORDER BY id DESC LIMIT 14").all().catch(() => null))?.results || [];
+    const ev = (await c.db.prepare("SELECT tipo, descricao, dados, criado_ms FROM d30_eventos WHERE tipo IN ('ESTUDO_DIARIO','PESQUISA_SEMANAL','APRENDIZADO_ATENDENTES') ORDER BY id DESC LIMIT 21").all().catch(() => null))?.results || [];
     const treino = await carregarTreinamento(c);
     return json({ sucesso: true, caderno: await lerCaderno(c), licoes: String(treino.dados?.licoes_diarias || ""), relatorios: ev.map(e => { let d = null; try { d = JSON.parse(e.dados || "null"); } catch { d = null; } return { tipo: e.tipo, descricao: e.descricao, em: e.criado_ms, ...(d || {}) }; }) });
   }
@@ -5223,8 +5347,20 @@ async function platformApi(request, env, caminho, metodo) {
     await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('telegram_equipe',?)").bind(JSON.stringify({ ...r, em: c.agora() })).run().catch(() => { });
     return json({ sucesso: r.ok, ...r, situacao: await situacaoTelegram(c) });
   }
+  // Exemplos reais das atendentes que a DENIA consulta (a empresa pode apagar o que não estiver bom).
+  if (caminho === "/platform/examples" && metodo === "GET") {
+    const ex = (await c.db.prepare("SELECT id, area, situacao, resposta, porque, origem, usos, criado_ms FROM d30_exemplos ORDER BY id DESC LIMIT 80").all().catch(() => null))?.results || [];
+    const total = Number((await c.db.prepare("SELECT COUNT(*) n FROM d30_exemplos").first().catch(() => null))?.n || 0);
+    return json({ sucesso: true, total, exemplos: ex.map(e => ({ ...e, area_rotulo: CATEGORIAS[e.area]?.rotulo.split(" (")[0] || "Geral" })) });
+  }
+  if ((m = caminho.match(/^\/platform\/examples\/(\d{1,12})\/delete$/)) && metodo === "POST") {
+    await c.db.prepare("DELETE FROM d30_exemplos WHERE id=?").bind(Number(m[1])).run();
+    await evento(c, null, "EXEMPLO_APAGADO", `Exemplo #${m[1]} apagado por ${txt(corpo?.autor, 120) || "plataforma"}`);
+    return json({ sucesso: true });
+  }
   if (caminho === "/platform/study/run" && metodo === "POST") {
-    const r = String(corpo?.tipo || "") === "pesquisa" ? await pesquisaSemanal(c, { forcar: true }) : await estudoDiario(c, { forcar: true });
+    const tipo = String(corpo?.tipo || "");
+    const r = tipo === "pesquisa" ? await pesquisaSemanal(c, { forcar: true }) : tipo === "atendentes" ? await aprenderComAtendentes(c, { forcar: true }) : await estudoDiario(c, { forcar: true });
     return json({ sucesso: true, resultado: r });
   }
   if (caminho.startsWith("/platform/guide")) return rotasGuia(c, caminho, metodo, corpo, new URL(request.url));
@@ -5617,7 +5753,8 @@ async function platformApi(request, env, caminho, metodo) {
   // Margem da central por área (o que se soma ao valor do profissional) e arredondamento.
   if (caminho === "/platform/margins" && metodo === "GET") {
     const m = await margensDaCentral(c);
-    return json({ sucesso: true, padrao: Number(m.padrao ?? c.env.MARKUP_PERCENT ?? 50), minimo_reais: Number(m.minimo_reais || 0), arredondar: m.arredondar !== false, areas: m.areas || {}, categorias: Object.entries(CATEGORIAS).map(([id, v]) => ({ id, rotulo: v.rotulo })) });
+    const praticado = (await margemPraticada(c).catch(() => ({ areas: {} }))).areas;
+    return json({ sucesso: true, padrao: Number(m.padrao ?? c.env.MARKUP_PERCENT ?? 50), minimo_reais: Number(m.minimo_reais || 0), arredondar: m.arredondar !== false, areas: m.areas || {}, praticado, categorias: Object.entries(CATEGORIAS).map(([id, v]) => ({ id, rotulo: v.rotulo })) });
   }
   if (caminho === "/platform/margins" && metodo === "POST") {
     const num = (v, max) => { const n = Number(String(v ?? "").replace(",", ".")); return Number.isFinite(n) && n >= 0 && n <= max ? Math.round(n * 10) / 10 : null; };
