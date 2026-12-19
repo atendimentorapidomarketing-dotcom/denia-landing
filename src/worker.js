@@ -45,7 +45,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.87.0";
+const VERSAO = "3.88.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -94,6 +94,7 @@ const ROTAS_ENGINE = [
   ["POST", /^professionals\/[\w-]{1,40}\/delete$/, "ADMIN", "PROFISSIONAIS"],
   ["GET", /^margins$/, "ADMIN"],
   ["GET", /^examples$/, "VISUALIZADOR"],
+  ["GET", /^mind$/, "VISUALIZADOR"],
   ["POST", /^examples\/\d{1,12}\/delete$/, "ADMIN", "APRENDIZADO"],
   ["POST", /^margins$/, "ADMIN", "PROFISSIONAIS"],
   ["GET", /^training$/, "VISUALIZADOR"],

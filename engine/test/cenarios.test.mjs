@@ -2602,3 +2602,26 @@ test("Margem praticada: compara o valor do profissional com o que a atendente pa
   const m = await (await a.http("/platform/margins", { headers: { authorization: "Bearer " + TOKEN } })).json();
   assert.deepEqual(m.praticado.ELETRICA, { pct: 60, n: 3 });
 });
+
+test("Mente da DENIA: método de venda no atendimento, sabe quanto o cliente já pagou e mede autonomia e fechamento", async () => {
+  const TOKEN = "token-da-plataforma-123456";
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: TOKEN } });
+  let entrada = "";
+  a.llmCliente = (e) => { entrada = e; return decisao({ resposta: "Oi! Como posso ajudar?" }); };
+  await a.cliente(CLI, "Oi", { nome: "Maria" });
+  const pessoa = a.DB.q("SELECT id FROM pessoas WHERE telefone=?", CLI)[0].id;
+  a.DB.q("INSERT INTO d30_casos(caso_id, cliente_id, telefone, etapa, fatos_json, criado_ms, atualizado_ms) VALUES(?,?,?,?,?,?,?)", 700, pessoa, CLI, "CONCLUIDO", JSON.stringify({ servico: "limpeza de sofá 3 lugares", categoria: "HIGIENIZACAO" }), a.agora, a.agora);
+  a.DB.q("INSERT INTO d30_consultas(caso_id,cliente_id,prestador_tel,prestador_id,prestador_nome,area,status,valor_prestador,valor_cliente,criado_ms,atualizado_ms) VALUES(700,?,?,?,?,?,?,?,?,?,?)", pessoa, "5521978791765", "HIG-MIRELLA", "Mirella", "HIGIENIZACAO", "CONFIRMADA", 20000, 35000, a.agora, a.agora);
+  a.llmCliente = (e) => { entrada = e; return decisao({ resposta: "Que bom te ver de novo! Da última vez a limpeza do sofá ficou R$ 350,00." }); };
+  await a.cliente(CLI, "Oi, quero limpar o sofá de novo");
+  assert.match(entrada, /A MENTE DA DENIA[\s\S]*COMO ELA VENDE E FECHA SEM PRESSIONAR[\s\S]*Vou pensar/);
+  assert.match(entrada, /QUANTO PAGOU[\s\S]*limpeza de sofá 3 lugares — R\$\s350,00 \(concluído\)/);
+  assert.match(a.ultimoPara(CLI), /R\$ 350,00/, "valor já pago pode ser citado sem ser barrado");
+  const m = await (await a.http("/platform/mind", { headers: { authorization: "Bearer " + TOKEN } })).json();
+  assert.equal(m.sucesso, true);
+  assert.ok(m.mente.some(s => s.titulo === "O que ela nunca faz (limites e cuidados legais)"));
+  assert.equal(m.desempenho.propostas, 1);
+  assert.equal(m.desempenho.fechados, 1);
+  assert.equal(m.desempenho.fechamento_pct, 100);
+  assert.ok(m.conhecimento.profissionais > 0);
+});

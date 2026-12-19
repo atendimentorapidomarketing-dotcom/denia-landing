@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## 34.33.0
+- A mente da DENIA: método de atendimento e venda consultiva (acolher, entender com uma pergunta certa, apresentar valor, fechar com próximo passo fácil, confirmar), respostas a objeções ("está caro", "vou pensar", "vou falar com meu marido", "achei mais barato"), sinais de compra, regras anti-estresse, o que ela decide sozinha, o que nunca faz e quando chama a equipe. Entra no atendimento de todo cliente.
+- Ela sabe quanto cada cliente já pagou (serviços confirmados/concluídos e o financeiro) e pode citar esses valores; valor antigo não vira orçamento novo.
+- Plataforma: página "Mente da DENIA" com o método, o que ela sabe e os números de autonomia (atendimentos sem ajuda) e fechamento dos últimos 7 dias.
+
 ## 34.32.0
 - Aprender com as atendentes: toda noite (22 h) a DENIA estuda as conversas em que uma atendente respondeu — inclusive as que ela não participou — e as correções da equipe no Telegram. Quando a atendente assume logo depois dela, compara as duas respostas.
 - Exemplos reais (situação → como a atendente resolveu → por quê) ficam guardados (até 400) e os mais parecidos entram no atendimento de cada cliente.

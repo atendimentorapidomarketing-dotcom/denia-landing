@@ -281,6 +281,7 @@
     profissionais: { titulo: "Profissionais parceiros", render: paginaProfissionais },
     treinamento: { titulo: "Treinar IA", render: paginaTreinamento },
     aprendizados: { titulo: "Aprendizados", render: paginaAprendizados },
+    mente: { titulo: "Mente da DENIA", render: paginaMente },
     clientes: { titulo: "Base de clientes", render: paginaClientes },
     memoria: { titulo: "O que a DENIA sabe", render: paginaMemoria },
     integracoes: { titulo: "Integrações", render: paginaIntegracoes },
@@ -1646,6 +1647,39 @@
       (k.temas || []).length ? h("div", {}, h("h4", { style: "margin:8px 0 4px", text: "Quer estudar" }), h("ul", { class: "lista-saude" }, k.temas.map(t => h("li", {}, h("span", {}, h("strong", { text: t.tema }), t.motivo ? h("span", { class: "sub", text: "Por quê: " + t.motivo }) : null))))) : null,
       (k.estudados || []).length ? h("div", {}, h("h4", { style: "margin:8px 0 4px", text: "Já estudou" }), h("ul", { class: "lista-saude" }, k.estudados.slice(0, 10).map(t => h("li", {}, h("span", { text: `${t.tema} — ${quando(t.em)}${t.regras ? ` (${t.regras} regra${t.regras > 1 ? "s" : ""} para aprovar)` : ""}` }))))) : null,
       (k.duvidas || []).length ? h("div", {}, h("h4", { style: "margin:8px 0 4px", text: "Dúvidas que levou às atendentes" }), h("ul", { class: "lista-saude" }, k.duvidas.slice(0, 10).map(d => h("li", {}, h("span", {}, h("strong", { text: d.pergunta }), h("span", { class: "sub", text: [d.situacao, quando(d.em)].filter(Boolean).join(" · ") })))))) : null);
+  }
+  // Mente da DENIA: o método que ela segue, o que sabe, o que pode e não pode, e como está indo rumo a atender sozinha.
+  async function paginaMente(el, _p, vivo) {
+    el.appendChild(cabeca("Mente da DENIA", "Como ela pensa e trabalha do primeiro \"oi\" ao serviço feito: o método de atendimento e venda, o que ela sabe, o que decide sozinha, o que nunca faz — e os números que mostram se ela está atendendo sem precisar de ajuda."));
+    const area = h("div", {}, carregando());
+    el.appendChild(area);
+    let d;
+    try { d = await eng("mind", { fresco: true }); }
+    catch (e) { if (vivo()) falha(area, e); return; }
+    if (!vivo()) return;
+    const k = d.conhecimento || {}, p = d.desempenho || {};
+    const pct = v => v == null ? "—" : `${v}%`;
+    area.replaceChildren(
+      h("section", { class: "cartao vidro" },
+        h("h3", { style: "margin:0 0 4px", text: "Rumo a atender sozinha" }),
+        h("p", { class: "sub", text: `Últimos ${p.dias || 7} dias. Autonomia = atendimentos em que nenhuma atendente precisou entrar e ela não pediu ajuda. Fechamento = orçamentos passados que viraram serviço marcado ou encaminhado.` }),
+        h("section", { class: "grade grade-3" },
+          metrica("Autonomia", pct(p.autonomia_pct), `${numero(p.sem_ajuda || 0)} de ${numero(p.atendimentos || 0)} atendimentos sem ajuda`),
+          metrica("Fechamento", pct(p.fechamento_pct), `${numero(p.fechados || 0)} fechados de ${numero(p.propostas || 0)} orçamentos`),
+          metrica("Precisou de ajuda", numero(p.com_ajuda || 0), "a meta é chegar perto de zero"))),
+      h("section", { class: "cartao vidro", style: "margin-top:12px" },
+        h("h3", { style: "margin:0 0 4px", text: "O que ela sabe hoje" }),
+        h("section", { class: "grade grade-3" },
+          metrica("Preços autorizados", numero(k.precos_autorizados || 0), "valores que ela passa sem consultar ninguém"),
+          metrica("Lições que segue", numero(k.licoes || 0), "do estudo diário e das correções"),
+          metrica("Exemplos das atendentes", numero(k.exemplos || 0), "situações reais que ela consulta"),
+          metrica("Profissionais", numero(k.profissionais || 0), `em ${numero(k.areas || 0)} áreas`),
+          metrica("Clientes com memória", numero(k.clientes_com_memoria || 0), "histórico resumido de cada um"),
+          metrica("Para você aprovar", numero(k.sugestoes_pendentes || 0), "conhecimento novo esperando em Aprendizados")),
+        h("div", { class: "acoes", style: "margin-top:8px" }, h("a", { class: "btn btn-secundario btn-pequeno", href: "#/treinamento" }, "Ensinar preços e regras"), h("a", { class: "btn btn-secundario btn-pequeno", href: "#/aprendizados" }, "Ver o que ela aprendeu"))),
+      h("div", { class: "grade", style: "margin-top:12px" }, (d.mente || []).map(s => h("section", { class: "cartao vidro" },
+        h("h3", { style: "margin:0 0 6px", text: s.titulo }),
+        h("ul", { class: "lista-saude" }, s.itens.map(i => h("li", { text: i })))))));
   }
   async function paginaAprendizados(el, param, vivo) {
     clearTimeout(timerAprendizado);
