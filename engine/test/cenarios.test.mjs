@@ -2625,3 +2625,15 @@ test("Mente da DENIA: método de venda no atendimento, sabe quanto o cliente já
   assert.equal(m.desempenho.fechamento_pct, 100);
   assert.ok(m.conhecimento.profissionais > 0);
 });
+
+test("Prova da alma: o motor entrega a amostra das respostas da DENIA sem telefone", async () => {
+  const TOKEN = "token-da-plataforma-123456";
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: TOKEN } });
+  a.llmCliente = () => decisao({ resposta: "Oi! Sou a DENIA, como posso ajudar?" });
+  await a.cliente(CLI, "Oi, tudo bem?", { nome: "Maria" });
+  const r = await (await a.http("/platform/soul-sample", { headers: { authorization: "Bearer " + TOKEN } })).json();
+  assert.equal(r.sucesso, true);
+  assert.ok(r.amostra.some(x => /Sou a DENIA/.test(x.denia) && /tudo bem/.test(x.cliente)), JSON.stringify(r.amostra));
+  assert.ok(!JSON.stringify(r).includes(CLI), "sem telefone na amostra");
+  assert.equal((await a.http("/platform/soul-sample")).status, 401);
+});

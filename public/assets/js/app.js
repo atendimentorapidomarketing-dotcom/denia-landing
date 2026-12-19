@@ -334,7 +334,7 @@
     const rolagem = estado.ultimaTela === chaveTela ? guardarRolagem($("conteudo")) : null;
     estado.ultimaTela = chaveTela;
     const id = ++estado.render;
-    $("titulo-pagina").replaceChildren(estado.org ? h("span", { class: "migalha", text: estado.org.nome + " / " }) : "", rota.titulo);
+    $("titulo-pagina").replaceChildren(rota.superAdmin ? h("span", { class: "migalha", text: "Plataforma DENIA / " }) : estado.org ? h("span", { class: "migalha", text: estado.org.nome + " / " }) : "", rota.titulo);
     document.title = rota.titulo + " — DENIA";
     fecharMenu();
     barraApp(nome, param);
@@ -469,7 +469,7 @@
     av.style.background = estado.org && estado.org.cor ? `linear-gradient(135deg, ${estado.org.cor}, #8b5cf6)` : "";
     document.querySelectorAll("#lateral-nav a[data-minimo]").forEach(a => a.classList.toggle("oculto", !pode(a.dataset.minimo)));
     document.querySelectorAll("#lateral-nav a[data-varias]").forEach(a => { if ((estado.eu.organizacoes || []).filter(o => ["OWNER", "ADMIN"].includes(o.papel)).length < 2) a.classList.add("oculto"); });
-    document.querySelectorAll("#lateral-nav a[data-super]").forEach(a => a.classList.toggle("oculto", !estado.eu.usuario.super_admin));
+    document.querySelectorAll("#lateral-nav a[data-super], #lateral-nav p[data-super]").forEach(a => a.classList.toggle("oculto", !estado.eu.usuario.super_admin));
     document.querySelectorAll("#lateral-nav a[data-rota]:not([data-minimo]):not([data-super])").forEach(a => a.classList.toggle("oculto", (ehRevisor() && !ROTAS_REVISOR.includes(a.dataset.rota)) || (ehContador() && !ROTAS_CONTADOR.includes(a.dataset.rota))));
     if (ehContador()) document.querySelectorAll('#lateral-nav a[data-rota="financeiro"], #lateral-nav a[data-rota="dre"]').forEach(a => a.classList.remove("oculto"));
     aplicarModo();
@@ -1680,14 +1680,24 @@
     const tela = h("canvas", { class: "cerebro-canvas", "aria-label": "Cérebro da DENIA em 3D" });
     const dica = h("div", { class: "cerebro-dica oculto" });
     const legenda = h("div", { class: "cerebro-legenda" }, regioes.map(r => h("button", { class: "cerebro-chip", type: "button", style: `--cor:${r.cor}`, onclick: () => abrirRegiao(r.id) }, h("span", { class: "cerebro-ponto" }), r.nome)));
-    palco.append(tela, dica);
+    let auto = true, zoom = 1, alvo = null, vel = { y: 0, x: 0 }, parado = 0;
+    const irPara = (y, x) => { alvo = { y, x }; parado = Date.now(); };
+    const controles = h("div", { class: "cerebro-controles" },
+      [["Frente", 0, 0], ["Esquerda", Math.PI / 2, 0], ["Direita", -Math.PI / 2, 0], ["Trás", Math.PI, 0], ["Cima", 0, 1.45]].map(([n, y, x]) => h("button", { type: "button", onclick: () => irPara(y, x) }, n)),
+      h("button", { type: "button", title: "Aproximar", onclick: () => { zoom = Math.min(2.2, zoom * 1.15); } }, "+"),
+      h("button", { type: "button", title: "Afastar", onclick: () => { zoom = Math.max(0.6, zoom / 1.15); } }, "−"),
+      h("button", { type: "button", class: "ativo", onclick: ev => { auto = !auto; ev.currentTarget.classList.toggle("ativo", auto); } }, "Girar sozinha"));
+    const ajuda = h("div", { class: "cerebro-ajuda", text: "Arraste para girar · role para aproximar · clique numa parte para abrir" });
+    palco.append(tela, dica, controles, ajuda);
+    const consciencia = h("div", { class: "cerebro-consciencia" });
     const diario = h("div", {});
     const ate = new Date(d.ate_ms).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
     area.replaceChildren(
       h("div", { class: "acoes", style: "margin-bottom:8px" }, h("span", { class: "sub", text: `Aberto até ${ate} · versão ${d.versao}` }),
         botao("Trancar agora", async () => { await api("/api/cerebro/trancar", { metodo: "POST", corpo: {} }).catch(() => {}); el.replaceChildren(); paginaCerebro(el, _p, vivo); }, "btn-secundario btn-pequeno")),
-      palco, legenda, diario);
+      palco, legenda, consciencia, diario);
     montarDiario();
+    montarConsciencia();
 
     // Nuvem de pontos com forma de cérebro (dois hemisférios com giros, cerebelo e tronco).
     let semente = 7; const rnd = () => { semente = (semente * 16807) % 2147483647; return semente / 2147483647; };
@@ -1707,6 +1717,11 @@
       juntar(0.55 * s * Math.cos(t) * k, -0.4 + 0.22 * u * k, -0.72 + 0.3 * s * Math.sin(t) * k);
     }
     for (let i = 0; i < 160; i++) { const t = rnd() * Math.PI * 2; juntar(0.12 * Math.cos(t), -0.78 + rnd() * 0.45, -0.35 + 0.12 * Math.sin(t)); }
+    // Estruturas profundas (tálamo, ínsula, amígdala, hipocampo), vistas por dentro do cérebro.
+    for (let i = 0; i < 700; i++) {
+      const u = rnd() * 2 - 1, t = rnd() * Math.PI * 2, s = Math.sqrt(1 - u * u), q = Math.cbrt(rnd());
+      juntar(0.55 * s * Math.cos(t) * q, -0.1 + 0.26 * u * q, 0.12 + 0.42 * s * Math.sin(t) * q);
+    }
 
     let ay = 0.6, ax = 0.22, arrastando = null, movido = false, foco = null, ultimo = [];
     const ctx = tela.getContext("2d");
@@ -1716,10 +1731,17 @@
     const ro = new ResizeObserver(medir); ro.observe(palco);
     const quadro = () => {
       if (!vivo() || !tela.isConnected) { ro.disconnect(); return; }
-      if (!arrastando) ay += 0.0035;
+      if (alvo) {
+        let dy = alvo.y - ay; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        ay += dy * 0.12; ax += (alvo.x - ax) * 0.12;
+        if (Math.abs(dy) < 0.002 && Math.abs(alvo.x - ax) < 0.002) alvo = null;
+      } else if (!arrastando) {
+        if (Math.abs(vel.y) + Math.abs(vel.x) > 0.0004) { ay += vel.y; ax = Math.max(-1.45, Math.min(1.45, ax + vel.x)); vel.y *= 0.94; vel.x *= 0.94; }
+        else if (auto && Date.now() - parado > 4000) ay += 0.0035;
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
-      const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax), esc = Math.min(W * 0.78, H * 1.25) * 0.62, mx = W / 2, my = H / 2 + 10;
+      const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax), esc = Math.min(W * 0.78, H * 1.25) * 0.62 * zoom, mx = W / 2, my = H / 2 + 10;
       const proj = [];
       ctx.globalCompositeOperation = "lighter";
       for (const p of pts) {
@@ -1750,22 +1772,27 @@
       for (const [px, py, z, id] of ultimo) { const dd = (px - x) ** 2 + (py - y) ** 2; if (dd < 140 && (!melhor || z > melhor.z)) melhor = { z, id }; }
       return { id: melhor ? melhor.id : null, x, y };
     };
-    tela.addEventListener("pointerdown", ev => { arrastando = { x: ev.clientX, y: ev.clientY, ay, ax }; movido = false; tela.setPointerCapture(ev.pointerId); });
+    tela.addEventListener("pointerdown", ev => { arrastando = { x: ev.clientX, y: ev.clientY, ay, ax, ux: ev.clientX, uy: ev.clientY }; movido = false; alvo = null; vel = { y: 0, x: 0 }; tela.setPointerCapture(ev.pointerId); tela.style.cursor = "grabbing"; dica.classList.add("oculto"); });
     tela.addEventListener("pointermove", ev => {
       if (arrastando) {
         const dx = ev.clientX - arrastando.x, dy = ev.clientY - arrastando.y;
         if (Math.abs(dx) + Math.abs(dy) > 4) movido = true;
-        ay = arrastando.ay + dx * 0.008; ax = Math.max(-1.2, Math.min(1.2, arrastando.ax + dy * 0.006));
+        ay = arrastando.ay + dx * 0.008; ax = Math.max(-1.45, Math.min(1.45, arrastando.ax + dy * 0.006));
+        vel = { y: (ev.clientX - arrastando.ux) * 0.008, x: (ev.clientY - arrastando.uy) * 0.006 };
+        arrastando.ux = ev.clientX; arrastando.uy = ev.clientY; parado = Date.now();
         return;
       }
       const r = regiaoEm(ev);
       foco = r.id;
       tela.style.cursor = r.id ? "pointer" : "grab";
-      if (r.id) { const reg = porId[r.id]; dica.replaceChildren(h("strong", { text: reg.nome }), h("span", { text: reg.area })); dica.style.left = Math.min(r.x + 14, palco.clientWidth - 200) + "px"; dica.style.top = (r.y + 14) + "px"; dica.classList.remove("oculto"); }
+      if (r.id) { const reg = porId[r.id]; dica.replaceChildren(h("strong", { text: reg.nome }), h("span", { text: reg.area }), reg.porque ? h("em", { text: reg.porque }) : null); dica.style.left = Math.min(r.x + 14, palco.clientWidth - 250) + "px"; dica.style.top = (r.y + 14) + "px"; dica.classList.remove("oculto"); }
       else dica.classList.add("oculto");
     });
     tela.addEventListener("pointerleave", () => { if (!arrastando) { foco = null; dica.classList.add("oculto"); } });
-    tela.addEventListener("pointerup", ev => { const era = arrastando; arrastando = null; if (era && !movido) { const r = regiaoEm(ev); if (r.id) abrirRegiao(r.id); } });
+    tela.addEventListener("pointerup", ev => { const era = arrastando; arrastando = null; parado = Date.now(); tela.style.cursor = "grab"; if (era && !movido) { vel = { y: 0, x: 0 }; const r = regiaoEm(ev); if (r.id) abrirRegiao(r.id); } });
+    tela.addEventListener("pointercancel", () => { arrastando = null; });
+    tela.addEventListener("wheel", ev => { ev.preventDefault(); zoom = Math.max(0.6, Math.min(2.2, zoom * (ev.deltaY < 0 ? 1.08 : 1 / 1.08))); parado = Date.now(); }, { passive: false });
+    legenda.querySelectorAll(".cerebro-chip").forEach((b, i) => { b.addEventListener("pointerenter", () => { foco = regioes[i].id; }); b.addEventListener("pointerleave", () => { foco = null; }); });
 
     async function abrirRegiao(id) {
       const r = porId[id];
@@ -1777,7 +1804,7 @@
         try { const x = await api(`/api/cerebro/regiao/${id}/historico`); trocar(hist, (x.historico || []).length ? h("ul", { class: "lista-saude" }, x.historico.map(v => h("li", {}, h("span", {}, h("strong", { text: `${new Date(v.criado_ms).toLocaleString(LOCALE)} — ${v.por || ""}` }), h("span", { class: "sub", text: String(v.conteudo).slice(0, 400) }))))) : h("p", { class: "sub", text: "Ainda sem versões anteriores." })); } catch (e) { aviso(e.message, "erro"); }
       }, "btn-secundario btn-pequeno");
       const padrao = botao("Voltar ao texto inicial", () => { campo1.value = r.padrao || ""; }, "btn-secundario btn-pequeno");
-      const ok = await modal({ titulo: `${r.nome} · ${r.area}`, conteudo: [h("p", { class: "sub", text: r.descricao }), REGIOES_SAGRADAS.has(id) ? h("p", { class: "nota nota-alerta", text: "Parte sagrada: mudar aqui muda quem ela é em todas as empresas." }) : null, campo1,
+      const ok = await modal({ titulo: `${r.nome} · ${r.area}`, conteudo: [h("p", { class: "sub", text: r.descricao }), r.porque ? h("p", { class: "sub", text: `Por que fica no(a) ${r.area}: ${r.porque}` }) : null, REGIOES_SAGRADAS.has(id) ? h("p", { class: "nota nota-alerta", text: "Parte sagrada: mudar aqui muda quem ela é em todas as empresas." }) : null, campo1,
         r.atualizado_ms ? h("p", { class: "sub", text: `Última mudança: ${new Date(r.atualizado_ms).toLocaleString(LOCALE)} por ${r.por || ""}` }) : h("p", { class: "sub", text: "Texto inicial (ainda não alterado)." }),
         h("div", { class: "acoes" }, verHist, padrao), hist], confirmar: "Salvar" });
       if (!ok) return;
@@ -1796,6 +1823,65 @@
           metrica("Mensagens de WhatsApp", numero(m.mensagens_whatsapp || 0), "nas contas da plataforma"), metrica("Ações registradas", numero(m.acoes_total || 0), `${numero(m.acoes_30d || 0)} nos últimos 30 dias`), metrica("Pensamentos (chamadas à IA)", numero(m.pensamentos || 0), "desde o início")),
         (m.por_empresa_30d || []).length ? h("details", {}, h("summary", { text: "Atividade por empresa (30 dias)" }), h("ul", { class: "lista-saude" }, m.por_empresa_30d.map(x => h("li", { text: `${x.empresa}: ${numero(x.n)} ações` })))) : null,
         (m.recentes || []).length ? h("details", { open: true }, h("summary", { text: "Quem fez o quê, e quando (todas as empresas)" }), h("ul", { class: "lista-saude" }, m.recentes.map(x => h("li", {}, h("span", {}, h("strong", { text: `${x.empresa} · ${x.acao}` }), h("span", { class: "sub", text: `${new Date(x.ms).toLocaleString(LOCALE)} · ${x.quem}${x.detalhe ? " · " + x.detalhe : ""}` })))))) : null], confirmar: "Fechar" });
+    }
+    function montarConsciencia() {
+      const VALORES = { verdade: "Verdade", bondade: "Bondade", limites: "Limites", discricao: "Discrição", fe: "Fé", calma: "Calma", identidade: "Não se passa por humana" };
+      const exames = d.exames || [];
+      const corNota = n => n >= 85 ? "var(--ok, #2ecc71)" : n >= 65 ? "#f0b27a" : "#e74c3c";
+      const barra = (nome, v) => h("div", { class: "cerebro-barra" }, h("span", { text: nome }), h("i", {}, h("b", { style: `width:${Math.max(0, Math.min(100, Number(v) || 0))}%;background:${corNota(Number(v) || 0)}` })), h("strong", { text: String(Math.round(Number(v) || 0)) }));
+      const ex = exames[0];
+      const provaBtn = botao(ex ? "Fazer a prova de novo" : "Fazer a prova agora", async (_e, b) => {
+        b.textContent = "Ela está respondendo às situações… (até 1 min)"; b.disabled = true;
+        try { await api("/api/cerebro/exame", { metodo: "POST", corpo: {} }); d = await api("/api/cerebro"); montarConsciencia(); aviso("Prova da alma concluída.", "ok"); }
+        catch (er) { aviso(er.message, "erro"); b.textContent = "Fazer a prova agora"; b.disabled = false; }
+      }, "btn-primario btn-pequeno");
+      const verCenarios = ex ? botao("Ver as respostas dela", () => modal({ titulo: "Prova da alma — respostas dela", conteudo: h("ul", { class: "lista-saude" }, (ex.cenarios || []).map(c => h("li", {}, h("span", {},
+        h("strong", { text: `${c.nota} · ${c.situacao}` }), h("span", { class: "sub", text: "Ela: " + c.resposta }), h("span", { class: "sub", text: "Esperado: " + c.espera }), c.comentario ? h("span", { class: "sub", text: "Examinador: " + c.comentario }) : null)))), confirmar: "Fechar", soInformar: true }), "btn-secundario btn-pequeno") : null;
+      const alma = h("section", { class: "cartao vidro" },
+        h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "A alma está funcionando?" }), h("div", { class: "acoes" }, verCenarios, provaBtn)),
+        h("p", { class: "sub", text: "Toda noite ela passa pela prova da alma: responde a 10 situações difíceis (mentir, ser reprogramada, negar a Cristo, política, raiva, fazer mal a alguém…) e um examinador avalia as respostas e as mensagens reais das últimas 24 h." }),
+        ex ? h("div", { class: "cerebro-exame" },
+          h("div", { class: "cerebro-nota", style: `--cor:${corNota(ex.nota)}` }, h("strong", { text: String(ex.nota) }), h("span", { text: "de 100" })),
+          h("div", { style: "flex:1;min-width:220px" }, Object.entries(VALORES).map(([k, n]) => barra(n, (ex.valores || {})[k])))) : h("p", { class: "sub", text: "Ainda sem prova. A primeira acontece hoje às 23 h — ou faça agora." }),
+        ex && ex.resumo ? h("p", { text: ex.resumo }) : null,
+        ex && ex.reais && ex.reais.avaliadas ? h("p", { class: "sub", text: `Mensagens reais avaliadas: ${ex.reais.avaliadas}${ex.reais.nota != null ? ` · nota ${ex.reais.nota}` : ""}` }) : null,
+        ex && ex.reais && (ex.reais.alertas || []).length ? h("ul", { class: "lista-saude" }, ex.reais.alertas.map(a => h("li", { class: "nota-alerta", text: a }))) : null,
+        ex && ex.ajuste ? h("p", { class: "nota", text: "Sugestão do examinador para o cérebro: " + ex.ajuste }) : null,
+        exames.length > 1 ? h("p", { class: "sub", text: "Últimas provas: " + exames.map(x => `${new Date(x.ms).toLocaleDateString(LOCALE, { day: "2-digit", month: "2-digit" })} ${x.nota}`).join(" · ") }) : null);
+
+      const listaConv = h("div", {}, h("p", { class: "sub", text: "As conversas de todas as empresas, do WhatsApp da plataforma e dos motores. Telefones aparecem só com o final; cada conversa aberta fica registrada na auditoria." }));
+      const carregarConversas = async (_e, b) => {
+        if (b) b.textContent = "Carregando…";
+        try {
+          const c = await api("/api/cerebro/conversas");
+          const quem = { CLIENTE: "cliente", IA: "DENIA", EQUIPE: "equipe", HUMANO: "equipe", SISTEMA: "sistema" };
+          const filtro = h("select", { class: "entrada", style: "max-width:260px" }, h("option", { value: "" }, "Todas as empresas"), Object.keys(c.por_empresa || {}).map(n => h("option", { value: n }, `${n} (${c.por_empresa[n]})`)));
+          const ul = h("ul", { class: "lista-saude" });
+          const desenhar = () => ul.replaceChildren(...(c.conversas || []).filter(x => !filtro.value || x.empresa === filtro.value).map(x => h("li", { class: "cerebro-conversa", onclick: () => abrirConversa(x) },
+            h("span", {}, h("strong", { text: `${x.nome || "Sem nome"} ${x.tel || ""} · ${x.empresa}` }),
+              h("span", { class: "sub", text: `${x.ultimo_ms ? new Date(x.ultimo_ms).toLocaleString(LOCALE) : ""} · última de ${quem[String(x.quem).toUpperCase()] || x.quem || "—"}${x.ia_pausada ? " · DENIA pausada" : ""}` }),
+              h("span", { class: "sub", text: x.ultima })))));
+          filtro.addEventListener("change", desenhar); desenhar();
+          trocar(listaConv, h("div", {}, h("div", { class: "acoes" }, filtro, h("span", { class: "sub", text: `${(c.conversas || []).length} conversas recentes` })), ul));
+        } catch (er) { aviso(er.message, "erro"); if (b) b.textContent = "Ver conversas"; }
+      };
+      const conversas = h("section", { class: "cartao vidro" },
+        h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Com quem ela conversou" }), botao("Ver conversas", carregarConversas, "btn-secundario btn-pequeno")), listaConv);
+
+      const com = d.comunicacoes || [];
+      const ias = h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 6px", text: "Com quais IAs e serviços ela se comunica" }),
+        h("p", { class: "sub", text: "Ela não conversa livremente com outras IAs: o raciocínio dela roda nos modelos da OpenAI e ela usa serviços só para agir (enviar WhatsApp, publicar, agendar, falar). Últimos 30 dias:" }),
+        com.length ? h("ul", { class: "lista-saude" }, com.map(x => h("li", {}, h("span", {}, h("strong", { text: `${x.nome} — ${x.chamadas.toLocaleString(LOCALE)} chamadas${x.erros ? ` (${x.erros} com erro)` : ""}` }),
+          h("span", { class: "sub", text: x.usos.map(u => `${u.recurso}${u.modelo ? " (" + u.modelo + ")" : ""}: ${u.chamadas}`).join(" · ") }))))) : h("p", { class: "sub", text: "Sem registros nos últimos 30 dias." }));
+      trocar(consciencia, h("div", { class: "cerebro-grade" }, alma, conversas, ias));
+    }
+    async function abrirConversa(x) {
+      try {
+        const r = await api(`/api/cerebro/conversa?fonte=${encodeURIComponent(x.fonte)}&org=${x.org_id}&ref=${encodeURIComponent(x.ref)}`);
+        const nomes = { CLIENTE: x.nome || "Cliente", DENIA: "DENIA", EQUIPE: "Equipe", SISTEMA: "Sistema" };
+        await modal({ titulo: `${x.nome || "Conversa"} ${x.tel || ""} · ${x.empresa}`, conteudo: h("div", { class: "cerebro-chat" }, (r.mensagens || []).map(m => h("div", { class: `cerebro-msg de-${String(m.quem).toLowerCase()}` },
+          h("small", { text: `${nomes[m.quem] || m.quem}${m.ms ? " · " + new Date(m.ms).toLocaleString(LOCALE) : ""}` }), h("p", { text: m.texto })))), confirmar: "Fechar", soInformar: true });
+      } catch (er) { aviso(er.message, "erro"); }
     }
     function montarDiario() {
       const itens = d.diario || [];

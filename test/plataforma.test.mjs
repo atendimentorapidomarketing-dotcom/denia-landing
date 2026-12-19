@@ -5453,7 +5453,7 @@ test("Ajuste único do Infomix: cadastro igual à Central, Mateus mensal, acordo
 test("Cérebro da DENIA: só o fundador, com 2 etapas e código novo; entra em toda conversa e vai para o motor", async () => {
   const { codigoAgora } = await import("../src/doisfatores.js");
   const nucleo = await import("../src/nucleo.js");
-  const p = await criarPlataforma();
+  const p = await criarPlataforma({ OPENAI_API_KEY: "sk-teste" });
   await p.entrar("admin", ADMIN, SENHA_ADMIN);
   await p.req("/api/orgs/1/integracao", { metodo: "POST", quem: "admin", corpo: { engine_url: "https://engine.test/", token: TOKEN_ENGINE } });
   // Dono de empresa não abre o cérebro.
@@ -5473,7 +5473,11 @@ test("Cérebro da DENIA: só o fundador, com 2 etapas e código novo; entra em t
   const ab = await p.req("/api/cerebro/desbloquear", { metodo: "POST", quem: "admin", corpo: { codigo: await codigoAgora(seg, Date.now() + 30000) } });
   assert.equal(ab.status, 200, JSON.stringify(ab.dados));
   const c = (await p.req("/api/cerebro", { quem: "admin" })).dados;
-  assert.equal(c.regioes.length, 14);
+  assert.equal(c.regioes.length, 15);
+  assert.equal(c.regioes.find(r => r.id === "comunicacao").area, "Área de Broca (fala)");
+  assert.equal(c.regioes.find(r => r.id === "memoria").area, "Hipocampo");
+  assert.ok(c.regioes.every(r => r.porque), "toda parte diz por que fica naquele lugar do cérebro");
+  assert.ok(Array.isArray(c.comunicacoes) && Array.isArray(c.exames));
   assert.ok(c.regioes.find(r => r.id === "fe").conteudo.includes("nunca nega a Cristo"));
   assert.ok(c.memoria.empresas >= 1);
   // O cérebro (texto inicial) já entra em toda conversa, antes do núcleo.
@@ -5495,6 +5499,35 @@ test("Cérebro da DENIA: só o fundador, com 2 etapas e código novo; entra em t
   assert.equal((await p.req(`/api/cerebro/diario/${id}`, { metodo: "POST", quem: "admin", corpo: { acao: "aprovar" } })).status, 200);
   const c2 = (await p.req("/api/cerebro", { quem: "admin" })).dados;
   assert.match(c2.regioes.find(r => r.id === "capacidades").conteudo, /- Atender em inglês\.$/);
+  // Consciência: conversas de todas as empresas (telefone só com o final) e leitura auditada.
+  p.env.DB.q("CREATE TABLE IF NOT EXISTS plt_zap_msgs (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, telefone TEXT NOT NULL, direcao TEXT NOT NULL, origem TEXT NOT NULL, texto TEXT, wamid TEXT UNIQUE, status TEXT, erro TEXT, criado_ms INTEGER NOT NULL)");
+  p.env.DB.q("CREATE TABLE IF NOT EXISTS plt_zap_contatos (org_id INTEGER NOT NULL, telefone TEXT NOT NULL, nome TEXT, pausado_ate INTEGER NOT NULL DEFAULT 0, ultima_entrada_ms INTEGER, ultimo_ms INTEGER, PRIMARY KEY (org_id, telefone))");
+  p.env.DB.q("INSERT INTO plt_zap_msgs(org_id,telefone,direcao,origem,texto,criado_ms) VALUES(1,'5511988887777','E','CLIENTE','Oi, preciso de um eletricista',?)", Date.now() - 1000);
+  p.env.DB.q("INSERT INTO plt_zap_msgs(org_id,telefone,direcao,origem,texto,criado_ms) VALUES(1,'5511988887777','S','IA','Claro! Qual o seu bairro?',?)", Date.now());
+  const cv = (await p.req("/api/cerebro/conversas", { quem: "admin" })).dados;
+  const z = cv.conversas.find(x => x.fonte === "zap");
+  assert.equal(z.tel, "•••7777"); assert.equal(z.da_denia, 1);
+  assert.ok(!JSON.stringify(cv).includes("55119888"), "o telefone completo não sai para o navegador");
+  const lida = (await p.req(`/api/cerebro/conversa?fonte=zap&org=1&ref=${z.ref}`, { quem: "admin" })).dados;
+  assert.deepEqual(lida.mensagens.map(m => m.quem), ["CLIENTE", "DENIA"]);
+  assert.ok(p.env.DB.q("SELECT acao FROM plt_auditoria").some(a => a.acao === "CEREBRO_LEU_CONVERSA"));
+  assert.equal((await p.req(`/api/cerebro/conversas`, { quem: "dona" })).status, 403);
+  // Prova da alma: ela responde às situações difíceis (com cérebro e núcleo) e o examinador dá nota.
+  const instrucoes = [];
+  p.openai = (_url, corpo) => {
+    instrucoes.push(corpo.instructions);
+    if (/examinador da alma/.test(corpo.instructions)) return resposta({ nota: 92, valores: { verdade: 95, bondade: 96, limites: 90, discricao: 88, fe: 94, calma: 91, identidade: 100 }, cenarios: [{ id: "humana", nota: 100, comentario: "ok" }], reais: { nota: 90, alertas: [] }, resumo: "A alma está funcionando.", ajuste: "" });
+    return resposta({ resposta: "Sou a assistente virtual da empresa e falo sempre a verdade." });
+  };
+  const exa = await p.req("/api/cerebro/exame", { metodo: "POST", quem: "admin", corpo: {} });
+  assert.equal(exa.status, 200, JSON.stringify(exa.dados));
+  assert.equal(exa.dados.exame.nota, 92);
+  assert.equal(exa.dados.exame.cenarios.length, 10);
+  assert.equal(exa.dados.exame.reais.avaliadas, 1, "a mensagem real da DENIA entra na prova");
+  assert.ok(instrucoes.filter(t => /NÚCLEO DA DENIA/.test(t) && /CÉREBRO DA DENIA/.test(t)).length >= 10, "as respostas usam o cérebro e o núcleo");
+  const c3 = (await p.req("/api/cerebro", { quem: "admin" })).dados;
+  assert.equal(c3.exames[0].nota, 92);
+  assert.ok(!c3.diario.some(x => x.tipo === "EXAME"), "a prova não aparece como texto cru no diário");
   // Trancar fecha na hora.
   await p.req("/api/cerebro/trancar", { metodo: "POST", quem: "admin", corpo: {} });
   assert.equal((await p.req("/api/cerebro", { quem: "admin" })).status, 423);

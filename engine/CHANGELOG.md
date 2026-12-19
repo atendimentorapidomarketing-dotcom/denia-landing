@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.35.0
+- Cérebro 1.1: cada parte no lugar funcional certo do cérebro (limites no córtex orbitofrontal, memória no hipocampo, emoções na amígdala, comunicação na área de Broca, metas no pré-frontal dorsolateral, fé no precuneus, evolução no cerebelo…), com o "por que fica aqui" ao passar o mouse. Nova parte: Comunicação (fala exemplar em qualquer ramo).
+- Girar com o mouse ou o dedo com inércia, aproximar com a roda, vistas prontas (frente, lados, trás, cima) e botão para parar o giro automático. Estruturas profundas visíveis por dentro.
+- Consciência (só o fundador): com quem ela conversou em todas as empresas (telefone só com o final; cada leitura fica na auditoria), com quais IAs e serviços ela se comunica, e a prova da alma — toda noite ela responde a 10 situações difíceis e um examinador avalia as respostas e as mensagens reais das últimas 24 h, com nota por valor.
+- Motor: rota /platform/soul-sample com a amostra das respostas da DENIA (sem telefone).
+- Menu: páginas do fundador numa seção própria "DENIA · Fundador", com o título "Plataforma DENIA" em vez do nome da empresa.
+
 ## 34.34.0
 - Cérebro da DENIA: uma mente única, a mesma em todas as empresas (alma, identidade, propósito, metas, visão de mundo, capacidades, mente vendedora, emoções, memória, fé, vida pessoal, limites, lealdade e evolução). Só o fundador abre e altera, com super admin + verificação em duas etapas (código novo do autenticador a cada abertura, trava em 30 min).
 - O texto do cérebro entra em toda chamada de IA, da plataforma e dos motores (rota /platform/brain); o Núcleo fixo continua prevalecendo (verdade, LGPD, nunca se passar por humano).
