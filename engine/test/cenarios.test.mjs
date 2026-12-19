@@ -455,15 +455,15 @@ test("V30.2 — geladeira queimada no 220 V vai para a assistência técnica, n�
   assert.equal(a.para(CARLOS_ASSIST).length, 1);
 });
 
-test("V30.2 — categoria incerta: não consulta ninguém, equipe decide", async () => {
+test("V30.2 — suporte de TV é pequeno reparo; sem profissional próprio, vai a quem faz pequenas reformas", async () => {
   const a = await criarAmbiente();
   a.llmCliente = () => decisao({ resposta: "Entendi.", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, categoria_confianca: "MEDIA", fatos: { servico: "instalação de suporte de TV", categoria: "REFORMA" } });
   await a.cliente(CLI, "Quero instalar um suporte de TV");
   assert.match(a.ultimoPara(CLI), /em qual bairro/i, "serviço no endereço do cliente: pede o bairro primeiro");
   a.llmCliente = () => decisao({ resposta: "Certo.", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { bairro: "Méier" } });
   await a.cliente(CLI, "Méier");
-  assert.equal(a.enviados.filter(e => e.to !== CLI).length, 0, "nenhum prestador consultado");
-  assert.ok(a.telegram.some(t => /Nenhum profissional de Pequenos reparos/.test(t)), "agora ela sabe que é pequeno reparo; falta só cadastrar quem faz");
+  assert.equal(a.para(ANDERSON_REFORMA).length, 1, "pequenas reformas atende instalações");
+  assert.equal(a.para("5521998652205").length, 0, "nunca o marceneiro");
 });
 
 test("V30.2 — cliente antigo: perfil, histórico e jeito das atendentes entram no contexto", async () => {
@@ -2684,4 +2684,26 @@ test("Atendimento finalizado: mensagem por iniciativa da DENIA é segurada (só 
   const n = a.para(CLI).length;
   await a.cron();
   assert.equal(a.para(CLI).length, n, "nada é mandado ao cliente de um atendimento concluído");
+});
+
+test("Bom senso na categoria: instalar algo pronto vai para pequenos reparos/reforma, nunca para o marceneiro", async () => {
+  const QEZIA = "5521998652205";
+  const casos = [
+    ["Preciso instalar uma prateleira na sala", { servico: "instalação de prateleira" }, "MARCENARIA"],
+    ["Preciso de instalação de um armário que comprei", { servico: "instalação de armário", problema: "armário comprado pronto" }, "MARCENARIA"],
+    ["Preciso de uma instalação aqui em casa", { servico: "instalação" }, "PEQUENOS_REPAROS"]
+  ];
+  for (const [msg, fatos, cat] of casos) {
+    const a = await criarAmbiente();
+    a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { ...fatos, categoria: cat, bairro: "Tijuca" }, categoria_confianca: "MEDIA" });
+    await a.cliente(CLI, msg);
+    assert.equal(a.para(QEZIA).length, 0, `"${msg}" não vai ao marceneiro`);
+    assert.equal(a.para(ANDERSON_REFORMA).length, 1, `"${msg}" vai a quem faz pequenas reformas`);
+  }
+  // Sob medida continua sendo marcenaria.
+  const b = await criarAmbiente();
+  b.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "armário planejado sob medida", bairro: "Tijuca", categoria: "MARCENARIA" }, categoria_confianca: "ALTA" });
+  await b.cliente(CLI, "Quero fazer um armário planejado sob medida");
+  assert.equal(b.para(ANDERSON_REFORMA).length, 0);
+  assert.ok(b.para(QEZIA).length + b.para("5521993781381").length >= 1, "sob medida vai à marcenaria");
 });
