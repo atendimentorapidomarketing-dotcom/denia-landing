@@ -1,5 +1,13 @@
 # Changelog — DENIA Engine
 
+## 34.37.0 (plataforma 3.93.0)
+- Atendimento finalizado (concluído ou cancelado) não recebe mais nenhuma mensagem por iniciativa da DENIA; a única exceção é a pergunta de pós-venda, uma vez.
+- Percebe quando está incomodando ("já falei", "depois eu vejo", "já resolvi", "toda hora"...): fica 30 dias sem mandar nada por iniciativa própria e, quando o cliente escreve, responde curto, gentil e sem insistir.
+- Orçamento só com certeza: valor do profissional "a partir de", "uns", "depende", "entre..." não vai ao cliente; ela pede o valor fechado ao profissional e, se continuar em aberto, chama a equipe.
+- Pensa antes do próximo passo: cada resposta ao cliente vem de um raciocínio curto (o que ele quer, em que ponto está, se está incomodando, qual o passo certo), registrado no histórico do caso.
+- Regras de educação: nunca seca nem rude, não repete perguntas, deixa a porta aberta.
+- Plataforma: visão geral de todas as empresas para a administradora geral (ela começa nela, não dentro da Central); faixa "você está vendo esta empresa como administradora geral"; trocar o e-mail do admin geral deixa o login antigo só com a Central; a DENIA escreve opiniões sinceras para a fundadora na reflexão da noite.
+
 ## 34.36.0
 - Menos chamadas à equipe: quando ela não sabe qual profissional atende o pedido, primeiro pergunta ao cliente (uma vez) o que falta; só chama a equipe se continuar sem saber.
 - Quando nenhum profissional pôde pegar o pedido, o cliente recebe uma resposta honesta ("estou confirmando a disponibilidade dos profissionais e já te retorno") em vez de "Um momento, por favor."

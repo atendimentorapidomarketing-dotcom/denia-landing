@@ -291,6 +291,7 @@
     midias: { titulo: "Fotos e mídias", render: paginaMidias },
     equipe: { titulo: "Equipe", render: paginaEquipe, minimo: "ADMIN" },
     auditoria: { titulo: "Auditoria", render: paginaAuditoria, minimo: "ADMIN" },
+    plataforma: { titulo: "Visão geral", render: paginaPlataforma, superAdmin: true },
     empresas: { titulo: "Empresas", render: paginaEmpresas, superAdmin: true },
     cerebro: { titulo: "Cérebro da DENIA", render: paginaCerebro, superAdmin: true },
     espera: { titulo: "Modo espera", render: paginaEspera },
@@ -312,8 +313,10 @@
   };
 
   function rotaAtual() {
-    const partes = (location.hash || "#/painel").replace(/^#\/?/, "").split("/");
-    return { nome: ROTAS[partes[0]] ? partes[0] : "painel", param: partes[1] || "" };
+    // A administradora geral começa na visão de todas as empresas, não dentro de uma delas.
+    const inicio = estado.eu && estado.eu.usuario.super_admin ? "plataforma" : "painel";
+    const partes = (location.hash || "#/" + inicio).replace(/^#\/?/, "").split("/");
+    return { nome: ROTAS[partes[0]] ? partes[0] : inicio, param: partes[1] || "" };
   }
 
   async function navegar() {
@@ -343,13 +346,19 @@
     el.replaceChildren();
     if (fecharModal) fecharModal();
     if (fecharGaveta) fecharGaveta();
-    if (!estado.org && nome !== "conta" && nome !== "empresas") { semEmpresa(el); return; }
+    if (!estado.org && nome !== "conta" && nome !== "empresas" && nome !== "plataforma") { semEmpresa(el); return; }
     if ((rota.minimo && !pode(rota.minimo)) || (rota.superAdmin && !estado.eu.usuario.super_admin)) {
       el.appendChild(h("div", { class: "cartao vidro" }, vazio("Acesso restrito", "Seu perfil não tem acesso a esta área.")));
       return;
     }
     if (estado.org && !ROTAS_LIVRES.includes(nome) && !temRecurso(RECURSO_DA_ROTA[nome] || null) || estado.org && !estado.eu.usuario.super_admin && !acessoAtual().liberado && !ROTAS_LIVRES.includes(nome)) { telaTravada(el, RECURSO_DA_ROTA[nome]); return; }
     el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
+    // Dentro de uma empresa, a administradora geral sempre sabe onde está e volta à visão geral com um toque.
+    if (estado.eu.usuario.super_admin && estado.org && !rota.superAdmin && nome !== "conta") {
+      el.appendChild(h("div", { class: "faixa-geral", role: "status" },
+        h("span", {}, "Você está vendo ", h("strong", { text: estado.org.nome }), " como administradora geral. Cada empresa só vê os próprios dados."),
+        h("a", { class: "btn btn-secundario btn-pequeno", href: "#/plataforma" }, "Voltar à visão geral")));
+    }
     // Aviso da chave: só no Painel, e some de vez depois de colar a chave uma vez (ou ao tocar em "Agora não").
     if (estado.iaLigada === false && nome === "painel" && !sessao.ler("denia_faixa_ia") && !(estado.org && estado.org.chatbot && !estado.org.conectada)) {
       const faixa = h("div", { class: "faixa-ia", role: "status" },
@@ -676,7 +685,7 @@
     navegar();
     verificarIa().then(() => { if (estado.iaLigada === false && rotaAtual().nome === "painel") navegar(); });
     // Primeiro acesso: tour guiado pela tela (uma vez por pessoa; dá para rever em Ajuda e tutoriais).
-    setTimeout(() => { if (!tourVisto() && !document.querySelector(".gaveta:not(.oculto), #modal:not(.oculto)")) tourBoasVindas(); }, 1400);
+    setTimeout(() => { if (!estado.eu.usuario.super_admin && !tourVisto() && !document.querySelector(".gaveta:not(.oculto), #modal:not(.oculto)")) tourBoasVindas(); }, 1400);
     // Adianta o que as telas de marketing usam (perfis e conexões).
     setTimeout(() => { if (estado.org && temRecurso("marketing")) { marcas().catch(() => {}); estadoGoogle().catch(() => {}); estadoMeta().catch(() => {}); } }, 600);
     // Adianta a lista de conversas enquanto a pessoa olha o painel.
@@ -2072,6 +2081,8 @@
           h("span", { class: "acoes" }, botao("Aprovar", async () => { try { await api(`/api/cerebro/diario/${x.id}`, { metodo: "POST", corpo: { acao: "aprovar" } }); d = await api("/api/cerebro"); regioes.forEach(r => Object.assign(r, (d.regioes || []).find(n => n.id === r.id) || {})); montarDiario(); aviso("Ela evoluiu. Já vale.", "ok"); } catch (er) { aviso(er.message, "erro"); } }, "btn-primario btn-pequeno"),
             botao("Recusar", async () => { try { await api(`/api/cerebro/diario/${x.id}`, { metodo: "POST", corpo: { acao: "recusar" } }); d = await api("/api/cerebro"); montarDiario(); } catch (er) { aviso(er.message, "erro"); } }, "btn-secundario btn-pequeno"))))))) : null,
         montarPedidos(itens),
+        itens.filter(x => x.tipo === "OPINIAO").length ? h("div", {}, h("h4", { style: "margin:8px 0 4px", text: "O que ela pensa (opiniões para você)" }), h("ul", { class: "lista-saude" }, itens.filter(x => x.tipo === "OPINIAO").slice(0, 6).map(x => h("li", {}, h("span", {},
+          h("strong", { text: `${x.regiao ? x.regiao + ": " : ""}${x.texto}` }), h("span", { class: "sub", text: `${new Date(x.criado_ms).toLocaleDateString(LOCALE)}${x.motivo ? " · Por quê: " + x.motivo : ""}` })))))) : null,
         itens.filter(x => x.tipo === "REFLEXAO").length ? h("ul", { class: "lista-saude" }, itens.filter(x => x.tipo === "REFLEXAO").slice(0, 10).map(x => h("li", {}, h("span", {}, h("strong", { text: `${new Date(x.criado_ms).toLocaleDateString(LOCALE)}${x.motivo ? " · " + x.motivo : ""}` }), h("span", { class: "sub", text: x.texto }))))) : h("p", { class: "sub", text: "Ainda sem reflexões. A primeira acontece hoje às 23 h." })));
     }
   }
@@ -2657,6 +2668,36 @@
   // ---------------------------------------------------------------------------
   // Empresas (administrador geral)
   // ---------------------------------------------------------------------------
+
+  async function paginaPlataforma(el, _p, vivo) {
+    el.appendChild(cabeca("Plataforma DENIA — visão geral", "Todas as empresas lado a lado. Só você, como administradora geral, vê esta tela; cada empresa (inclusive a Central) vê apenas os próprios dados."));
+    el.appendChild(h("div", { class: "acoes", style: "margin-bottom:14px" },
+      h("a", { class: "btn btn-primario", href: "#/cerebro" }, "Cérebro da DENIA"),
+      h("a", { class: "btn btn-secundario", href: "#/empresas" }, "Criar e gerenciar empresas"),
+      botao("Auditoria de todas", () => { try { sessionStorage.setItem("denia_aud_todas", "1"); } catch { /* sem armazenamento */ } location.hash = "#/auditoria"; }, "btn-secundario"),
+      h("a", { class: "btn btn-secundario", href: "#/admin/empresas" }, "Financeiro de todas")));
+    const caixa = h("div", {}, h("p", { class: "sub", text: "Carregando…" }));
+    el.appendChild(caixa);
+    const d = await api("/api/admin/visao-geral");
+    if (!vivo()) return;
+    const t = d.totais || {};
+    const usd = v => "US$ " + Number(v || 0).toFixed(2).replace(".", ",");
+    const quando = ms => ms ? new Date(ms).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
+    caixa.replaceChildren(
+      h("section", { class: "grade grade-4" },
+        [["Empresas", `${numero(t.ativas || 0)} de ${numero(t.empresas || 0)} ativas`], ["Mensagens de clientes (7 dias)", numero(t.mensagens_7d || 0)], ["Respostas da DENIA (7 dias)", numero(t.respostas_ia_7d || 0)], ["Custo de IA (30 dias)", usd(t.custo_ia_30d_usd)]]
+          .map(([n, v]) => h("div", { class: "metrica vidro" }, h("span", { text: n }), h("strong", { text: v })))),
+      h("div", { class: "tabela-caixa", style: "margin-top:14px" }, h("table", {},
+        h("thead", {}, h("tr", {}, ...["Empresa", "Atendimento", "Clientes (7 dias)", "Equipe", "Custo IA (30 dias)", "Última atividade", ""].map(x => h("th", { text: x })))),
+        h("tbody", {}, (d.empresas || []).map(o => h("tr", {},
+          h("td", {}, h("strong", { text: o.nome }), h("span", { class: "sub", text: (o.segmento || "—") + (o.status === "ATIVA" ? "" : " · suspensa") })),
+          h("td", {}, o.ia_atendimento ? selo("IA no WhatsApp", "ok") : o.whatsapp ? selo("Chatbot", "ok") : selo("Não conectada", "alerta")),
+          h("td", {}, h("strong", { text: numero(o.clientes_7d) }), h("span", { class: "sub", text: `${numero(o.mensagens_7d)} mensagens · ${numero(o.respostas_ia_7d)} da DENIA` })),
+          h("td", { text: numero(o.equipe) }),
+          h("td", { text: usd(o.custo_ia_30d_usd) }),
+          h("td", { text: quando(o.ultima_atividade_ms) }),
+          h("td", {}, botao("Abrir painel", () => { escolherEmpresa(o.id); location.hash = "#/painel"; }, "btn-secundario btn-pequeno"))))))));
+  }
 
   async function paginaEmpresas(el) {
     el.appendChild(cabeca("Empresas", "Cada empresa tem o seu próprio painel, equipe, IA e dados. Somente você, como administrador geral, vê esta lista."));

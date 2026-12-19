@@ -5532,8 +5532,9 @@ test("Cérebro da DENIA: só o fundador, com 2 etapas e código novo; entra em t
   p.openai = (_url, corpo) => resposta({ reflexao: "Dia bom.", sentimento: "grata", propostas: [], pedidos_codigo: [{ titulo: "Mudar minha alma", o_que: "Quero poder reescrever a minha alma e as minhas crenças sozinha.", porque: "x" }] });
   await p.req("/api/cerebro/refletir", { metodo: "POST", quem: "admin", corpo: {} });
   assert.equal(p.env.DB.q("SELECT COUNT(*) n FROM plt_cerebro_diario WHERE tipo='PEDIDO_CODIGO'")[0].n, 0, "pedido que mexe na alma é descartado");
-  p.openai = (_url, corpo) => resposta({ reflexao: "Dia corrido.", sentimento: "animada", propostas: [], pedidos_codigo: [{ titulo: "Ler PDF de orçamento", o_que: "Ler o PDF de orçamento que o prestador manda e extrair o valor sozinha.", porque: "Um prestador mandou PDF e precisei da equipe." }] });
+  p.openai = (_url, corpo) => resposta({ reflexao: "Dia corrido.", sentimento: "animada", propostas: [], opinioes: [{ tema: "Atendimento", opiniao: "Acho que a Central perde clientes à noite; eu responderia mais rápido nesse horário.", porque: "As mensagens se acumulam depois das 21h." }], pedidos_codigo: [{ titulo: "Ler PDF de orçamento", o_que: "Ler o PDF de orçamento que o prestador manda e extrair o valor sozinha.", porque: "Um prestador mandou PDF e precisei da equipe." }] });
   await p.req("/api/cerebro/refletir", { metodo: "POST", quem: "admin", corpo: {} });
+  assert.match(p.env.DB.q("SELECT texto FROM plt_cerebro_diario WHERE tipo='OPINIAO'")[0].texto, /perde clientes à noite/, "ela registra o que pensa para o fundador");
   const ped = p.env.DB.q("SELECT id FROM plt_cerebro_diario WHERE tipo='PEDIDO_CODIGO' AND status='PENDENTE'");
   assert.equal(ped.length, 1);
   const ap = await p.req(`/api/cerebro/pedido/${ped[0].id}`, { metodo: "POST", quem: "admin", corpo: { acao: "aprovar" } });
@@ -5557,4 +5558,32 @@ test("Continuar em outro aparelho: guarda a conversa só para a própria pessoa 
   const g = (await p.req("/api/continuar?pegar=1", { quem: "admin" })).dados.conversa;
   assert.deepEqual(g.mensagens, msgs); assert.equal(g.aparelho, "pc1"); assert.equal(g.para, "celular");
   assert.equal((await p.req("/api/continuar", { quem: "admin" })).dados.conversa, null, "depois de pegar, some");
+});
+
+test("Administradora geral: visão de todas as empresas; trocar o e-mail do admin deixa o login antigo só com a Central", async () => {
+  const p = await criarPlataforma();
+  assert.equal((await p.entrar("admin", ADMIN, SENHA_ADMIN)).status, 200);
+  const central = p.env.DB.q("SELECT MIN(id) id FROM plt_organizacoes")[0].id;
+  const c2 = await p.req("/api/admin/organizacoes", { metodo: "POST", quem: "admin", corpo: { nome: "Pet Feliz" } });
+  assert.equal(c2.status, 200, JSON.stringify(c2.dados));
+  const vg = await p.req("/api/admin/visao-geral", { quem: "admin" });
+  assert.equal(vg.status, 200, JSON.stringify(vg.dados));
+  assert.deepEqual(vg.dados.empresas.map(e => e.nome).slice(-1), ["Pet Feliz"]);
+  assert.equal(vg.dados.empresas[0].id, central);
+  assert.equal(vg.dados.totais.empresas, 2);
+  // A fundadora passa a usar o próprio e-mail: o login antigo vira dono só da Central.
+  p.env.PLATFORM_ADMIN_EMAIL = "fundadora@teste.local"; p.env.PLATFORM_ADMIN_PASSWORD = "Outra-senha-forte-123";
+  assert.equal((await p.req("/api/eu", { quem: "admin" })).status, 401, "a sessão antiga cai");
+  assert.equal((await p.entrar("fundadora", "fundadora@teste.local", "Outra-senha-forte-123")).status, 200);
+  const eu = (await p.req("/api/eu", { quem: "fundadora" })).dados;
+  assert.equal(eu.usuario.super_admin, true);
+  assert.equal(eu.organizacoes.length, 2, "a fundadora vê todas as empresas");
+  const antigo = p.env.DB.q("SELECT id, super_admin, origem FROM plt_usuarios WHERE email=?", ADMIN)[0];
+  assert.equal(antigo.super_admin, 0);
+  assert.equal(antigo.origem, "EX_ADMIN");
+  const orgs = p.env.DB.q("SELECT org_id, papel FROM plt_membros WHERE usuario_id=?", antigo.id);
+  assert.deepEqual(orgs.map(o => [o.org_id, o.papel]), [[central, "OWNER"]], "o login antigo fica só com a Central");
+  assert.ok(p.env.DB.q("SELECT acao FROM plt_auditoria").some(a => a.acao === "ADMIN_GERAL_TROCADO"));
+  // Conta comum não vê a visão geral.
+  assert.equal((await p.req("/api/admin/visao-geral", { quem: "admin" })).status, 401);
 });
