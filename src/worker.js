@@ -36,6 +36,7 @@ import { rotasApresentacao } from "./apresentacao.js";
 import { rotasAdmin, adminDoCron, icalAdmin, consolidadoAdmin, agendaGeral, agendaEmTexto, garantirAdmin } from "./administracao.js";
 import { DDL_PROBLEMAS, rotasProblemas, registrarProblema, resolverProblema, limparProblemas, problemasAbertos } from "./problemas.js";
 import { rotasPush, avisosNoCelular, pushAgenda } from "./push.js";
+import { rotasContinuar } from "./continuar.js";
 import { DDL_ZAP, webhookZap, rotasZap, webhookTelegram, segredoTelegram, tokenTelegramPlataforma, processarCampanhas, posVendaChatbot, lembrarAgenda, brutoRelatorioZap, avisarTelegramDaEmpresa , enviarModeloZap, zapEquipe, modelosAgendaZap, MODELOS_AGENDA } from "./zap.js";
 import { publicoCelular, comandoEquipeZap, vozDaSiri } from "./agendaequipe.js";
 import { rotasOS, osDoCron } from "./ordens.js";
@@ -46,7 +47,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.90.0";
+const VERSAO = "3.91.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -1584,6 +1585,7 @@ async function api(request, env, caminho, ctx) {
   if (caminho === "/api/cerebro" || caminho.startsWith("/api/cerebro/"))
     return rotasCerebro(request, env, sessao, caminho, { json, lerCorpo, decifrar, auditar, agoraMs: agora(env), conexaoDa, chamarEngine, sincronizar: () => sincronizarComMotores(env, { conexaoDa, chamarEngine }) });
 
+  if (caminho === "/api/continuar") { const r = await rotasContinuar(request, env, sessao, caminho, { json, lerCorpo, agoraMs: agora(env) }); if (r) return r; }
   if (caminho === "/api/push" || caminho.startsWith("/api/push/")) { const r = await rotasPush(request, env, sessao, caminho, { json, lerCorpo }); if (r) return r; }
   if (caminho === "/api/eu" && metodo === "GET") {
     const dois = await env.DB.prepare("SELECT totp_ativo, totp_recup FROM plt_usuarios WHERE id=?").bind(u.id).first().catch(() => null);
@@ -1800,8 +1802,8 @@ async function rotear(request, env, ctx) {
 function comSeguranca(resposta, request) {
   const h = new Headers(resposta.headers);
   h.set("content-security-policy", [
-    "default-src 'self'", "script-src 'self' https://connect.facebook.net", "style-src 'self' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data: blob: https: ", "media-src 'self' blob:", "connect-src 'self' https://api.openai.com https://*.facebook.com https://graph.facebook.com",
+    "default-src 'self'", "script-src 'self' https://connect.facebook.net https://cdn.jsdelivr.net 'wasm-unsafe-eval'", "style-src 'self' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data: blob: https: ", "media-src 'self' blob:", "connect-src 'self' https://api.openai.com https://*.facebook.com https://graph.facebook.com https://cdn.jsdelivr.net https://storage.googleapis.com",
     "frame-src https://*.facebook.com https://*.fbcdn.net",
     "manifest-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'"
   ].join("; "));

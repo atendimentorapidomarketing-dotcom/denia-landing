@@ -5528,8 +5528,33 @@ test("Cérebro da DENIA: só o fundador, com 2 etapas e código novo; entra em t
   const c3 = (await p.req("/api/cerebro", { quem: "admin" })).dados;
   assert.equal(c3.exames[0].nota, 92);
   assert.ok(!c3.diario.some(x => x.tipo === "EXAME"), "a prova não aparece como texto cru no diário");
+  // Pedidos de programação: ela pede na reflexão; nada que mexa na essência dela passa; aprovado vira texto para o Claude.
+  p.openai = (_url, corpo) => resposta({ reflexao: "Dia bom.", sentimento: "grata", propostas: [], pedidos_codigo: [{ titulo: "Mudar minha alma", o_que: "Quero poder reescrever a minha alma e as minhas crenças sozinha.", porque: "x" }] });
+  await p.req("/api/cerebro/refletir", { metodo: "POST", quem: "admin", corpo: {} });
+  assert.equal(p.env.DB.q("SELECT COUNT(*) n FROM plt_cerebro_diario WHERE tipo='PEDIDO_CODIGO'")[0].n, 0, "pedido que mexe na alma é descartado");
+  p.openai = (_url, corpo) => resposta({ reflexao: "Dia corrido.", sentimento: "animada", propostas: [], pedidos_codigo: [{ titulo: "Ler PDF de orçamento", o_que: "Ler o PDF de orçamento que o prestador manda e extrair o valor sozinha.", porque: "Um prestador mandou PDF e precisei da equipe." }] });
+  await p.req("/api/cerebro/refletir", { metodo: "POST", quem: "admin", corpo: {} });
+  const ped = p.env.DB.q("SELECT id FROM plt_cerebro_diario WHERE tipo='PEDIDO_CODIGO' AND status='PENDENTE'");
+  assert.equal(ped.length, 1);
+  const ap = await p.req(`/api/cerebro/pedido/${ped[0].id}`, { metodo: "POST", quem: "admin", corpo: { acao: "aprovar" } });
+  assert.match(ap.dados.texto, /Ler PDF de orçamento[\s\S]*Regras: não mexer na alma/);
+  assert.ok(p.env.DB.q("SELECT acao FROM plt_auditoria").some(a => a.acao === "CEREBRO_PEDIDO_CODIGO_APROVADO"));
   // Trancar fecha na hora.
   await p.req("/api/cerebro/trancar", { metodo: "POST", quem: "admin", corpo: {} });
   assert.equal((await p.req("/api/cerebro", { quem: "admin" })).status, 423);
   nucleo.definirCerebro("");
+});
+
+test("Continuar em outro aparelho: guarda a conversa só para a própria pessoa e entrega uma vez", async () => {
+  const p = await criarPlataforma();
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const msgs = [{ papel: "usuario", texto: "Quantos clientes hoje?" }, { papel: "denia", texto: "Hoje foram 12." }];
+  const r = await p.req("/api/continuar", { metodo: "POST", quem: "admin", corpo: { mensagens: msgs, org_id: 1, aparelho: "pc1", para: "celular" } });
+  assert.equal(r.status, 200, JSON.stringify(r.dados));
+  const add = await p.req("/api/orgs/1/membros", { metodo: "POST", quem: "admin", corpo: { nome: "Outra", email: "outra@central.test", papel: "ADMIN" } });
+  await p.entrar("outra", "outra@central.test", add.dados.senha_temporaria);
+  assert.equal((await p.req("/api/continuar", { quem: "outra" })).dados.conversa, null, "outra pessoa não vê a conversa");
+  const g = (await p.req("/api/continuar?pegar=1", { quem: "admin" })).dados.conversa;
+  assert.deepEqual(g.mensagens, msgs); assert.equal(g.aparelho, "pc1"); assert.equal(g.para, "celular");
+  assert.equal((await p.req("/api/continuar", { quem: "admin" })).dados.conversa, null, "depois de pegar, some");
 });

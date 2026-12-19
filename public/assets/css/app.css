@@ -1925,3 +1925,14 @@ body.fundo-travado-cheia .conteudo, .conteudo:has(.fin-tela-cheia) { animation: 
 .cerebro-msg.de-equipe { align-self: flex-end; background: rgba(46,204,113,.16); }
 .cerebro-msg.de-sistema { align-self: center; font-size: .85rem; opacity: .8; }
 @media (max-width: 600px) { .cerebro-barra { grid-template-columns: 110px 1fr 30px; } .cerebro-ajuda { display: none; } }
+.aviso-continuar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.assistente-passar { margin-left: auto; }
+.cerebro-holo { position: fixed; inset: 0; z-index: 9999; background: #000; }
+.cerebro-holo-tela { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cerebro-holo-topo { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; gap: 10px; align-items: center; justify-content: space-between; color: rgba(255,255,255,.55); font-size: .8rem; opacity: .35; transition: opacity .2s; }
+.cerebro-holo-topo:hover { opacity: 1; }
+.cerebro-holo-topo button { font: inherit; color: #fff; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.3); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+.cerebro-mao { position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%; border: 2px solid #8fb1ff; box-shadow: 0 0 14px #5b7cff; pointer-events: none; transition: background .1s; }
+.cerebro-mao.pinca { background: rgba(143,177,255,.55); transform-origin: center; }
+.cerebro-camera { position: absolute; left: 12px; top: 12px; width: 150px; border-radius: 10px; transform: scaleX(-1); opacity: .55; border: 1px solid rgba(255,255,255,.2); pointer-events: none; }
+@media (max-width: 600px) { .cerebro-camera { width: 96px; } }

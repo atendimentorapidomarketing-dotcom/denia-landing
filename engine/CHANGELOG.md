@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.91.0 (motor sem mudança: 34.35.0)
+- Cérebro 1.2 — modo holograma: tela preta com 4 vistas do cérebro para a pirâmide de acrílico (efeito de holograma), em tela cheia.
+- Controle com a mão pela câmera do computador (MediaPipe, roda no próprio navegador e é grátis): apontar move o cursor, pinça rápida abre a parte, pinça segurando gira, duas mãos em pinça dão zoom.
+- Pedidos de programação: na reflexão da noite ela pode pedir uma capacidade nova; nada que mexa na alma, fé, crenças, princípios, lealdade, limites, Núcleo ou no controle do fundador passa. O fundador aprova e o pedido vai, copiado, para o Claude programar.
+- Continuar em outro aparelho: botão no painel da DENIA ou "passa pro celular / computador / TV"; os outros aparelhos recebem notificação ou mostram "Continuar aqui". Sem Face ID: basta estar conectado.
+
 ## 34.35.0
 - Cérebro 1.1: cada parte no lugar funcional certo do cérebro (limites no córtex orbitofrontal, memória no hipocampo, emoções na amígdala, comunicação na área de Broca, metas no pré-frontal dorsolateral, fé no precuneus, evolução no cerebelo…), com o "por que fica aqui" ao passar o mouse. Nova parte: Comunicação (fala exemplar em qualquer ramo).
 - Girar com o mouse ou o dedo com inércia, aproximar com a roda, vistas prontas (frente, lados, trás, cima) e botão para parar o giro automático. Estruturas profundas visíveis por dentro.

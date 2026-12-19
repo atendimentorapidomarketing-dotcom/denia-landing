@@ -1686,9 +1686,13 @@
       [["Frente", 0, 0], ["Esquerda", Math.PI / 2, 0], ["Direita", -Math.PI / 2, 0], ["Trás", Math.PI, 0], ["Cima", 0, 1.45]].map(([n, y, x]) => h("button", { type: "button", onclick: () => irPara(y, x) }, n)),
       h("button", { type: "button", title: "Aproximar", onclick: () => { zoom = Math.min(2.2, zoom * 1.15); } }, "+"),
       h("button", { type: "button", title: "Afastar", onclick: () => { zoom = Math.max(0.6, zoom / 1.15); } }, "−"),
-      h("button", { type: "button", class: "ativo", onclick: ev => { auto = !auto; ev.currentTarget.classList.toggle("ativo", auto); } }, "Girar sozinha"));
+      h("button", { type: "button", class: "ativo", onclick: ev => { auto = !auto; ev.currentTarget.classList.toggle("ativo", auto); } }, "Girar sozinha"),
+      h("button", { type: "button", title: "Controlar com a mão pela câmera", onclick: ev => alternarMaos(ev.currentTarget) }, "✋ Mão"),
+      h("button", { type: "button", title: "Modo holograma (pirâmide)", onclick: () => abrirHolograma() }, "Holograma"));
+    const cursorMao = h("div", { class: "cerebro-mao oculto" });
+    const camera = h("video", { class: "cerebro-camera oculto", playsinline: "", muted: "" });
     const ajuda = h("div", { class: "cerebro-ajuda", text: "Arraste para girar · role para aproximar · clique numa parte para abrir" });
-    palco.append(tela, dica, controles, ajuda);
+    palco.append(tela, dica, controles, ajuda, cursorMao, camera);
     const consciencia = h("div", { class: "cerebro-consciencia" });
     const diario = h("div", {});
     const ate = new Date(d.ate_ms).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
@@ -1730,7 +1734,7 @@
     medir();
     const ro = new ResizeObserver(medir); ro.observe(palco);
     const quadro = () => {
-      if (!vivo() || !tela.isConnected) { ro.disconnect(); return; }
+      if (!vivo() || !tela.isConnected) { ro.disconnect(); pararMaos(); if (holo.ativo && holo.el) { holo.ativo = false; holo.el.remove(); } return; }
       if (alvo) {
         let dy = alvo.y - ay; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
         ay += dy * 0.12; ax += (alvo.x - ax) * 0.12;
@@ -1739,35 +1743,71 @@
         if (Math.abs(vel.y) + Math.abs(vel.x) > 0.0004) { ay += vel.y; ax = Math.max(-1.45, Math.min(1.45, ax + vel.x)); vel.y *= 0.94; vel.x *= 0.94; }
         else if (auto && Date.now() - parado > 4000) ay += 0.0035;
       }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, W, H);
-      const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax), esc = Math.min(W * 0.78, H * 1.25) * 0.62 * zoom, mx = W / 2, my = H / 2 + 10;
-      const proj = [];
-      ctx.globalCompositeOperation = "lighter";
+      if (holo.ativo) desenharHolograma();
+      else {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, W, H);
+        ultimo = desenhar(ctx, W / 2, H / 2 + 10, Math.min(W * 0.78, H * 1.25) * 0.62 * zoom, ay, ax, false, true);
+      }
+      requestAnimationFrame(quadro);
+    };
+    // Desenha o cérebro num contexto: centro (mx,my), escala, ângulos; "inv" vira de cabeça para baixo (holograma).
+    function desenhar(c, mx, my, esc, ang, inc, inv, guardar) {
+      const cy = Math.cos(ang), sy = Math.sin(ang), cx = Math.cos(inc), sx = Math.sin(inc), sv = inv ? 1 : -1;
+      const proj = guardar ? [] : null;
+      c.globalCompositeOperation = "lighter";
       for (const p of pts) {
         const x1 = p.x * cy + p.z * sy, z1 = -p.x * sy + p.z * cy;
         const y2 = p.y * cx - z1 * sx, z2 = p.y * sx + z1 * cx;
-        const f = 3.2 / (3.2 - z2), px = mx + x1 * esc * f / 1.6, py = my - y2 * esc * f / 1.6;
+        const f = 3.2 / (3.2 - z2), px = mx + (inv ? -1 : 1) * x1 * esc * f / 1.6, py = my + sv * y2 * esc * f / 1.6;
         const frente = (z2 + 1.2) / 2.4, aceso = foco && p.r.id === foco;
-        ctx.globalAlpha = Math.max(0.12, Math.min(1, (aceso ? 0.7 : 0.28) + frente * 0.55));
-        ctx.fillStyle = p.cor;
-        const t = (aceso ? 3 : 2) * f;
-        ctx.fillRect(px - t / 2, py - t / 2, t, t);
-        proj.push([px, py, z2, p.r.id]);
+        c.globalAlpha = Math.max(0.12, Math.min(1, (aceso ? 0.7 : 0.28) + frente * 0.55));
+        c.fillStyle = p.cor;
+        const t = (aceso ? 3 : 2) * f * (inv ? Math.max(1, esc / 260) : 1);
+        c.fillRect(px - t / 2, py - t / 2, t, t);
+        if (proj) proj.push([px, py, z2, p.r.id]);
       }
-      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+      c.globalAlpha = 1; c.globalCompositeOperation = "source-over";
       if (foco && porId[foco]) {
-        const [a, b, c] = porId[foco].pos;
-        const x1 = a * cy + c * sy, z1 = -a * sy + c * cy, y2 = b * cx - z1 * sx, z2 = b * sx + z1 * cx, f = 3.2 / (3.2 - z2);
-        const px = mx + x1 * esc * f / 1.6, py = my - y2 * esc * f / 1.6;
-        ctx.strokeStyle = porId[foco].cor; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px, py, 16, 0, Math.PI * 2); ctx.stroke();
+        const [a, b, d3] = porId[foco].pos;
+        const x1 = a * cy + d3 * sy, z1 = -a * sy + d3 * cy, y2 = b * cx - z1 * sx, z2 = b * sx + z1 * cx, f = 3.2 / (3.2 - z2);
+        const px = mx + (inv ? -1 : 1) * x1 * esc * f / 1.6, py = my + sv * y2 * esc * f / 1.6;
+        c.strokeStyle = porId[foco].cor; c.lineWidth = 1.5; c.beginPath(); c.arc(px, py, 16, 0, Math.PI * 2); c.stroke();
       }
-      ultimo = proj;
-      requestAnimationFrame(quadro);
-    };
+      return proj;
+    }
+    // Holograma (pirâmide de acrílico): 4 vistas do cérebro (frente, lados e trás), de cabeça para fora, em volta do centro.
+    const holo = { ativo: false, el: null, tela: null, ctx: null };
+    function desenharHolograma() {
+      const t = holo.tela, c = holo.ctx, r = window.devicePixelRatio || 1, Wh = innerWidth, Hh = innerHeight;
+      if (t.width !== Math.round(Wh * r) || t.height !== Math.round(Hh * r)) { t.width = Math.round(Wh * r); t.height = Math.round(Hh * r); }
+      c.setTransform(r, 0, 0, r, 0, 0); c.fillStyle = "#000"; c.fillRect(0, 0, Wh, Hh);
+      const lado = Math.min(Wh, Hh), dist = lado * 0.31, esc = lado * 0.2 * zoom;
+      for (let k = 0; k < 4; k++) {
+        c.save(); c.translate(Wh / 2, Hh / 2); c.rotate(k * Math.PI / 2);
+        desenhar(c, 0, dist, esc, ay + k * Math.PI / 2, ax, true, false);
+        c.restore();
+      }
+      c.setTransform(r, 0, 0, r, 0, 0); c.strokeStyle = "rgba(255,255,255,.18)"; c.lineWidth = 1;
+      const q = lado * 0.035; c.strokeRect(Wh / 2 - q, Hh / 2 - q, q * 2, q * 2);
+    }
+    function abrirHolograma() {
+      if (holo.ativo) return;
+      holo.tela = h("canvas", { class: "cerebro-holo-tela" });
+      holo.ctx = holo.tela.getContext("2d");
+      const sair = () => { holo.ativo = false; holo.el.remove(); document.removeEventListener("keydown", tecla); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+      const tecla = ev => { if (ev.key === "Escape") sair(); };
+      holo.el = h("div", { class: "cerebro-holo" }, holo.tela,
+        h("div", { class: "cerebro-holo-topo" }, h("span", { text: "Modo holograma: coloque a pirâmide de acrílico com a ponta para baixo no quadradinho do centro e apague as luzes." }), h("button", { type: "button", onclick: sair }, "Fechar holograma")));
+      document.body.appendChild(holo.el);
+      document.addEventListener("keydown", tecla);
+      holo.el.requestFullscreen?.().catch(() => {});
+      holo.ativo = true;
+    }
+
     requestAnimationFrame(quadro);
-    const regiaoEm = (ev) => {
-      const b = tela.getBoundingClientRect(), x = ev.clientX - b.left, y = ev.clientY - b.top;
+    const regiaoEm = (ev) => { const b = tela.getBoundingClientRect(); return regiaoNoPonto(ev.clientX - b.left, ev.clientY - b.top); };
+    const regiaoNoPonto = (x, y) => {
       let melhor = null;
       for (const [px, py, z, id] of ultimo) { const dd = (px - x) ** 2 + (py - y) ** 2; if (dd < 140 && (!melhor || z > melhor.z)) melhor = { z, id }; }
       return { id: melhor ? melhor.id : null, x, y };
@@ -1793,6 +1833,87 @@
     tela.addEventListener("pointercancel", () => { arrastando = null; });
     tela.addEventListener("wheel", ev => { ev.preventDefault(); zoom = Math.max(0.6, Math.min(2.2, zoom * (ev.deltaY < 0 ? 1.08 : 1 / 1.08))); parado = Date.now(); }, { passive: false });
     legenda.querySelectorAll(".cerebro-chip").forEach((b, i) => { b.addEventListener("pointerenter", () => { foco = regioes[i].id; }); b.addEventListener("pointerleave", () => { foco = null; }); });
+
+    // Controle com a mão (câmera do computador, reconhecimento no próprio navegador com MediaPipe — grátis, nada sai do aparelho).
+    // Apontar com o indicador = mover o cursor; pinça rápida (polegar + indicador) = abrir a parte; pinça segurando e
+    // movendo = girar; duas mãos em pinça afastando/aproximando = zoom.
+    const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
+    const mao = { ativo: false, det: null, stream: null, ultimoT: -1, pinca: null, cur: null, zoomIni: null };
+    function pararMaos() {
+      mao.ativo = false;
+      if (mao.stream) mao.stream.getTracks().forEach(t => t.stop());
+      mao.stream = null; camera.classList.add("oculto"); cursorMao.classList.add("oculto");
+    }
+    async function alternarMaos(btn) {
+      if (mao.ativo) { pararMaos(); btn.classList.remove("ativo"); btn.textContent = "✋ Mão"; return; }
+      btn.textContent = "Ligando a câmera…";
+      try {
+        if (!mao.det) {
+          const vis = await import(`${MP}/vision_bundle.mjs`);
+          const arquivos = await vis.FilesetResolver.forVisionTasks(`${MP}/wasm`);
+          const opcoes = d => ({ baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate: d }, runningMode: "VIDEO", numHands: 2 });
+          mao.det = await vis.HandLandmarker.createFromOptions(arquivos, opcoes("GPU")).catch(() => vis.HandLandmarker.createFromOptions(arquivos, opcoes("CPU")));
+        }
+        mao.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" }, audio: false });
+        camera.srcObject = mao.stream; await camera.play();
+        camera.classList.remove("oculto");
+        mao.ativo = true; auto = false; controles.querySelectorAll("button.ativo").forEach(b => b.classList.remove("ativo")); btn.classList.add("ativo"); btn.textContent = "✋ Mão ligada";
+        aviso("Mão ligada: aponte com o indicador, faça pinça rápida para abrir uma parte e pinça segurando para girar.", "ok");
+        requestAnimationFrame(lerMaos);
+      } catch (e) {
+        pararMaos(); btn.textContent = "✋ Mão";
+        aviso(/Permission|NotAllowed/i.test(String(e && (e.name || e.message))) ? "Permita o uso da câmera para controlar com a mão." : "Não consegui ligar o controle com a mão: " + (e && e.message || e), "erro");
+      }
+    }
+    function lerMaos() {
+      if (!mao.ativo || !vivo()) return;
+      if (camera.readyState >= 2 && camera.currentTime !== mao.ultimoT) {
+        mao.ultimoT = camera.currentTime;
+        let r = null;
+        try { r = mao.det.detectForVideo(camera, performance.now()); } catch { r = null; }
+        tratarMaos((r && r.landmarks) || []);
+      }
+      requestAnimationFrame(lerMaos);
+    }
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    function tratarMaos(maos) {
+      if (!maos.length) { cursorMao.classList.add("oculto"); mao.pinca = null; mao.zoomIni = null; return; }
+      const info = maos.map(l => { const tam = dist(l[0], l[9]) || 0.1; return { pinca: dist(l[4], l[8]) / tam < 0.38, x: 1 - l[8].x, y: l[8].y, mx: 1 - (l[4].x + l[8].x) / 2, my: (l[4].y + l[8].y) / 2 }; });
+      // Duas mãos em pinça: zoom pela distância entre elas.
+      if (info.length > 1 && info[0].pinca && info[1].pinca) {
+        const d = Math.hypot(info[0].mx - info[1].mx, info[0].my - info[1].my);
+        if (!mao.zoomIni) mao.zoomIni = { d, z: zoom }; else zoom = Math.max(0.6, Math.min(2.2, mao.zoomIni.z * d / Math.max(0.05, mao.zoomIni.d)));
+        mao.pinca = null; parado = Date.now(); return;
+      }
+      mao.zoomIni = null;
+      const m = info[0];
+      // Cursor suave (a borda da câmera fica fora do alcance da mão, então a área útil é ampliada).
+      const alvoX = Math.max(0, Math.min(1, (m.x - 0.15) / 0.7)) * W, alvoY = Math.max(0, Math.min(1, (m.y - 0.12) / 0.7)) * H;
+      mao.cur = mao.cur ? { x: mao.cur.x + (alvoX - mao.cur.x) * 0.45, y: mao.cur.y + (alvoY - mao.cur.y) * 0.45 } : { x: alvoX, y: alvoY };
+      cursorMao.style.transform = `translate(${mao.cur.x - 14}px, ${mao.cur.y - 14}px)`;
+      cursorMao.classList.remove("oculto");
+      cursorMao.classList.toggle("pinca", m.pinca);
+      if (m.pinca) {
+        if (!mao.pinca) mao.pinca = { t: Date.now(), x: m.mx, y: m.my, lx: m.mx, ly: m.my, moveu: false };
+        else {
+          const dx = m.mx - mao.pinca.lx, dy = m.my - mao.pinca.ly;
+          if (Math.hypot(m.mx - mao.pinca.x, m.my - mao.pinca.y) > 0.03) mao.pinca.moveu = true;
+          if (mao.pinca.moveu) { ay += dx * 5; ax = Math.max(-1.45, Math.min(1.45, ax + dy * 4)); vel = { y: dx * 5, x: dy * 4 }; alvo = null; }
+          mao.pinca.lx = m.mx; mao.pinca.ly = m.my; parado = Date.now();
+        }
+        dica.classList.add("oculto");
+        return;
+      }
+      if (mao.pinca) {
+        const p0 = mao.pinca; mao.pinca = null;
+        if (!p0.moveu && Date.now() - p0.t < 450) { const r = regiaoNoPonto(mao.cur.x, mao.cur.y); if (r.id) { vel = { y: 0, x: 0 }; abrirRegiao(r.id); } }
+        return;
+      }
+      const r = regiaoNoPonto(mao.cur.x, mao.cur.y);
+      foco = r.id;
+      if (r.id) { const reg = porId[r.id]; dica.replaceChildren(h("strong", { text: reg.nome }), h("span", { text: reg.area }), reg.porque ? h("em", { text: reg.porque }) : null); dica.style.left = Math.min(mao.cur.x + 18, palco.clientWidth - 250) + "px"; dica.style.top = (mao.cur.y + 18) + "px"; dica.classList.remove("oculto"); }
+      else dica.classList.add("oculto");
+    }
 
     async function abrirRegiao(id) {
       const r = porId[id];
@@ -1883,6 +2004,19 @@
           h("small", { text: `${nomes[m.quem] || m.quem}${m.ms ? " · " + new Date(m.ms).toLocaleString(LOCALE) : ""}` }), h("p", { text: m.texto })))), confirmar: "Fechar", soInformar: true });
       } catch (er) { aviso(er.message, "erro"); }
     }
+    // Pedidos de programação: ela pede, você aprova e o texto vai para o Claude programar.
+    function montarPedidos(itens) {
+      const ped = itens.filter(x => x.tipo === "PEDIDO_CODIGO");
+      if (!ped.length) return h("p", { class: "sub", text: "Pedidos de programação: quando faltar a ela alguma capacidade, ela pede aqui. Você aprova e cola o pedido numa sessão do Claude, que programa e publica." });
+      const copiar = async texto => { try { await navigator.clipboard.writeText(texto); aviso("Pedido copiado. Cole numa sessão do Claude Code para ele programar.", "ok"); } catch { modal({ titulo: "Copie o pedido para o Claude", conteudo: h("textarea", { class: "entrada", style: "min-height:220px", readonly: "" }, texto), soInformar: true }); } };
+      const decidir = async (x, acao) => { try { const r = await api(`/api/cerebro/pedido/${x.id}`, { metodo: "POST", corpo: { acao } }); d = await api("/api/cerebro"); montarDiario(); if (r.texto) await copiar(r.texto); } catch (er) { aviso(er.message, "erro"); } };
+      const rot = { PENDENTE: "esperando você", APROVADA: "aprovado", REJEITADA: "recusado" };
+      return h("div", {}, h("h4", { style: "margin:10px 0 4px", text: "Pedidos de programação (ela pede, o Claude programa)" }),
+        h("ul", { class: "lista-saude" }, ped.slice(0, 10).map(x => h("li", {}, h("span", {},
+          h("strong", { text: `${x.regiao} · ${rot[x.status] || x.status}` }), h("span", { class: "sub", text: x.texto }), x.motivo ? h("span", { class: "sub", text: "Por quê: " + x.motivo }) : null,
+          h("span", { class: "acoes" }, x.status === "PENDENTE" ? [botao("Aprovar e copiar para o Claude", () => decidir(x, "aprovar"), "btn-primario btn-pequeno"), botao("Recusar", () => decidir(x, "recusar"), "btn-secundario btn-pequeno")]
+            : x.status === "APROVADA" ? botao("Copiar de novo", () => decidir(x, "aprovar"), "btn-secundario btn-pequeno") : null))))));
+    }
     function montarDiario() {
       const itens = d.diario || [];
       const pend = itens.filter(x => x.tipo === "PROPOSTA" && x.status === "PENDENTE");
@@ -1894,6 +2028,7 @@
           h("strong", { text: `${(porId[x.regiao] || {}).nome || x.regiao}: ${x.texto}` }), x.motivo ? h("span", { class: "sub", text: "Por quê: " + x.motivo } ) : null,
           h("span", { class: "acoes" }, botao("Aprovar", async () => { try { await api(`/api/cerebro/diario/${x.id}`, { metodo: "POST", corpo: { acao: "aprovar" } }); d = await api("/api/cerebro"); regioes.forEach(r => Object.assign(r, (d.regioes || []).find(n => n.id === r.id) || {})); montarDiario(); aviso("Ela evoluiu. Já vale.", "ok"); } catch (er) { aviso(er.message, "erro"); } }, "btn-primario btn-pequeno"),
             botao("Recusar", async () => { try { await api(`/api/cerebro/diario/${x.id}`, { metodo: "POST", corpo: { acao: "recusar" } }); d = await api("/api/cerebro"); montarDiario(); } catch (er) { aviso(er.message, "erro"); } }, "btn-secundario btn-pequeno"))))))) : null,
+        montarPedidos(itens),
         itens.filter(x => x.tipo === "REFLEXAO").length ? h("ul", { class: "lista-saude" }, itens.filter(x => x.tipo === "REFLEXAO").slice(0, 10).map(x => h("li", {}, h("span", {}, h("strong", { text: `${new Date(x.criado_ms).toLocaleDateString(LOCALE)}${x.motivo ? " · " + x.motivo : ""}` }), h("span", { class: "sub", text: x.texto }))))) : h("p", { class: "sub", text: "Ainda sem reflexões. A primeira acontece hoje às 23 h." })));
     }
   }
@@ -11291,6 +11426,43 @@ Botão só com texto = resposta.` })),
     // Um toque: abre a página da DENIA e já começa a conversa ao vivo.
     if (topo) topo.addEventListener("click", () => { const ligado = aoVivo.ativo || aoVivo.conectando || assistente.continua; if (!ligado && rotaAtual().nome !== "denia") location.hash = "#/denia"; alternarAoVivo(); });
     iniciarPiloto();
+    const passar = h("button", { class: "icone-botao assistente-passar", type: "button", title: "Passar a conversa para outro aparelho", "aria-label": "Passar a conversa para outro aparelho", onclick: () => passarConversa("") },
+      svgDe('<svg viewBox="0 0 24 24"><rect x="2" y="4" width="13" height="10" rx="1.5"/><path d="M6 18h5"/><rect x="17" y="8" width="5" height="12" rx="1.2"/></svg>'));
+    $("assistente-fechar").before(passar);
+    verificarContinuar();
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) verificarContinuar(); });
+  }
+  // Passar a conversa para outro aparelho: guarda as últimas mensagens e avisa os outros aparelhos da pessoa.
+  const idAparelho = (() => { try { let v = localStorage.getItem("denia_aparelho"); if (!v) { v = Math.random().toString(36).slice(2, 12); localStorage.setItem("denia_aparelho", v); } return v; } catch { return "sem-id"; } })();
+  async function passarConversa(para) {
+    try {
+      const r = await api("/api/continuar", { metodo: "POST", corpo: { mensagens: assistente.msgs.filter(m => m.papel === "usuario" || m.papel === "denia").slice(-20), org_id: estado.org ? estado.org.id : null, aparelho: idAparelho, para } });
+      const txt = r.aparelhos ? `Pronto! Mandei para ${para ? "o " + para : "os seus outros aparelhos"}. Toque na notificação para continuar de onde paramos.` : "Guardei a conversa. Abra a DENIA no outro aparelho (celular, computador ou TV) e toque em \"Continuar aqui\". Dica: ative as notificações nesse aparelho para ela chegar sozinha.";
+      mostrarMsg("denia", txt);
+      return txt;
+    } catch (e) { mostrarErro(e); return ""; }
+  }
+  let continuarVisto = 0;
+  async function verificarContinuar(forcar) {
+    let r;
+    try { r = await api("/api/continuar"); } catch { return; }
+    const c = r && r.conversa;
+    if (!c || (!forcar && c.aparelho === idAparelho) || c.ms === continuarVisto) return;
+    continuarVisto = c.ms;
+    const pegar = async () => {
+      try { await api("/api/continuar?pegar=1"); } catch { /* segue mesmo assim */ }
+      if (c.org_id && estado.org && estado.org.id !== c.org_id && (estado.eu.organizacoes || []).some(o => o.id === c.org_id)) { escolherEmpresa(String(c.org_id)); navegar(); }
+      assistente.msgs = (c.mensagens || []).slice();
+      ["assistente-msgs", "voz-msgs"].forEach(id => { const caixa = $(id); if (caixa) caixa.replaceChildren(); });
+      assistente.msgs.forEach(m => mostrarMsg(m.papel, m.texto));
+      if (assistente.abrirPainel) assistente.abrirPainel(true);
+      estadoAssistente("Continuando a conversa de outro aparelho");
+    };
+    if (new URLSearchParams(location.search).get("continuar") === "1") { history.replaceState(null, "", location.pathname + location.hash); return pegar(); }
+    const faixa = h("div", { class: "aviso aviso-ok aviso-continuar", role: "status" }, h("span", { text: "Você tem uma conversa com a DENIA de outro aparelho." }),
+      botao("Continuar aqui", async () => { faixa.remove(); await pegar(); }, "btn-primario btn-pequeno"), botao("Agora não", () => faixa.remove(), "btn-secundario btn-pequeno"));
+    $("avisos").appendChild(faixa);
+    setTimeout(() => faixa.remove(), 90000);
   }
   function mostrarMsg(papel, texto, extra) {
     ["assistente-msgs", "voz-msgs"].forEach(id => {
@@ -11316,6 +11488,15 @@ Botão só com texto = resposta.` })),
 
   async function perguntar(texto, origemVoz) {
     if (!estado.org) return;
+    // "Passa pro celular", "continua no computador", "manda pra TV": passa a conversa sem precisar da IA.
+    const mPassar = String(texto).match(/\b(passa|passar|manda|mandar|leva|levar|continua|continuar|transfere|transferir)\b.{0,25}\b(celular|telefone|computador|notebook|pc|tv|televis[aã]o|tablet|outro aparelho)\b/i);
+    if (mPassar && String(texto).length < 90) {
+      assistente.msgs.push({ papel: "usuario", texto }); mostrarMsg("usuario", texto);
+      const alvo = mPassar[2].toLowerCase().replace("televisão", "TV").replace("televisao", "TV").replace(/^tv$/, "TV").replace("outro aparelho", "");
+      const resp = await passarConversa(alvo);
+      if (resp) { assistente.msgs.push({ papel: "denia", texto: resp }); if (querVoz() || origemVoz) falar(resp); }
+      return;
+    }
     if (aoVivo.ativo) { falarAoVivo(texto); return; }
     assistente.msgs.push({ papel: "usuario", texto });
     mostrarMsg("usuario", texto);
