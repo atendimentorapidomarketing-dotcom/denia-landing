@@ -1899,3 +1899,29 @@ body.fundo-travado-cheia .conteudo, .conteudo:has(.fin-tela-cheia) { animation: 
 .cerebro-ponto { width: 9px; height: 9px; border-radius: 50%; background: var(--cor); box-shadow: 0 0 8px var(--cor); }
 .cerebro-cofre { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 32px 16px; }
 .cerebro-cadeado { font-size: 2.4rem; }
+.cerebro-dica { max-width: 260px; }
+.cerebro-dica em { font-style: normal; opacity: .85; font-size: .8rem; margin-top: 2px; }
+.cerebro-controles { position: absolute; top: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; max-width: calc(100% - 20px); }
+.cerebro-controles button { font: inherit; font-size: .78rem; color: #dfe6ff; background: rgba(20,26,60,.75); border: 1px solid rgba(255,255,255,.16); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
+.cerebro-controles button:hover { border-color: rgba(140,170,255,.7); }
+.cerebro-controles button.ativo { background: rgba(90,120,255,.45); border-color: rgba(140,170,255,.8); }
+.cerebro-ajuda { position: absolute; left: 12px; bottom: 10px; font-size: .78rem; color: rgba(220,228,255,.7); pointer-events: none; }
+.cerebro-grade { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); margin-top: 12px; }
+.cerebro-grade > section:first-child { grid-column: 1 / -1; }
+.cerebro-exame { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin: 8px 0; }
+.cerebro-nota { width: 104px; height: 104px; border-radius: 50%; border: 6px solid var(--cor); display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.cerebro-nota strong { font-size: 2rem; line-height: 1; }
+.cerebro-nota span { font-size: .75rem; opacity: .7; }
+.cerebro-barra { display: grid; grid-template-columns: 150px 1fr 34px; gap: 8px; align-items: center; font-size: .85rem; margin: 3px 0; }
+.cerebro-barra i { display: block; height: 8px; border-radius: 99px; background: var(--borda); overflow: hidden; }
+.cerebro-barra b { display: block; height: 100%; border-radius: 99px; }
+.cerebro-conversa { cursor: pointer; }
+.cerebro-conversa:hover strong { text-decoration: underline; }
+.cerebro-chat { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow-y: auto; }
+.cerebro-msg { max-width: 85%; padding: 6px 10px; border-radius: 12px; background: var(--borda); }
+.cerebro-msg p { margin: 2px 0 0; white-space: pre-wrap; }
+.cerebro-msg small { opacity: .65; }
+.cerebro-msg.de-denia { align-self: flex-end; background: rgba(90,120,255,.18); }
+.cerebro-msg.de-equipe { align-self: flex-end; background: rgba(46,204,113,.16); }
+.cerebro-msg.de-sistema { align-self: center; font-size: .85rem; opacity: .8; }
+@media (max-width: 600px) { .cerebro-barra { grid-template-columns: 110px 1fr 30px; } .cerebro-ajuda { display: none; } }

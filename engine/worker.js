@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.34.0";
+const VERSAO = "34.35.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -5435,6 +5435,17 @@ async function platformApi(request, env, caminho, metodo) {
     return json({ sucesso: r.ok, ...r, situacao: await situacaoTelegram(c) });
   }
   // Cérebro da DENIA vindo da plataforma (só o fundador edita lá). Guarda e passa a usar em toda conversa.
+  // Amostra para a prova da alma (só o texto das últimas respostas da DENIA e a mensagem do cliente antes; sem telefone).
+  if (caminho === "/platform/soul-sample" && metodo === "GET") {
+    const lim = Math.min(Math.max(Number(new URL(request.url).searchParams.get("limit")) || 12, 1), 30);
+    const rs = (await c.db.prepare("SELECT id, pessoa_id, conteudo FROM mensagens WHERE empresa_id=? AND UPPER(direcao)='SAIDA' AND UPPER(COALESCE(origem,''))='IA' AND criado_em >= datetime('now','-1 day') ORDER BY id DESC LIMIT ?").bind(EMPRESA_ID, lim).all().catch(() => null))?.results || [];
+    const amostra = [];
+    for (const r of rs) {
+      const antes = await c.db.prepare("SELECT conteudo FROM mensagens WHERE empresa_id=? AND pessoa_id=? AND UPPER(direcao)='ENTRADA' AND id < ? ORDER BY id DESC LIMIT 1").bind(EMPRESA_ID, r.pessoa_id, r.id).first().catch(() => null);
+      amostra.push({ cliente: String(antes?.conteudo || "").slice(0, 300), denia: String(r.conteudo || "").slice(0, 500) });
+    }
+    return json({ sucesso: true, amostra });
+  }
   if (caminho === "/platform/brain" && metodo === "POST") {
     const texto = String(corpo?.texto ?? "").slice(0, 60000);
     await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('cerebro',?)").bind(texto).run();
