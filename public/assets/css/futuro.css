@@ -1,0 +1,192 @@
+/* DENIA Neural — camada visual futurista (carrega depois de base.css e app.css).
+   Ideia: a interface é o "corpo" da DENIA. O fundo é o campo neural dela, o topo mostra quando ela pensa,
+   o menu tem o pulso dela, e os cartões são painéis holográficos com cantos de HUD. */
+
+:root {
+  --fonte-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --fonte-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --neon: 34, 211, 238;
+  --neon-2: 139, 92, 246;
+  --hud: rgba(var(--neon), 0.55);
+  --hud-fraco: rgba(var(--neon), 0.18);
+}
+:root[data-tema="claro"] { --neon: 8, 145, 178; --neon-2: 124, 58, 237; --hud: rgba(var(--neon), 0.5); --hud-fraco: rgba(var(--neon), 0.16); }
+
+/* ---------- Aurora do horário (o fundo muda de cor ao longo do dia) ---------- */
+:root[data-hora="madrugada"] { --fundo-brilho-1: rgba(99, 102, 241, 0.20); --fundo-brilho-2: rgba(168, 85, 247, 0.16); --fundo-brilho-3: rgba(34, 211, 238, 0.06); }
+:root[data-hora="manha"] { --fundo-brilho-1: rgba(34, 211, 238, 0.18); --fundo-brilho-2: rgba(79, 140, 255, 0.14); --fundo-brilho-3: rgba(52, 211, 153, 0.07); }
+:root[data-hora="tarde"] { --fundo-brilho-1: rgba(79, 140, 255, 0.18); --fundo-brilho-2: rgba(139, 92, 246, 0.16); --fundo-brilho-3: rgba(251, 146, 60, 0.06); }
+:root[data-hora="noite"] { --fundo-brilho-1: rgba(79, 70, 229, 0.20); --fundo-brilho-2: rgba(236, 72, 153, 0.12); --fundo-brilho-3: rgba(34, 211, 238, 0.07); }
+:root[data-tema="claro"][data-hora] { --fundo-brilho-1: rgba(79, 140, 255, 0.10); --fundo-brilho-2: rgba(139, 92, 246, 0.08); --fundo-brilho-3: rgba(34, 211, 238, 0.06); }
+body::before { transition: background 2s ease; }
+
+/* ---------- Campo neural ---------- */
+#campo-neural { position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: 0.9; }
+:root[data-tema="claro"] #campo-neural { opacity: 0.55; }
+
+/* ---------- Linha de pensamento (topo) ---------- */
+.linha-pensamento {
+  position: fixed; left: 0; right: 0; top: 0; height: 2px; z-index: 9500; pointer-events: none;
+  opacity: 0; transition: opacity .3s ease;
+  background: linear-gradient(90deg, transparent, rgba(var(--neon), 0.9) 20%, rgba(var(--neon-2), 1) 50%, rgba(var(--neon), 0.9) 80%, transparent);
+  background-size: 40% 100%; background-repeat: no-repeat;
+  box-shadow: 0 0 12px rgba(var(--neon), 0.8);
+}
+.linha-pensamento.ativa { opacity: 1; animation: pensar 1.1s cubic-bezier(.6, 0, .4, 1) infinite; }
+@keyframes pensar { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+
+/* ---------- Tipografia ---------- */
+.denia-neural .pagina-cabeca h2,
+.denia-neural .boas-vindas h2,
+.denia-neural .cartao h3,
+.denia-neural .barra-topo h1,
+.denia-neural .metrica strong,
+.denia-neural .modal-caixa h2 { font-family: var(--fonte-display); letter-spacing: -0.015em; }
+.denia-neural .pagina-cabeca h2 { font-size: 26px; font-weight: 700; }
+.denia-neural .metrica strong { font-weight: 700; font-variant-numeric: tabular-nums; }
+.denia-neural .metrica span,
+.denia-neural .lateral-grupo,
+.denia-neural .empresa-rotulo,
+.denia-neural th,
+.denia-neural .lateral-rodape { font-family: var(--fonte-mono); letter-spacing: 0.08em; }
+.denia-neural .metrica span { font-size: 11px; font-weight: 500; letter-spacing: 0.04em; hyphens: manual; }
+.denia-neural th { font-size: 10.5px; font-weight: 500; }
+
+
+/* ---------- Painéis holográficos com cantos de HUD ---------- */
+/* Os cantos ficam num pseudo-elemento: o fundo de cada cartão (avisos coloridos, destaques) continua o mesmo. */
+.denia-neural .tabela-caixa { position: relative; }
+.denia-neural .cartao.vidro::before,
+.denia-neural .metrica::before,
+.denia-neural .boas-vindas::before,
+.denia-neural .tabela-caixa::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1;
+  --c: 14px; --e: 1.5px;
+  background:
+    linear-gradient(var(--hud), var(--hud)) 10px 0 / var(--c) var(--e) no-repeat,
+    linear-gradient(var(--hud), var(--hud)) 0 10px / var(--e) var(--c) no-repeat,
+    linear-gradient(var(--hud), var(--hud)) calc(100% - 10px) 0 / var(--c) var(--e) no-repeat,
+    linear-gradient(var(--hud), var(--hud)) 100% 10px / var(--e) var(--c) no-repeat,
+    linear-gradient(var(--hud), var(--hud)) 10px 100% / var(--c) var(--e) no-repeat,
+    linear-gradient(var(--hud), var(--hud)) 0 calc(100% - 10px) / var(--e) var(--c) no-repeat,
+    linear-gradient(var(--hud), var(--hud)) calc(100% - 10px) 100% / var(--c) var(--e) no-repeat,
+    linear-gradient(var(--hud), var(--hud)) 100% calc(100% - 10px) / var(--e) var(--c) no-repeat;
+  opacity: .75; transition: opacity .3s ease, filter .3s ease;
+}
+.denia-neural .cartao.vidro:hover::before,
+.denia-neural .metrica:hover::before,
+.denia-neural .boas-vindas:hover::before { opacity: 1; filter: drop-shadow(0 0 4px rgba(var(--neon), .9)); }
+/* Borda que acende onde a luz do ponteiro passa (as variáveis --mx/--my já vêm da luz que segue o mouse). */
+.denia-neural .cartao.vidro::after,
+.denia-neural .metrica::after,
+.denia-neural .boas-vindas::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; padding: 1px;
+  background: radial-gradient(260px circle at var(--mx, -300px) var(--my, -300px), rgba(var(--neon), 0.75), rgba(var(--neon-2), 0.35) 40%, transparent 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0; transition: opacity .35s ease;
+}
+.denia-neural .cartao.vidro:hover::after,
+.denia-neural .metrica:hover::after,
+.denia-neural .boas-vindas:hover::after { opacity: 1; }
+
+/* Inclinação holográfica */
+.denia-neural .metrica, .denia-neural .boas-vindas {
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform .25s ease, box-shadow .3s ease;
+  transform-style: preserve-3d;
+}
+.denia-neural .metrica.holo-ativo { box-shadow: 0 24px 60px -28px rgba(var(--neon), 0.55); }
+/* Linha de leitura sob o número */
+.denia-neural .metrica strong { position: relative; }
+.denia-neural .metrica strong::after {
+  content: ""; display: block; height: 2px; width: 34px; margin-top: 8px; border-radius: 2px;
+  background: linear-gradient(90deg, rgba(var(--neon), 1), rgba(var(--neon-2), 0.2));
+  box-shadow: 0 0 10px rgba(var(--neon), 0.6); transition: width .5s ease;
+}
+.denia-neural .metrica:hover strong::after { width: 64px; }
+
+/* ---------- Materialização das telas ---------- */
+.denia-neural .conteudo { animation: none; }
+.denia-neural .conteudo > * { animation: materializar .55s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--ordem, 0) * 55ms); }
+@keyframes materializar {
+  0% { opacity: 0; transform: translateY(10px) scale(.985); filter: blur(6px); }
+  60% { opacity: 1; filter: blur(0); }
+  100% { opacity: 1; transform: none; filter: none; }
+}
+
+/* ---------- Menu lateral: circuito ---------- */
+.denia-neural .lateral-nav a.ativo {
+  background: linear-gradient(90deg, rgba(var(--neon), 0.16), rgba(var(--neon-2), 0.05) 70%, transparent);
+  box-shadow: inset 0 0 0 1px rgba(var(--neon), 0.18);
+}
+.denia-neural .lateral-nav a.ativo::after {
+  content: ""; position: absolute; right: 10px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%;
+  background: rgb(var(--neon)); box-shadow: 0 0 0 3px rgba(var(--neon), 0.18), 0 0 14px rgba(var(--neon), 0.9);
+  animation: nucleo 2.4s ease-in-out infinite;
+}
+@keyframes nucleo { 50% { box-shadow: 0 0 0 6px rgba(var(--neon), 0.05), 0 0 20px rgba(var(--neon), 1); } }
+.denia-neural .lateral-nav a:hover svg { color: rgb(var(--neon)); filter: drop-shadow(0 0 6px rgba(var(--neon), 0.7)); }
+.denia-neural .lateral-marca span {
+  background: linear-gradient(90deg, var(--texto), rgb(var(--neon)), var(--texto)); background-size: 200% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: brilho-marca 6s linear infinite;
+  font-family: var(--fonte-display);
+}
+@keyframes brilho-marca { to { background-position: -200% 0; } }
+.denia-neural .lateral-marca img { filter: drop-shadow(0 0 10px rgba(var(--neon), 0.55)); }
+.lateral-rodape { flex-wrap: wrap; }
+.pulso-vital { margin-left: auto; width: 120px; height: 28px; }
+.denia-neural .lateral-rodape .ponto { width: 7px; height: 7px; border-radius: 50%; background: var(--verde); box-shadow: 0 0 10px var(--verde); animation: nucleo-verde 2s ease-in-out infinite; }
+@keyframes nucleo-verde { 50% { opacity: .45; } }
+
+/* ---------- Barra do topo ---------- */
+.denia-neural .barra-topo { border-bottom-color: transparent; }
+.denia-neural .barra-topo::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(var(--neon), 0.45), rgba(var(--neon-2), 0.35), transparent);
+}
+
+/* ---------- Botões ---------- */
+.denia-neural .btn-primario { position: relative; overflow: hidden; }
+.denia-neural .btn-primario::after {
+  content: ""; position: absolute; top: 0; bottom: 0; width: 40%; left: -60%; pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.55), transparent); transform: skewX(-18deg);
+}
+.denia-neural .btn-primario:hover::after { animation: varrer .8s ease; }
+@keyframes varrer { to { left: 130%; } }
+.denia-neural .btn-secundario:hover { border-color: rgba(var(--neon), 0.55); box-shadow: 0 0 0 3px rgba(var(--neon), 0.10); }
+
+/* ---------- Campos ---------- */
+.denia-neural .entrada:focus, .denia-neural input:focus-visible, .denia-neural textarea:focus-visible {
+  border-color: rgba(var(--neon), 0.7); box-shadow: 0 0 0 3px rgba(var(--neon), 0.14), 0 0 18px -6px rgba(var(--neon), 0.6);
+}
+
+/* ---------- Tabelas: linha de varredura ---------- */
+.denia-neural tbody tr { transition: background .2s ease; }
+.denia-neural tbody tr:hover { background: linear-gradient(90deg, rgba(var(--neon), 0.08), transparent 70%); }
+
+/* ---------- O olhar da DENIA (íris no orbe) ---------- */
+#denia-orbe > span { position: relative; display: grid; place-items: center; overflow: hidden; transition: transform .12s ease; }
+.denia-iris {
+  width: 12px; height: 12px; border-radius: 50%; display: block; pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, #050816 0 32%, #0e7490 36%, #22d3ee 58%, rgba(34, 211, 238, 0) 72%);
+  box-shadow: 0 0 8px rgba(34, 211, 238, .9); transition: width .3s ease, height .3s ease;
+}
+.denia-iris::after { content: ""; position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #fff; margin: 2px 0 0 2px; opacity: .9; }
+#denia-orbe > span.piscando { transform: scaleY(.12); }
+.denia-pensando .denia-iris { width: 16px; height: 16px; animation: iris-pensa 1.2s linear infinite; }
+@keyframes iris-pensa { to { filter: hue-rotate(80deg); } }
+
+/* ---------- Quando a DENIA está pensando, o botão flutuante dela respira mais forte ---------- */
+.denia-pensando .assistente-botao, .denia-pensando #assistente-abrir { box-shadow: 0 0 0 4px rgba(var(--neon), 0.12), 0 0 30px rgba(var(--neon), 0.55); }
+
+@media (prefers-reduced-motion: reduce) {
+  .denia-neural .conteudo > * { animation: none; }
+  .linha-pensamento.ativa { animation: none; }
+  .denia-neural .lateral-marca span, .denia-neural .lateral-nav a.ativo::after { animation: none; }
+  .denia-neural .metrica, .denia-neural .boas-vindas { transform: none; }
+}
+@media (max-width: 760px) {
+  .pulso-vital { width: 90px; }
+  .denia-neural .metrica, .denia-neural .boas-vindas { transform: none; }
+}

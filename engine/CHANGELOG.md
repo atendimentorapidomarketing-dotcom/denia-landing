@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## 34.38.0 (plataforma 3.94.0)
+- Bom senso na categoria: instalar, fixar, colocar ou montar algo pronto (prateleira, armário comprado, porta, cortina, suporte) é pequenos reparos/pequenas reformas, nunca marcenaria (que é só fabricar sob medida). "Instalação" sozinha também vai para pequenos reparos; instalar ar-condicionado, tomada ou fechadura vai ao especialista daquilo.
+- Pequenos reparos sem profissional próprio vão para quem faz reforma (pequenas reformas), em vez de travar na equipe.
+- Plataforma — DENIA Neural: campo neural vivo ao fundo que acelera quando ela está processando; fio de luz no topo enquanto ela pensa; pulso vital no menu; telas que se materializam em camadas; números que decodificam; painéis holográficos com cantos de HUD e borda que acende com o ponteiro; aurora que muda com a hora do dia; o orbe da DENIA ganhou um olhar que acompanha o ponteiro, pisca e dilata quando ela pensa; nova tipografia (Space Grotesk e JetBrains Mono).
+
 ## 34.37.0 (plataforma 3.93.0)
 - Atendimento finalizado (concluído ou cancelado) não recebe mais nenhuma mensagem por iniciativa da DENIA; a única exceção é a pergunta de pós-venda, uma vez.
 - Percebe quando está incomodando ("já falei", "depois eu vejo", "já resolvi", "toda hora"...): fica 30 dias sem mandar nada por iniciativa própria e, quando o cliente escreve, responde curto, gentil e sem insistir.

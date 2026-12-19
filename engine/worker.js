@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.37.0";
+const VERSAO = "34.38.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -94,7 +94,7 @@ const PRESTADORES = PRESTADORES_PADRAO.map(p => ({ ...p })); // o que vale agora
 const ATENDENTES_AREA = []; // atendentes de uma área (ex.: marcenaria): recebem os avisos e fazem as visitas
 
 const CATEGORIAS = {
-  MARCENARIA: { rotulo: "Marcenaria (móveis planejados/sob medida, armários, portas de madeira)", modo: "DOMICILIO" },
+  MARCENARIA: { rotulo: "Marcenaria (FABRICAR móveis planejados/sob medida: armários, portas de madeira, painéis; instalar, fixar ou montar algo já pronto NÃO é marcenaria)", modo: "DOMICILIO" },
   ASSISTENCIA_TECNICA: { rotulo: "Assistência técnica de ar-condicionado, geladeira/freezer e lava e seca (inclusive aparelho queimado por ligar em 110/220 V)", modo: "DOMICILIO" },
   ELETRODOMESTICO: { rotulo: "Conserto de outros eletrodomésticos e aparelhos (micro-ondas, air fryer, TV, forno, fogão, cafeteira, ventilador etc.) — sem prestador automático: a equipe avalia", modo: "EQUIPE" },
   REFORMA: { rotulo: "Reforma (pedreiro, pintura, hidráulica, pisos, revestimentos)", modo: "DOMICILIO" },
@@ -102,7 +102,7 @@ const CATEGORIAS = {
   CHAVEIRO: { rotulo: "Chaveiro (fechaduras, cópias, abertura de portas)", modo: "DOMICILIO" },
   ESTOFADOR: { rotulo: "Estofador (reforma/troca de tecido de sofás e poltronas)", modo: "DOMICILIO" },
   HIGIENIZACAO: { rotulo: "Higienização (limpeza de sofás, colchões, tapetes, estofados)", modo: "DOMICILIO" },
-  PEQUENOS_REPAROS: { rotulo: "Pequenos reparos e instalações (pendurar quadros e espelhos, prateleiras, cortinas e persianas, suporte de TV, varal, montagem de móveis, furos na parede, pequenos consertos da casa)", modo: "DOMICILIO" },
+  PEQUENOS_REPAROS: { rotulo: "Pequenos reparos, pequenas reformas e INSTALAÇÕES em geral (instalar/fixar prateleira, nicho, armário ou móvel já comprado, porta pronta, box, cortinas e persianas, suporte de TV, varal, pendurar quadros e espelhos, montagem de móveis, furos na parede, pequenos consertos da casa)", modo: "DOMICILIO" },
   BALCAO: { rotulo: "Eletrônicos no balcão da loja (computador, notebook, Apple, celular, smartwatch) — o cliente leva o equipamento", modo: "BALCAO" }
 };
 
@@ -120,6 +120,9 @@ const REGRAS_AREA = [
 const REGRA_APARELHO = /\b(eletrodomestic\w*|aparelho|micro-?ondas|microondas|liquidificador|air ?fryer|fritadeira|forno|fogao|cooktop|cafeteira|torradeira|ventilador|aspirador|batedeira|panela eletrica|purificador|bebedouro|televis\w*|tv|smart ?tv|secador|chapinha|geladeira|freezer|refrigerador|lava e seca|lava-e-seca|lavadora|maquina de lavar|secadora|ar[- ]?condicionado|split|notebook|computador|celular|videogame)\b/;
 const REGRA_DEFEITO = /\b(queim\w*|parou|para de|nao liga|nao funciona|nao gela|nao esquenta|nao centrifuga|defeito|quebr\w*|estrag\w*|conserto|consertar|reparo|reparar|pifou|deu problema|com problema|curto|fumaca|cheiro de queimado|(?:110|127|220) ?v?|voltagem)\b/;
 const REGRA_ASSISTENCIA = /\b(ar[- ]?condicionado|split|geladeiras?|refrigerador|freezer|lava e seca|lava-e-seca|lavadora|maquina de lavar|secadora)\b/;
+// Instalar/fixar/colocar/montar algo pronto: pequenos reparos (nunca marcenaria, que fabrica sob medida).
+const REGRA_INSTALACAO = /\b(instal\w*|fixa(r|cao|ção)?|coloca(r|cao)|montar|montagem|pendurar)\b/;
+const REGRA_FABRICAR = /\b(sob medida|planejad\w*|fabrica\w*|fazer (um|uma|o|a) (movel|armario|guarda[- ]roupa|estante|cozinha|painel|porta)|projeto)\b/;
 const REGRA_REFORMA = /\b(reforma|pedreiro|pintura|pintor|hidraulic\w*|encanador|vazamento|drywall|alvenaria|azulejo|piso|porcelanato|revestimento|obra|reboco|rejunte|infiltracao)\b/;
 
 const ETAPAS_ENCERRADAS = new Set(["CONCLUIDO", "CANCELADO"]);
@@ -378,7 +381,18 @@ function definirCategoria(fatos, sugestaoIA, confianca = "") {
     if (!areas.length && !REGRA_ASSISTENCIA.test(t)) areas = ["ELETRODOMESTICO"];
   }
   // Montar/instalar algo pronto é pequeno reparo, não marcenaria sob medida.
-  if (areas.includes("PEQUENOS_REPAROS") && areas.includes("MARCENARIA") && /\b(montar|montagem|instalar|pendurar|fixar)\b/.test(t) && !/\b(sob medida|planejad)/.test(t)) areas = ["PEQUENOS_REPAROS"];
+  const instalacao = REGRA_INSTALACAO.test(t) && !REGRA_FABRICAR.test(t);
+  if (instalacao && (areas.includes("MARCENARIA") || ia === "MARCENARIA")) {
+    areas = [...new Set(areas.filter(a => a !== "MARCENARIA").concat("PEQUENOS_REPAROS"))];
+    if (ia === "MARCENARIA") ia = "PEQUENOS_REPAROS";
+  }
+  // "Instalação" sozinha (sem aparelho, elétrica, chaveiro...): pequenos reparos.
+  if (instalacao && !areas.length && !r.generico) areas = ["PEQUENOS_REPAROS"];
+  if (areas.length === 2 && areas.includes("PEQUENOS_REPAROS") && instalacao) {
+    // Instalar ar-condicionado, tomada, fechadura: vai ao especialista daquilo.
+    const outra = areas.find(a => a !== "PEQUENOS_REPAROS");
+    if (["ASSISTENCIA_TECNICA", "ELETRICA", "CHAVEIRO"].includes(outra)) areas = [outra];
+  }
   if (areas.length === 1) {
     if (ia && ia !== areas[0] && certa) return ""; // IA e regras discordam: equipe decide
     return areas[0];
@@ -2649,7 +2663,7 @@ intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTR
 - PERGUNTA_PARA_PROFISSIONAL: o caso já tem PROFISSIONAL CONSULTADO e o cliente faz uma pergunta que só o profissional sabe responder (material incluso, garantia, tempo de serviço, como é feito, se faz algo a mais, valor de um item extra, detalhes técnicos) e a resposta NÃO está nos fatos, no histórico nem no treinamento. Junte TODAS as perguntas das mensagens novas em resposta_para_profissional, em uma frase objetiva. Na "resposta", diga só que vai verificar e já retorna (sem citar o profissional: a responsabilidade é sua). A ponte cliente ↔ profissional continua enquanto o cliente tiver dúvidas.
 - novo_pedido=true somente se o cliente pede um serviço DIFERENTE do caso ativo.
 - fatos: apenas o que foi informado nas mensagens novas (ou correção); deixe "" o que não mudou.
-- categoria: uma das CATEGORIAS, escolhida seguindo o TREINAMENTO DA EMPRESA (o treinamento manda). Aparelho ou eletrodoméstico com defeito (inclusive queimado por ligar em 110/220 V) NUNCA é ELETRICA. categoria_confianca: ALTA só quando não há nenhuma dúvida; senão MEDIA ou BAIXA (o caso vai para a equipe, sem errar o profissional).
+- categoria: uma das CATEGORIAS, escolhida seguindo o TREINAMENTO DA EMPRESA (o treinamento manda). TENHA BOM SENSO, como uma atendente experiente: pense no que o profissional vai fazer na casa. Instalar, fixar, colocar ou montar algo que o cliente já tem (prateleira, armário comprado, porta pronta, cortina, suporte) é PEQUENOS_REPAROS; MARCENARIA é só quando é preciso FABRICAR um móvel sob medida. Na dúvida entre duas, use categoria_confianca BAIXA e pergunte ao cliente o que exatamente será feito. Aparelho ou eletrodoméstico com defeito (inclusive queimado por ligar em 110/220 V) NUNCA é ELETRICA. categoria_confianca: ALTA só quando não há nenhuma dúvida; senão MEDIA ou BAIXA (o caso vai para a equipe, sem errar o profissional).
 - pronto_para_profissional: true quando já se sabe o que precisa ser feito e em qual item, o suficiente para um profissional dar valor e disponibilidade.
 - resposta_para_profissional: preencha quando houver PERGUNTA DO PROFISSIONAL PENDENTE e as mensagens novas a respondem, ou quando a intencao for PEDE_ALTERACAO ou PERGUNTA_PARA_PROFISSIONAL; texto objetivo, sem dados pessoais; NUNCA cite o valor que passamos ao cliente, nossa margem ou quanto a central ganha (o profissional só sabe o valor dele).
 - descricao_anexos: descrição objetiva das imagens/documentos anexados (leia textos visíveis). Se for comprovante de pagamento, comprovante_pagamento=true (isso não confirma o pagamento).
@@ -3308,12 +3322,14 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     return null;
   }
   const tentados = new Set(((await c.db.prepare("SELECT prestador_id FROM d30_consultas WHERE caso_id=?").bind(caso.casoId).all())?.results || []).map(x => x.prestador_id));
-  const p = escolhido || PRESTADORES.find(x => x.area === area && !tentados.has(x.id));
+  // Pequenos reparos e instalações sem profissional próprio: quem faz são os de reforma (pequenas reformas).
+  const areaBusca = area === "PEQUENOS_REPAROS" && !PRESTADORES.some(x => x.area === area) ? "REFORMA" : area;
+  const p = escolhido || PRESTADORES.find(x => x.area === areaBusca && !tentados.has(x.id));
   if (!p) {
     await mudarEtapa(c, caso, "EQUIPE");
     const hist = (await c.db.prepare("SELECT prestador_id, prestador_nome, status FROM d30_consultas WHERE caso_id=? ORDER BY id").bind(caso.casoId).all().catch(() => null))?.results || [];
     const MOTIVO = { FALHA: "a mensagem não chegou (WhatsApp sem conversa aberta há 24 h ou erro de envio)", EXPIRADA: "não respondeu a tempo", RECUSADA: "não pode pegar", ENCERRADA: "consulta encerrada" };
-    const daArea = PRESTADORES.filter(x => x.area === area);
+    const daArea = PRESTADORES.filter(x => x.area === areaBusca);
     const linhasEq = daArea.map(x => { const k = [...hist].reverse().find(h => h.prestador_id === x.id); return `• ${x.nome} — ${x.telefone}${k ? ` (${MOTIVO[k.status] || String(k.status).toLowerCase()})` : ""}`; });
     await avisarAtendentesArea(c, area, `📌 Pedido sem profissional disponível (${CATEGORIAS[area]?.rotulo.split(" (")[0] || area}): ${textoCasoParaEquipe(caso, pessoa)}. Precisa de você.`, "semprof:" + caso.casoId, caso.casoId);
     await alertarEquipe(c, `Nenhum profissional de ${CATEGORIAS[area]?.rotulo || area} conseguiu receber/pegar o caso #${caso.casoId} (cliente ${nomeCli}: ${txt(caso.fatos.problema || caso.fatos.servico, 120)}${caso.fatos.bairro ? ", " + caso.fatos.bairro : ""}). Chame um deles pelo celular:\n${linhasEq.join("\n") || "(nenhum cadastrado nesta área)"}`, "semprest:" + caso.casoId, caso.casoId);
@@ -3358,7 +3374,7 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
   const semTemplate = (foraDaJanela(r) || r.guardada) && !(await modeloMotor(c, "consulta"));
   // Sem modelo aprovado, quem não escreveu nas últimas 24 h não recebe o pedido agora: tenta o próximo da mesma área
   // (a mensagem guardada para este é descartada sozinha, porque a consulta dele ficou como FALHA).
-  if (semTemplate && !escolhido && PRESTADORES.some(x => x.area === area && x.id !== p.id && !tentados.has(x.id))) {
+  if (semTemplate && !escolhido && PRESTADORES.some(x => x.area === areaBusca && x.id !== p.id && !tentados.has(x.id))) {
     await evento(c, caso.casoId, "PROFISSIONAL_FORA_DA_JANELA", `${p.nome} não fala com a Central há mais de 24 h: tentando o próximo de ${CATEGORIAS[area]?.rotulo || area}`).catch(() => { });
     return consultarPrestador(c, caso, pessoa, chaveLote);
   }
