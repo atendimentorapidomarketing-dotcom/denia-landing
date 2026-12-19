@@ -21,6 +21,7 @@
 // ============================================================================
 
 import { ajusteInfomix, ajusteInfomix15 } from "./ajuste-infomix.js";
+import { carregarCerebro, rotasCerebro, sincronizarComMotores, refletirDoDia } from "./cerebro.js";
 import { NUCLEO_VERSAO, impressaoDoNucleo } from "./nucleo.js";
 import { apiMarketing, apiAssistente, analisarAvaliacoesPendentes, relatoriosDaSemana, medirPosicoesDaSemana } from "./marketing.js";
 import { retornoMeta, servirMidiaPublica, publicarPendentes } from "./meta.js";
@@ -45,7 +46,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.88.0";
+const VERSAO = "3.89.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -1580,6 +1581,8 @@ async function api(request, env, caminho, ctx) {
   const sessao = await lerSessao(request, env);
   if (!sessao) return json({ erro: "Sua sessão expirou. Entre novamente." }, 401);
   const u = sessao.usuario;
+  if (caminho === "/api/cerebro" || caminho.startsWith("/api/cerebro/"))
+    return rotasCerebro(request, env, sessao, caminho, { json, lerCorpo, decifrar, auditar, agoraMs: agora(env), sincronizar: () => sincronizarComMotores(env, { conexaoDa, chamarEngine }) });
 
   if (caminho === "/api/push" || caminho.startsWith("/api/push/")) { const r = await rotasPush(request, env, sessao, caminho, { json, lerCorpo }); if (r) return r; }
   if (caminho === "/api/eu" && metodo === "GET") {
@@ -1743,6 +1746,8 @@ const ANTIGOS = {
 async function rotear(request, env, ctx) {
   const url = new URL(request.url);
   const caminho = url.pathname;
+  // O cérebro da DENIA entra em toda conversa dela (cache de 1 minuto).
+  if (caminho.startsWith("/api/") || caminho.startsWith("/webhook/") || caminho.startsWith("/adm/voz/")) await carregarCerebro(env, agora(env)).catch(() => { });
   if (caminho.startsWith("/api/")) return api(request, env, caminho, ctx);
   // Um só webhook do WhatsApp para todas as empresas (cada mensagem diz de qual número ela é).
   if (caminho === "/webhook/whatsapp") { await garantirSchema(env); return webhookZap(request, env, await kitZap(env), ctx); }
@@ -1866,6 +1871,9 @@ export default {
       await vigiarWhatsapp(env).catch(e => console.error("whatsapp", e?.message));
       await vigiarRecebimento(env).catch(e => console.error("vigia de recebimento", e?.message));
       if (await aCada(env, "ajuste_infomix", 10 * 60000)) await ajusteInfomix(env, agora(env)).then(r => r && !r.ja && !r.erro && console.log("ajuste infomix", JSON.stringify(r).slice(0, 2000))).catch(e => console.error("ajuste infomix", e?.message));
+      await carregarCerebro(env, agora(env)).catch(() => { });
+      if (await aCada(env, "cerebro_motores", 60 * 60000)) await sincronizarComMotores(env, { conexaoDa, chamarEngine }).catch(e => console.error("cérebro → motores", e?.message));
+      if (await aCada(env, "cerebro_reflexao", 30 * 60000)) await refletirDoDia(env, agora(env)).catch(e => console.error("reflexão do cérebro", e?.message));
       if (await aCada(env, "ajuste_infomix15", 10 * 60000)) await ajusteInfomix15(env, agora(env)).catch(e => console.error("ajuste infomix 15%", e?.message));
       await financeiroDoCron(env, { ...(await kitZap(env)), openai: openaiBruto, enviarEmail: (para, assunto, texto, anexos) => enviarEmail(env, para, assunto, texto, anexos), emailConfigurado: () => emailConfigurado(env), responsaveis: o => responsaveisDa(env, o) }).catch(e => console.error("financeiro", e?.message));
       await limparBanco(env).catch(e => console.error("limpeza", e?.message));

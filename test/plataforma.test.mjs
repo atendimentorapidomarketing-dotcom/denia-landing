@@ -5449,3 +5449,54 @@ test("Ajuste único do Infomix: cadastro igual à Central, Mateus mensal, acordo
   assert.equal(q("SELECT COUNT(*) n FROM fin_lanc")[0].n, antes);
   delete p.env.__agora;
 });
+
+test("Cérebro da DENIA: só o fundador, com 2 etapas e código novo; entra em toda conversa e vai para o motor", async () => {
+  const { codigoAgora } = await import("../src/doisfatores.js");
+  const nucleo = await import("../src/nucleo.js");
+  const p = await criarPlataforma();
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  await p.req("/api/orgs/1/integracao", { metodo: "POST", quem: "admin", corpo: { engine_url: "https://engine.test/", token: TOKEN_ENGINE } });
+  // Dono de empresa não abre o cérebro.
+  const add = await p.req("/api/orgs/1/membros", { metodo: "POST", quem: "admin", corpo: { nome: "Dona", email: "dona@central.test", papel: "OWNER" } });
+  await p.entrar("dona", "dona@central.test", add.dados.senha_temporaria);
+  assert.equal((await p.req("/api/cerebro", { quem: "dona" })).status, 403);
+  // Fundador sem 2 etapas: não abre.
+  const sem = await p.req("/api/cerebro", { quem: "admin" });
+  assert.equal(sem.status, 403); assert.equal(sem.dados.codigo, "SEM_DUAS_ETAPAS");
+  const ini = (await p.req("/api/conta", { metodo: "POST", quem: "admin", corpo: { acao: "2fa_iniciar" } })).dados;
+  const seg = ini.segredo.replace(/ /g, "");
+  assert.equal((await p.req("/api/conta", { metodo: "POST", quem: "admin", corpo: { acao: "2fa_ativar", codigo: await codigoAgora(seg, Date.now()) } })).status, 200);
+  // Trancado até digitar um código novo.
+  const tr = await p.req("/api/cerebro", { quem: "admin" });
+  assert.equal(tr.status, 423); assert.equal(tr.dados.codigo, "CEREBRO_TRANCADO");
+  assert.equal((await p.req("/api/cerebro/desbloquear", { metodo: "POST", quem: "admin", corpo: { codigo: "123456" } })).status, 401);
+  const ab = await p.req("/api/cerebro/desbloquear", { metodo: "POST", quem: "admin", corpo: { codigo: await codigoAgora(seg, Date.now() + 30000) } });
+  assert.equal(ab.status, 200, JSON.stringify(ab.dados));
+  const c = (await p.req("/api/cerebro", { quem: "admin" })).dados;
+  assert.equal(c.regioes.length, 14);
+  assert.ok(c.regioes.find(r => r.id === "fe").conteudo.includes("nunca nega a Cristo"));
+  assert.ok(c.memoria.empresas >= 1);
+  // O cérebro (texto inicial) já entra em toda conversa, antes do núcleo.
+  assert.match(nucleo.comNucleo("Instrução X"), /Instrução X[\s\S]*CÉREBRO DA DENIA[\s\S]*ALMA[\s\S]*NÚCLEO DA DENIA/);
+  // Mudar uma parte vale na próxima conversa e chega ao motor do WhatsApp.
+  const salvo = await p.req("/api/cerebro/regiao/metas", { metodo: "POST", quem: "admin", corpo: { conteudo: "- Meta de teste: 90% de autonomia." } });
+  assert.equal(salvo.status, 200, JSON.stringify(salvo.dados));
+  assert.equal(salvo.dados.motores.ok, 1);
+  assert.match(p.engine.DB.q("SELECT valor FROM d30_meta WHERE chave='cerebro'")[0].valor, /Meta de teste: 90% de autonomia/);
+  await p.req("/api/eu", { quem: "admin" });
+  assert.match(nucleo.comNucleo("Y"), /Meta de teste: 90% de autonomia/);
+  assert.equal((await p.req("/api/cerebro/regiao/memoria", { metodo: "POST", quem: "admin", corpo: { conteudo: "x" } })).status, 400, "memória é calculada");
+  const hist = (await p.req("/api/cerebro/regiao/metas/historico", { quem: "admin" })).dados.historico;
+  assert.equal(hist.length, 1);
+  assert.ok(p.env.DB.q("SELECT acao FROM plt_auditoria").some(a => a.acao === "CEREBRO_ALTERADO"));
+  // Proposta da DENIA só entra com aprovação.
+  p.env.DB.q("INSERT INTO plt_cerebro_diario(tipo,regiao,texto,motivo,status,criado_ms) VALUES('PROPOSTA','capacidades','Atender em inglês.','clientes estrangeiros','PENDENTE',?)", Date.now());
+  const id = p.env.DB.q("SELECT id FROM plt_cerebro_diario")[0].id;
+  assert.equal((await p.req(`/api/cerebro/diario/${id}`, { metodo: "POST", quem: "admin", corpo: { acao: "aprovar" } })).status, 200);
+  const c2 = (await p.req("/api/cerebro", { quem: "admin" })).dados;
+  assert.match(c2.regioes.find(r => r.id === "capacidades").conteudo, /- Atender em inglês\.$/);
+  // Trancar fecha na hora.
+  await p.req("/api/cerebro/trancar", { metodo: "POST", quem: "admin", corpo: {} });
+  assert.equal((await p.req("/api/cerebro", { quem: "admin" })).status, 423);
+  nucleo.definirCerebro("");
+});
