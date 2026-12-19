@@ -293,6 +293,7 @@
     auditoria: { titulo: "Auditoria", render: paginaAuditoria, minimo: "ADMIN" },
     empresas: { titulo: "Empresas", render: paginaEmpresas, superAdmin: true },
     cerebro: { titulo: "Cérebro da DENIA", render: paginaCerebro, superAdmin: true },
+    espera: { titulo: "Modo espera", render: paginaEspera },
     conta: { titulo: "Conta e segurança", render: paginaConta },
     guia: { titulo: "Guia de lojas", render: paginaGuia },
     chatbot: { titulo: "Chatbot do WhatsApp", render: paginaChatbot },
@@ -1690,9 +1691,11 @@
       h("button", { type: "button", title: "Controlar com a mão pela câmera", onclick: ev => alternarMaos(ev.currentTarget) }, "✋ Mão"),
       h("button", { type: "button", title: "Modo holograma (pirâmide)", onclick: () => abrirHolograma() }, "Holograma"));
     const cursorMao = h("div", { class: "cerebro-mao oculto" });
-    const camera = h("video", { class: "cerebro-camera oculto", playsinline: "", muted: "" });
+    const camera = h("video", { playsinline: "", muted: "" });
+    const esqueleto = h("canvas", { width: "320", height: "240" });
+    const caixaCamera = h("div", { class: "cerebro-camera oculto" }, camera, esqueleto);
     const ajuda = h("div", { class: "cerebro-ajuda", text: "Arraste para girar · role para aproximar · clique numa parte para abrir" });
-    palco.append(tela, dica, controles, ajuda, cursorMao, camera);
+    palco.append(tela, dica, controles, ajuda, cursorMao, caixaCamera);
     const consciencia = h("div", { class: "cerebro-consciencia" });
     const diario = h("div", {});
     const ate = new Date(d.ate_ms).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
@@ -1809,7 +1812,7 @@
     const regiaoEm = (ev) => { const b = tela.getBoundingClientRect(); return regiaoNoPonto(ev.clientX - b.left, ev.clientY - b.top); };
     const regiaoNoPonto = (x, y) => {
       let melhor = null;
-      for (const [px, py, z, id] of ultimo) { const dd = (px - x) ** 2 + (py - y) ** 2; if (dd < 140 && (!melhor || z > melhor.z)) melhor = { z, id }; }
+      for (const [px, py, z, id] of ultimo) { const dd = (px - x) ** 2 + (py - y) ** 2; if (dd < (mao.ativo ? 420 : 140) && (!melhor || z > melhor.z)) melhor = { z, id }; }
       return { id: melhor ? melhor.id : null, x, y };
     };
     tela.addEventListener("pointerdown", ev => { arrastando = { x: ev.clientX, y: ev.clientY, ay, ax, ux: ev.clientX, uy: ev.clientY }; movido = false; alvo = null; vel = { y: 0, x: 0 }; tela.setPointerCapture(ev.pointerId); tela.style.cursor = "grabbing"; dica.classList.add("oculto"); });
@@ -1837,12 +1840,24 @@
     // Controle com a mão (câmera do computador, reconhecimento no próprio navegador com MediaPipe — grátis, nada sai do aparelho).
     // Apontar com o indicador = mover o cursor; pinça rápida (polegar + indicador) = abrir a parte; pinça segurando e
     // movendo = girar; duas mãos em pinça afastando/aproximando = zoom.
+    // Suavidade: filtro "One Euro" (parado = firme, sem tremer; rápido = acompanha sem atraso), pinça com histerese e
+    // confirmação em 2 quadros, parte sob o cursor só troca depois de 3 quadros, e leitura a cada quadro novo da câmera.
     const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
-    const mao = { ativo: false, det: null, stream: null, ultimoT: -1, pinca: null, cur: null, zoomIni: null };
+    const mao = { ativo: false, det: null, stream: null, ultimoT: -1, pinca: null, cur: null, zoomIni: null, estado: false, votos: 0, candidato: null, candN: 0, fx: null, fy: null, px: null, py: null };
+    const alfaEuro = (dt, corte) => 1 / (1 + 1 / (2 * Math.PI * corte) / dt);
+    function euro(minCorte, beta) {
+      let tp = null, xp = 0, dxp = 0;
+      return { reset() { tp = null; }, f(x, t) {
+        if (tp === null) { tp = t; xp = x; dxp = 0; return x; }
+        const dt = Math.max(0.001, (t - tp) / 1000), dx = (x - xp) / dt, edx = alfaEuro(dt, 1) * dx + (1 - alfaEuro(dt, 1)) * dxp;
+        const a = alfaEuro(dt, minCorte + beta * Math.abs(edx)); xp = a * x + (1 - a) * xp; dxp = edx; tp = t; return xp;
+      } };
+    }
+    mao.fx = euro(1.1, 0.012); mao.fy = euro(1.1, 0.012); mao.px = euro(1.4, 0.02); mao.py = euro(1.4, 0.02);
     function pararMaos() {
       mao.ativo = false;
       if (mao.stream) mao.stream.getTracks().forEach(t => t.stop());
-      mao.stream = null; camera.classList.add("oculto"); cursorMao.classList.add("oculto");
+      mao.stream = null; caixaCamera.classList.add("oculto"); cursorMao.classList.add("oculto");
     }
     async function alternarMaos(btn) {
       if (mao.ativo) { pararMaos(); btn.classList.remove("ativo"); btn.textContent = "✋ Mão"; return; }
@@ -1851,68 +1866,96 @@
         if (!mao.det) {
           const vis = await import(`${MP}/vision_bundle.mjs`);
           const arquivos = await vis.FilesetResolver.forVisionTasks(`${MP}/wasm`);
-          const opcoes = d => ({ baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate: d }, runningMode: "VIDEO", numHands: 2 });
+          const opcoes = d => ({ baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate: d },
+            runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6 });
           mao.det = await vis.HandLandmarker.createFromOptions(arquivos, opcoes("GPU")).catch(() => vis.HandLandmarker.createFromOptions(arquivos, opcoes("CPU")));
         }
-        mao.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" }, audio: false });
+        mao.stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60, max: 60 }, facingMode: "user" }, audio: false });
         camera.srcObject = mao.stream; await camera.play();
-        camera.classList.remove("oculto");
+        caixaCamera.classList.remove("oculto");
         mao.ativo = true; auto = false; controles.querySelectorAll("button.ativo").forEach(b => b.classList.remove("ativo")); btn.classList.add("ativo"); btn.textContent = "✋ Mão ligada";
+        [mao.fx, mao.fy, mao.px, mao.py].forEach(f => f.reset()); mao.cur = null;
         aviso("Mão ligada: aponte com o indicador, faça pinça rápida para abrir uma parte e pinça segurando para girar.", "ok");
-        requestAnimationFrame(lerMaos);
+        agendarLeitura();
       } catch (e) {
         pararMaos(); btn.textContent = "✋ Mão";
         aviso(/Permission|NotAllowed/i.test(String(e && (e.name || e.message))) ? "Permita o uso da câmera para controlar com a mão." : "Não consegui ligar o controle com a mão: " + (e && e.message || e), "erro");
       }
     }
+    // Lê a mão a cada quadro novo da câmera (requestVideoFrameCallback), sem esperar o desenho da tela.
+    function agendarLeitura() { if (camera.requestVideoFrameCallback) camera.requestVideoFrameCallback(lerMaos); else requestAnimationFrame(lerMaos); }
     function lerMaos() {
       if (!mao.ativo || !vivo()) return;
       if (camera.readyState >= 2 && camera.currentTime !== mao.ultimoT) {
         mao.ultimoT = camera.currentTime;
         let r = null;
-        try { r = mao.det.detectForVideo(camera, performance.now()); } catch { r = null; }
-        tratarMaos((r && r.landmarks) || []);
+        const t = performance.now();
+        try { r = mao.det.detectForVideo(camera, t); } catch { r = null; }
+        const maos = (r && r.landmarks) || [];
+        desenharEsqueleto(maos);
+        tratarMaos(maos, t);
       }
-      requestAnimationFrame(lerMaos);
+      agendarLeitura();
     }
-    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-    function tratarMaos(maos) {
-      if (!maos.length) { cursorMao.classList.add("oculto"); mao.pinca = null; mao.zoomIni = null; return; }
-      const info = maos.map(l => { const tam = dist(l[0], l[9]) || 0.1; return { pinca: dist(l[4], l[8]) / tam < 0.38, x: 1 - l[8].x, y: l[8].y, mx: 1 - (l[4].x + l[8].x) / 2, my: (l[4].y + l[8].y) / 2 }; });
+    const LIGACOES = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]];
+    function desenharEsqueleto(maos) {
+      const c = esqueleto.getContext("2d"); c.clearRect(0, 0, 320, 240);
+      for (const l of maos) {
+        c.strokeStyle = mao.estado ? "#ffd166" : "#8fb1ff"; c.lineWidth = 2; c.beginPath();
+        for (const [a, b] of LIGACOES) { c.moveTo(l[a].x * 320, l[a].y * 240); c.lineTo(l[b].x * 320, l[b].y * 240); }
+        c.stroke();
+        c.fillStyle = "#fff"; for (const k of [4, 8]) { c.beginPath(); c.arc(l[k].x * 320, l[k].y * 240, 4, 0, Math.PI * 2); c.fill(); }
+      }
+    }
+    function tratarMaos(maos, t) {
+      const asp = (camera.videoWidth || 640) / (camera.videoHeight || 480);
+      const d2 = (a, b) => Math.hypot((a.x - b.x) * asp, a.y - b.y, (a.z - b.z) * asp * 0.5);
+      if (!maos.length) { cursorMao.classList.add("oculto"); mao.pinca = null; mao.zoomIni = null; mao.estado = false; mao.votos = 0; [mao.fx, mao.fy, mao.px, mao.py].forEach(f => f.reset()); mao.cur = null; return; }
+      const info = maos.map(l => {
+        const tam = ((d2(l[0], l[9]) + d2(l[5], l[17]) * 1.4) / 2) || 0.1;
+        return { razao: d2(l[4], l[8]) / tam, x: 1 - l[8].x, y: l[8].y, mx: 1 - (l[4].x + l[8].x) / 2, my: (l[4].y + l[8].y) / 2 };
+      });
       // Duas mãos em pinça: zoom pela distância entre elas.
-      if (info.length > 1 && info[0].pinca && info[1].pinca) {
-        const d = Math.hypot(info[0].mx - info[1].mx, info[0].my - info[1].my);
-        if (!mao.zoomIni) mao.zoomIni = { d, z: zoom }; else zoom = Math.max(0.6, Math.min(2.2, mao.zoomIni.z * d / Math.max(0.05, mao.zoomIni.d)));
+      if (info.length > 1 && info[0].razao < 0.32 && info[1].razao < 0.32) {
+        const d = Math.hypot((info[0].mx - info[1].mx) * asp, info[0].my - info[1].my);
+        if (!mao.zoomIni) mao.zoomIni = { d, z: zoom }; else zoom = Math.max(0.6, Math.min(2.2, zoom + (mao.zoomIni.z * d / Math.max(0.05, mao.zoomIni.d) - zoom) * 0.35));
         mao.pinca = null; parado = Date.now(); return;
       }
       mao.zoomIni = null;
       const m = info[0];
-      // Cursor suave (a borda da câmera fica fora do alcance da mão, então a área útil é ampliada).
-      const alvoX = Math.max(0, Math.min(1, (m.x - 0.15) / 0.7)) * W, alvoY = Math.max(0, Math.min(1, (m.y - 0.12) / 0.7)) * H;
-      mao.cur = mao.cur ? { x: mao.cur.x + (alvoX - mao.cur.x) * 0.45, y: mao.cur.y + (alvoY - mao.cur.y) * 0.45 } : { x: alvoX, y: alvoY };
-      cursorMao.style.transform = `translate(${mao.cur.x - 14}px, ${mao.cur.y - 14}px)`;
+      // Pinça com histerese (fecha < 0,30, abre > 0,45) e confirmação em 2 quadros: não pisca entre pinça e solta.
+      const quer = mao.estado ? m.razao < 0.45 : m.razao < 0.30;
+      if (quer !== mao.estado) { if (++mao.votos >= 2) { mao.estado = quer; mao.votos = 0; } } else mao.votos = 0;
+      // Cursor: área útil da câmera ampliada (a borda fica fora do alcance da mão) e filtro One Euro.
+      const cx = mao.fx.f(Math.max(0, Math.min(1, (m.x - 0.15) / 0.7)) * W, t), cy = mao.fy.f(Math.max(0, Math.min(1, (m.y - 0.12) / 0.7)) * H, t);
+      mao.cur = { x: cx, y: cy };
+      cursorMao.style.transform = `translate3d(${cx - 14}px, ${cy - 14}px, 0)`;
       cursorMao.classList.remove("oculto");
-      cursorMao.classList.toggle("pinca", m.pinca);
-      if (m.pinca) {
-        if (!mao.pinca) mao.pinca = { t: Date.now(), x: m.mx, y: m.my, lx: m.mx, ly: m.my, moveu: false };
+      cursorMao.classList.toggle("pinca", mao.estado);
+      const pxp = mao.px.f(m.mx * W, t), pyp = mao.py.f(m.my * H, t);
+      if (mao.estado) {
+        if (!mao.pinca) mao.pinca = { t: Date.now(), x: pxp, y: pyp, lx: pxp, ly: pyp, moveu: false, alvo: regiaoNoPonto(cx, cy).id };
         else {
-          const dx = m.mx - mao.pinca.lx, dy = m.my - mao.pinca.ly;
-          if (Math.hypot(m.mx - mao.pinca.x, m.my - mao.pinca.y) > 0.03) mao.pinca.moveu = true;
-          if (mao.pinca.moveu) { ay += dx * 5; ax = Math.max(-1.45, Math.min(1.45, ax + dy * 4)); vel = { y: dx * 5, x: dy * 4 }; alvo = null; }
-          mao.pinca.lx = m.mx; mao.pinca.ly = m.my; parado = Date.now();
+          const dx = pxp - mao.pinca.lx, dy = pyp - mao.pinca.ly;
+          if (Math.hypot(pxp - mao.pinca.x, pyp - mao.pinca.y) > 22) mao.pinca.moveu = true;
+          if (mao.pinca.moveu && Math.hypot(dx, dy) > 0.4) { ay += dx * 0.009; ax = Math.max(-1.45, Math.min(1.45, ax + dy * 0.007)); vel = { y: dx * 0.009 * 0.6, x: dy * 0.007 * 0.6 }; alvo = null; }
+          mao.pinca.lx = pxp; mao.pinca.ly = pyp; parado = Date.now();
         }
         dica.classList.add("oculto");
         return;
       }
       if (mao.pinca) {
         const p0 = mao.pinca; mao.pinca = null;
-        if (!p0.moveu && Date.now() - p0.t < 450) { const r = regiaoNoPonto(mao.cur.x, mao.cur.y); if (r.id) { vel = { y: 0, x: 0 }; abrirRegiao(r.id); } }
+        if (!p0.moveu && Date.now() - p0.t < 550) { const id = p0.alvo || regiaoNoPonto(cx, cy).id; if (id) { vel = { y: 0, x: 0 }; abrirRegiao(id); } }
         return;
       }
-      const r = regiaoNoPonto(mao.cur.x, mao.cur.y);
-      foco = r.id;
-      if (r.id) { const reg = porId[r.id]; dica.replaceChildren(h("strong", { text: reg.nome }), h("span", { text: reg.area }), reg.porque ? h("em", { text: reg.porque }) : null); dica.style.left = Math.min(mao.cur.x + 18, palco.clientWidth - 250) + "px"; dica.style.top = (mao.cur.y + 18) + "px"; dica.classList.remove("oculto"); }
+      // A parte sob o cursor só troca depois de 3 quadros seguidos (a dica não fica piscando).
+      const r = regiaoNoPonto(cx, cy);
+      if (r.id !== mao.candidato) { mao.candidato = r.id; mao.candN = 1; } else mao.candN++;
+      if (mao.candN >= 3 && foco !== mao.candidato) foco = mao.candidato;
+      if (foco) { const reg = porId[foco]; dica.replaceChildren(h("strong", { text: reg.nome }), h("span", { text: reg.area }), reg.porque ? h("em", { text: reg.porque }) : null); dica.classList.remove("oculto"); }
       else dica.classList.add("oculto");
+      dica.style.left = Math.min(cx + 18, palco.clientWidth - 250) + "px"; dica.style.top = (cy + 18) + "px";
     }
 
     async function abrirRegiao(id) {
@@ -2031,6 +2074,41 @@
         montarPedidos(itens),
         itens.filter(x => x.tipo === "REFLEXAO").length ? h("ul", { class: "lista-saude" }, itens.filter(x => x.tipo === "REFLEXAO").slice(0, 10).map(x => h("li", {}, h("span", {}, h("strong", { text: `${new Date(x.criado_ms).toLocaleDateString(LOCALE)}${x.motivo ? " · " + x.motivo : ""}` }), h("span", { class: "sub", text: x.texto }))))) : h("p", { class: "sub", text: "Ainda sem reflexões. A primeira acontece hoje às 23 h." })));
     }
+  }
+  // Modo espera: a DENIA fica aberta na TV, no computador ou no tablet e assume na hora a conversa que vier de outro aparelho.
+  async function paginaEspera(el, _p, vivo) {
+    el.appendChild(cabeca("Modo espera", "Deixe a DENIA aberta neste aparelho (TV, computador ou tablet). Quando você disser \"passa pra TV\" (ou \"pro computador\") em outro aparelho, ela aparece aqui na hora e continua a conversa — falando, se era por voz."));
+    let trava = null;
+    const tipo = h("select", { class: "entrada", style: "max-width:220px" }, ["tv", "computador", "tablet", "celular"].map(t => h("option", { value: t }, { tv: "TV", computador: "Computador", tablet: "Tablet", celular: "Celular" }[t])));
+    tipo.value = tipoAparelho();
+    tipo.addEventListener("change", () => { try { localStorage.setItem("denia_tipo_aparelho", tipo.value); } catch { /* sem armazenamento */ } });
+    const relogio = h("div", { class: "espera-relogio" });
+    const tela = h("div", { class: "espera-tela oculto" }, h("div", { class: "espera-orbe" }), relogio,
+      h("p", { class: "espera-texto", text: "A DENIA está esperando. Em outro aparelho, diga: \"passa pra TV\"." }),
+      h("button", { type: "button", class: "espera-sair", onclick: () => desligar() }, "Sair do modo espera"));
+    const tic = () => { relogio.textContent = new Date().toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" }); };
+    async function ligar() {
+      try { localStorage.setItem("denia_tipo_aparelho", tipo.value); } catch { /* sem armazenamento */ }
+      document.body.classList.add("modo-espera"); tela.classList.remove("oculto"); tic();
+      try { trava = await navigator.wakeLock?.request("screen"); } catch { trava = null; }
+      document.documentElement.requestFullscreen?.().catch(() => {});
+      vigiarContinuar(); verificarContinuar();
+    }
+    function desligar() {
+      document.body.classList.remove("modo-espera"); tela.classList.add("oculto");
+      try { trava && trava.release(); } catch { /* já liberada */ } trava = null;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      vigiarContinuar();
+    }
+    const timer = setInterval(() => { if (!vivo()) { clearInterval(timer); desligar(); return; } tic(); }, 15000);
+    document.addEventListener("visibilitychange", async () => { if (vivo() && document.body.classList.contains("modo-espera") && !document.hidden && !trava) { try { trava = await navigator.wakeLock?.request("screen"); } catch { trava = null; } } });
+    el.append(h("section", { class: "cartao vidro formulario" },
+      h("label", { class: "campo" }, h("span", { text: "Este aparelho é" }), tipo),
+      h("p", { class: "sub", text: "Toque uma vez em \"Ativar\" para o navegador deixar a DENIA falar sozinha neste aparelho. A tela fica acesa enquanto o modo espera estiver ligado." }),
+      h("div", { class: "acoes" }, botao("Ativar modo espera", ligar, "btn-primario"))),
+      h("section", { class: "cartao vidro", style: "margin-top:12px" }, h("h3", { style: "margin:0 0 6px", text: "Com a Alexa" }),
+        h("p", { class: "sub", text: "No app Alexa, crie uma Rotina: quando você disser \"Alexa, chama a DENIA\", ela liga a TV e abre o navegador em denia-ai.com/app#/espera. Funciona com Fire TV ou TV com Alexa." })),
+      tela);
   }
   // Mente da DENIA: o método que ela segue, o que sabe, o que pode e não pode, e como está indo rumo a atender sozinha.
   async function paginaMente(el, _p, vivo) {
@@ -11430,39 +11508,73 @@ Botão só com texto = resposta.` })),
       svgDe('<svg viewBox="0 0 24 24"><rect x="2" y="4" width="13" height="10" rx="1.5"/><path d="M6 18h5"/><rect x="17" y="8" width="5" height="12" rx="1.2"/></svg>'));
     $("assistente-fechar").before(passar);
     verificarContinuar();
+    vigiarContinuar();
     document.addEventListener("visibilitychange", () => { if (!document.hidden) verificarContinuar(); });
   }
   // Passar a conversa para outro aparelho: guarda as últimas mensagens e avisa os outros aparelhos da pessoa.
+  // Aparelho com a DENIA aberta (computador, TV ou tablet em "modo espera", celular com o app aberto) assume na hora,
+  // sozinho, e continua falando se a conversa era por voz. Com o app fechado, chega a notificação.
   const idAparelho = (() => { try { let v = localStorage.getItem("denia_aparelho"); if (!v) { v = Math.random().toString(36).slice(2, 12); localStorage.setItem("denia_aparelho", v); } return v; } catch { return "sem-id"; } })();
-  async function passarConversa(para) {
+  function tipoAparelho() {
+    try { const v = localStorage.getItem("denia_tipo_aparelho"); if (v) return v; } catch { /* sem armazenamento */ }
+    const ua = navigator.userAgent || "";
+    if (/SmartTV|SMART-TV|Tizen|Web0S|WebOS|NetCast|HbbTV|AFT[A-Z]|BRAVIA|Android TV|GoogleTV|CrKey|Viera|AppleTV/i.test(ua)) return "tv";
+    if (/iPad|Tablet/i.test(ua) || (/Android/i.test(ua) && !/Mobi/i.test(ua))) return "tablet";
+    if (/Mobi|iPhone|Android/i.test(ua)) return "celular";
+    return "computador";
+  }
+  const NOME_APARELHO = { celular: "celular", computador: "computador", tv: "TV", tablet: "tablet" };
+  const paraTipo = t => /celular|telefone/i.test(t) ? "celular" : /computador|notebook|pc/i.test(t) ? "computador" : /tv|televis/i.test(t) ? "tv" : /tablet/i.test(t) ? "tablet" : "";
+  async function passarConversa(para, op) {
+    const voz = Boolean((op && op.voz) || aoVivo.ativo || assistente.continua);
+    const tipo = paraTipo(para || "");
     try {
-      const r = await api("/api/continuar", { metodo: "POST", corpo: { mensagens: assistente.msgs.filter(m => m.papel === "usuario" || m.papel === "denia").slice(-20), org_id: estado.org ? estado.org.id : null, aparelho: idAparelho, para } });
-      const txt = r.aparelhos ? `Pronto! Mandei para ${para ? "o " + para : "os seus outros aparelhos"}. Toque na notificação para continuar de onde paramos.` : "Guardei a conversa. Abra a DENIA no outro aparelho (celular, computador ou TV) e toque em \"Continuar aqui\". Dica: ative as notificações nesse aparelho para ela chegar sozinha.";
+      const r = await api("/api/continuar", { metodo: "POST", corpo: { mensagens: assistente.msgs.filter(m => (m.papel === "usuario" && !(String(m.texto).length < 90 && RE_PASSAR.test(m.texto))) || m.papel === "denia").slice(-20), org_id: estado.org ? estado.org.id : null, aparelho: idAparelho, para: tipo, voz } });
+      const nome = tipo === "tv" ? "a TV" : tipo ? "o " + NOME_APARELHO[tipo] : "o outro aparelho";
+      const txt = `Passando para ${nome}… Se a DENIA estiver aberta lá, ela continua sozinha agora${voz ? " e já fala com você" : ""}.${r.aparelhos ? " Se estiver fechada, toque na notificação." : " Se estiver fechada, abra a DENIA lá (ou ative as notificações nesse aparelho)."}`;
       mostrarMsg("denia", txt);
+      if (aoVivo.ativo || aoVivo.conectando || assistente.continua) setTimeout(pararAoVivo, 300);
       return txt;
     } catch (e) { mostrarErro(e); return ""; }
   }
-  let continuarVisto = 0;
+  const RE_PASSAR = /\b(passa|passar|manda|mandar|leva|levar|continua|continuar|transfere|transferir|joga|jogar)\b.{0,25}\b(celular|telefone|computador|notebook|pc|tv|televis[aã]o|tablet|outro aparelho)\b/i;
+  let continuarVisto = 0, continuarTimer = null;
+  function tocarSinal() {
+    try { const ac = new (window.AudioContext || window.webkitAudioContext)(); [660, 880].forEach((f, k) => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0.0001, ac.currentTime + k * 0.14); g.gain.exponentialRampToValueAtTime(0.18, ac.currentTime + k * 0.14 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + k * 0.14 + 0.25); o.connect(g).connect(ac.destination); o.start(ac.currentTime + k * 0.14); o.stop(ac.currentTime + k * 0.14 + 0.3); }); } catch { /* sem som */ }
+  }
+  async function assumirConversa(c, pedidoVoz) {
+    try { await api("/api/continuar?pegar=1"); } catch { /* segue mesmo assim */ }
+    if (c.org_id && estado.org && estado.org.id !== c.org_id && (estado.eu.organizacoes || []).some(o => o.id === c.org_id)) { escolherEmpresa(String(c.org_id)); navegar(); }
+    assistente.msgs = (c.mensagens || []).slice();
+    ["assistente-msgs", "voz-msgs"].forEach(id => { const caixa = $(id); if (caixa) caixa.replaceChildren(); });
+    assistente.msgs.forEach(m => mostrarMsg(m.papel, m.texto));
+    if (assistente.abrirPainel) assistente.abrirPainel(true);
+    estadoAssistente("Continuando a conversa de outro aparelho");
+    tocarSinal();
+    if (c.voz || pedidoVoz) {
+      // O navegador só deixa ligar a voz sozinho se a pessoa já tocou nesta tela (modo espera ou uso anterior).
+      if (navigator.userActivation ? navigator.userActivation.hasBeenActive : false) alternarAoVivo();
+      else {
+        const b = botao("🎙️ Continuar falando", async () => { faixa.remove(); alternarAoVivo(); }, "btn-primario");
+        const faixa = h("div", { class: "aviso aviso-ok aviso-continuar aviso-grande", role: "status" }, h("span", { text: "Toque para continuar falando com a DENIA." }), b);
+        $("avisos").appendChild(faixa); setTimeout(() => faixa.remove(), 60000);
+      }
+    }
+  }
   async function verificarContinuar(forcar) {
     let r;
     try { r = await api("/api/continuar"); } catch { return; }
     const c = r && r.conversa;
     if (!c || (!forcar && c.aparelho === idAparelho) || c.ms === continuarVisto) return;
-    continuarVisto = c.ms;
-    const pegar = async () => {
-      try { await api("/api/continuar?pegar=1"); } catch { /* segue mesmo assim */ }
-      if (c.org_id && estado.org && estado.org.id !== c.org_id && (estado.eu.organizacoes || []).some(o => o.id === c.org_id)) { escolherEmpresa(String(c.org_id)); navegar(); }
-      assistente.msgs = (c.mensagens || []).slice();
-      ["assistente-msgs", "voz-msgs"].forEach(id => { const caixa = $(id); if (caixa) caixa.replaceChildren(); });
-      assistente.msgs.forEach(m => mostrarMsg(m.papel, m.texto));
-      if (assistente.abrirPainel) assistente.abrirPainel(true);
-      estadoAssistente("Continuando a conversa de outro aparelho");
-    };
-    if (new URLSearchParams(location.search).get("continuar") === "1") { history.replaceState(null, "", location.pathname + location.hash); return pegar(); }
-    const faixa = h("div", { class: "aviso aviso-ok aviso-continuar", role: "status" }, h("span", { text: "Você tem uma conversa com a DENIA de outro aparelho." }),
-      botao("Continuar aqui", async () => { faixa.remove(); await pegar(); }, "btn-primario btn-pequeno"), botao("Agora não", () => faixa.remove(), "btn-secundario btn-pequeno"));
-    $("avisos").appendChild(faixa);
-    setTimeout(() => faixa.remove(), 90000);
+    const daUrl = new URLSearchParams(location.search).get("continuar") === "1";
+    const meu = !c.para || c.para === tipoAparelho();
+    if (daUrl) { continuarVisto = c.ms; const vozUrl = new URLSearchParams(location.search).get("voz") === "1"; history.replaceState(null, "", location.pathname + location.hash); return assumirConversa(c, vozUrl); }
+    // Aberta e visível no aparelho certo: assume na hora, sem perguntar.
+    if (meu && document.visibilityState === "visible") { continuarVisto = c.ms; return assumirConversa(c); }
+  }
+  function vigiarContinuar() {
+    clearInterval(continuarTimer);
+    continuarTimer = setInterval(() => { if (document.visibilityState === "visible") verificarContinuar(); }, document.body.classList.contains("modo-espera") ? 2000 : 3500);
   }
   function mostrarMsg(papel, texto, extra) {
     ["assistente-msgs", "voz-msgs"].forEach(id => {
@@ -11489,12 +11601,10 @@ Botão só com texto = resposta.` })),
   async function perguntar(texto, origemVoz) {
     if (!estado.org) return;
     // "Passa pro celular", "continua no computador", "manda pra TV": passa a conversa sem precisar da IA.
-    const mPassar = String(texto).match(/\b(passa|passar|manda|mandar|leva|levar|continua|continuar|transfere|transferir)\b.{0,25}\b(celular|telefone|computador|notebook|pc|tv|televis[aã]o|tablet|outro aparelho)\b/i);
+    const mPassar = String(texto).match(RE_PASSAR);
     if (mPassar && String(texto).length < 90) {
       assistente.msgs.push({ papel: "usuario", texto }); mostrarMsg("usuario", texto);
-      const alvo = mPassar[2].toLowerCase().replace("televisão", "TV").replace("televisao", "TV").replace(/^tv$/, "TV").replace("outro aparelho", "");
-      const resp = await passarConversa(alvo);
-      if (resp) { assistente.msgs.push({ papel: "denia", texto: resp }); if (querVoz() || origemVoz) falar(resp); }
+      await passarConversa(mPassar[2], { voz: Boolean(origemVoz) });
       return;
     }
     if (aoVivo.ativo) { falarAoVivo(texto); return; }
@@ -11707,7 +11817,10 @@ Botão só com texto = resposta.` })),
     if (t === "output_audio_buffer.stopped" || t === "response.done") { if (!piloto.ativo) estadoAssistente(aoVivo.ativo ? "Ao vivo — pode falar" : ""); if (t === "output_audio_buffer.stopped") return; }
     if (t === "conversation.item.input_audio_transcription.completed" && ev.transcript && ev.transcript.trim()) {
       const texto = ev.transcript.trim();
-      assistente.msgs.push({ papel: "usuario", texto }); mostrarMsg("usuario", texto); return;
+      assistente.msgs.push({ papel: "usuario", texto }); mostrarMsg("usuario", texto);
+      const mp = texto.length < 90 && texto.match(RE_PASSAR);
+      if (mp) { enviarAoVivo({ type: "response.cancel" }); passarConversa(mp[2], { voz: true }); }
+      return;
     }
     if ((t === "response.output_audio_transcript.done" || t === "response.audio_transcript.done") && ev.transcript) {
       assistente.msgs.push({ papel: "denia", texto: ev.transcript }); mostrarMsg("denia", ev.transcript); return;
