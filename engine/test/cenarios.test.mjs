@@ -1268,6 +1268,10 @@ test("Equipe pelo Telegram: responde o aviso 'a equipe decide' e a DENIA consult
   // Cliente pede algo sem profissional certo: aviso "a equipe decide".
   a.llmCliente = () => decisao({ resposta: "Vou verificar com a equipe.", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "lavagem de fachada", problema: "lavar a fachada de vidro do prédio, 3 andares", bairro: "Tijuca", nome: "Ana" }, categoria_confianca: "BAIXA" });
   await a.cliente(CLI, "Preciso lavar a fachada de vidro do prédio, 3 andares, Tijuca", { nome: "Ana" });
+  // Antes de chamar a equipe, ela mesma pergunta ao cliente o que falta.
+  assert.match(a.ultimoPara(CLI), /me conta um pouco mais do serviço/);
+  assert.ok(!a.telegramMsgs.some(t => /a equipe decide/.test(t.texto)), "não chama a equipe antes de perguntar ao cliente");
+  await a.cliente(CLI, "É a fachada toda de vidro, por fora, precisa de rapel");
   const aviso = a.telegramMsgs.find(t => /a equipe decide/.test(t.texto));
   assert.ok(aviso, a.telegram.join("\n---\n"));
   assert.match(aviso.texto, /Responda esta mensagem para me dizer o que fazer/);

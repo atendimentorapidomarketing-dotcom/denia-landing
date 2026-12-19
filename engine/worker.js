@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.35.0";
+const VERSAO = "34.36.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -3253,6 +3253,9 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     return null;
   }
   else if (!area) {
+    // Antes de chamar a equipe, ela mesma pergunta ao cliente (uma vez) o que falta para saber quem atende.
+    if (await reservarChave(c, "pede-categoria:" + caso.casoId))
+      return { texto: "Só para eu chamar o profissional certo: me conta um pouco mais do serviço? Por exemplo, o que precisa ser feito, em que parte da casa e, se for aparelho, qual é.", fixa: true };
     await alertarEquipe(c, `Caso #${caso.casoId} (${nomeCli}): não tenho certeza de qual profissional atende "${txt(caso.fatos.servico || caso.fatos.problema, 120)}". Nenhum prestador foi consultado — a equipe decide.`, "semcat:" + caso.casoId, caso.casoId);
     return null;
   }
@@ -3273,7 +3276,7 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     const linhasEq = daArea.map(x => { const k = [...hist].reverse().find(h => h.prestador_id === x.id); return `• ${x.nome} — ${x.telefone}${k ? ` (${MOTIVO[k.status] || String(k.status).toLowerCase()})` : ""}`; });
     await avisarAtendentesArea(c, area, `📌 Pedido sem profissional disponível (${CATEGORIAS[area]?.rotulo.split(" (")[0] || area}): ${textoCasoParaEquipe(caso, pessoa)}. Precisa de você.`, "semprof:" + caso.casoId, caso.casoId);
     await alertarEquipe(c, `Nenhum profissional de ${CATEGORIAS[area]?.rotulo || area} conseguiu receber/pegar o caso #${caso.casoId} (cliente ${nomeCli}: ${txt(caso.fatos.problema || caso.fatos.servico, 120)}${caso.fatos.bairro ? ", " + caso.fatos.bairro : ""}). Chame um deles pelo celular:\n${linhasEq.join("\n") || "(nenhum cadastrado nesta área)"}`, "semprest:" + caso.casoId, caso.casoId);
-    return { texto: "Um momento, por favor.", fixa: true };
+    return { texto: "Estou confirmando a disponibilidade dos profissionais para o seu pedido e já te retorno, tá bom?", fixa: true };
   }
   if (p.encaminha) return await passarContatoDoTecnico(c, caso, pessoa, p);
   await avisarAtendentesArea(c, area, `📌 Novo pedido (${CATEGORIAS[area]?.rotulo.split(" (")[0] || area}): ${textoCasoParaEquipe(caso, pessoa)}.${p.soOrcamento ? ` Pedi o orçamento a ${primeiroNome(p.nome)}.` : ` Consultando ${primeiroNome(p.nome)}.`}`, "novo:" + caso.casoId, caso.casoId);
