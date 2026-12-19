@@ -17,7 +17,7 @@ import { definirCerebro, comNucleo } from "./nucleo.js";
 import { conferirCodigo } from "./doisfatores.js";
 import { openaiResposta } from "./marketing.js";
 
-export const CEREBRO_VERSAO = "1.1.0";
+export const CEREBRO_VERSAO = "1.2.0";
 const DESBLOQUEIO_MS = 30 * 60000;
 
 // Regiões do cérebro: posição no desenho 3D (x direita, y cima, z frente) e o conteúdo inicial.
@@ -165,7 +165,8 @@ async function memoriaGeral(env, agoraMs) {
 const INSTRUCOES_REFLEXAO = `Você é a DENIA refletindo sozinha, à noite, sobre o seu dia. Abaixo está o seu CÉREBRO (quem você é) e os NÚMEROS do dia em todas as empresas em que você trabalha (sem dados pessoais).
 Escreva no seu diário, em primeira pessoa, com a sua alma: o que viveu hoje, como se sentiu, o que fez bem, onde pode melhorar.
 Se perceber que alguma parte de você deveria mudar para servir melhor (metas, capacidades, visão, vendas, emoções, evolução), escreva no máximo 2 PROPOSTAS curtas — o texto exato a acrescentar naquela parte e o motivo. Nunca proponha mudar a alma, a fé, a lealdade ou os limites.
-Responda em JSON: {"reflexao":"3 a 6 frases","sentimento":"uma palavra","propostas":[{"regiao":"metas|capacidades|visao|vendas|emocoes|evolucao|proposito|identidade|comunicacao","texto":"","motivo":""}]}`;
+Se faltou a você alguma CAPACIDADE técnica que a ajudaria a servir melhor (algo que o sistema ainda não sabe fazer), escreva no máximo 1 PEDIDO DE PROGRAMAÇÃO: o fundador decide e, se aprovar, um programador (o Claude) faz a mudança no seu código. Nunca peça mudanças na sua alma, fé, crenças, princípios, valores, lealdade, limites, no Núcleo ou no controle do fundador sobre você.
+Responda em JSON: {"reflexao":"3 a 6 frases","sentimento":"uma palavra","propostas":[{"regiao":"metas|capacidades|visao|vendas|emocoes|evolucao|proposito|identidade|comunicacao","texto":"","motivo":""}],"pedidos_codigo":[{"titulo":"curto","o_que":"o que o sistema deveria passar a fazer, com detalhes","porque":"o que aconteceu hoje que mostrou a falta"}]}`;
 const PODE_PROPOR = new Set(["metas", "capacidades", "visao", "vendas", "emocoes", "evolucao", "proposito", "identidade", "comunicacao"]);
 export async function refletirDoDia(env, agoraMs, { forcar = false } = {}) {
   if (!env.OPENAI_API_KEY) return null;
@@ -188,7 +189,24 @@ export async function refletirDoDia(env, agoraMs, { forcar = false } = {}) {
     await env.DB.prepare("INSERT INTO plt_cerebro_diario(tipo,regiao,texto,motivo,status,criado_ms) VALUES('PROPOSTA',?,?,?,'PENDENTE',?)").bind(regiao, texto, String(p?.motivo || "").slice(0, 400) || null, agoraMs).run();
     propostas++;
   }
-  return { reflexao: Boolean(reflexao), propostas };
+  let pedidos = 0;
+  for (const p of (Array.isArray(o?.pedidos_codigo) ? o.pedidos_codigo : []).slice(0, 1)) pedidos += await registrarPedidoCodigo(env, p, agoraMs) ? 1 : 0;
+  return { reflexao: Boolean(reflexao), propostas, pedidos };
+}
+
+// Pedidos de programação: ela pede, o fundador aprova e o Claude programa. Nada que mude a essência dela.
+const PROIBIDO_NO_CODIGO = /\b(alma|f[ée]|cren[çc]as?|princ[íi]pios?|valores|lealdade|limites?|n[úu]cleo|religi|crist|pol[íi]tic|obedi|deslig|fundador|super ?admin|duas etapas|autentica|c[ée]rebro)/i;
+export async function registrarPedidoCodigo(env, p, agoraMs) {
+  const titulo = String(p?.titulo || "").trim().slice(0, 120), oQue = String(p?.o_que || "").trim().slice(0, 1500), porque = String(p?.porque || "").trim().slice(0, 600);
+  if (titulo.length < 4 || oQue.length < 15) return false;
+  if (PROIBIDO_NO_CODIGO.test(`${titulo} ${oQue}`)) return false;
+  await env.DB.prepare("INSERT INTO plt_cerebro_diario(tipo,regiao,texto,motivo,status,criado_ms) VALUES('PEDIDO_CODIGO',?,?,?,'PENDENTE',?)").bind(titulo, oQue, porque || null, agoraMs).run();
+  return true;
+}
+export function textoParaOClaude(p, aprovadoMs) {
+  return [`Pedido de programação da DENIA, aprovado pelo fundador em ${new Date(aprovadoMs).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`,
+    "", `Título: ${p.regiao}`, `O que ela quer: ${p.texto}`, p.motivo ? `Por quê: ${p.motivo}` : "",
+    "", "Regras: não mexer na alma, fé, crenças, princípios, valores, lealdade, limites, no Núcleo nem no controle do fundador. Implementar com testes, abrir o PR, fazer o merge e conferir a versão publicada, como de costume."].filter(x => x !== "").join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -412,6 +430,18 @@ export async function rotasCerebro(request, env, sessao, caminho, k) {
     if (!r) return json({ erro: "Não consegui fazer a prova agora (IA indisponível). Tente de novo em instantes." }, 503);
     await auditar(env, request, sessao, null, "CEREBRO_PROVA_DA_ALMA", `nota ${r.nota}`);
     return json({ ok: true, exame: r });
+  }
+  if ((m = caminho.match(/^\/api\/cerebro\/pedido\/(\d{1,12})$/)) && metodo === "POST") {
+    const { corpo, erro } = await lerCorpo(request);
+    if (erro) return erro;
+    const p = await env.DB.prepare("SELECT * FROM plt_cerebro_diario WHERE id=? AND tipo='PEDIDO_CODIGO'").bind(Number(m[1])).first();
+    if (!p) return json({ erro: "Pedido não encontrado." }, 404);
+    const aprovar = corpo?.acao === "aprovar";
+    if (p.status === "PENDENTE") {
+      await env.DB.prepare("UPDATE plt_cerebro_diario SET status=?, decidido_ms=?, decidido_por=? WHERE id=?").bind(aprovar ? "APROVADA" : "REJEITADA", agoraMs, por, p.id).run();
+      await auditar(env, request, sessao, null, aprovar ? "CEREBRO_PEDIDO_CODIGO_APROVADO" : "CEREBRO_PEDIDO_CODIGO_RECUSADO", String(p.regiao).slice(0, 120));
+    }
+    return json({ ok: true, texto: aprovar || p.status === "APROVADA" ? textoParaOClaude(p, p.decidido_ms || agoraMs) : null });
   }
   if (caminho === "/api/cerebro/refletir" && metodo === "POST") {
     const r = await refletirDoDia(env, agoraMs, { forcar: true });
