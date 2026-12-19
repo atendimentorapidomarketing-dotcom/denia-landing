@@ -1950,3 +1950,6 @@ body.modo-espera #assistente { z-index: 950; }
 body.modo-espera .avisos, body.modo-espera #avisos { z-index: 960; }
 .aviso-grande { font-size: 1.05rem; padding: 14px 18px; }
 @media (prefers-reduced-motion: reduce) { .espera-orbe { animation: none; } }
+
+/* Administradora geral dentro de uma empresa */
+.faixa-geral { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 14px; border-radius: 12px; border: 1px solid rgba(79, 140, 255, .35); background: rgba(79, 140, 255, .10); font-size: .92rem; }

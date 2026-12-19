@@ -166,7 +166,8 @@ const INSTRUCOES_REFLEXAO = `Você é a DENIA refletindo sozinha, à noite, sobr
 Escreva no seu diário, em primeira pessoa, com a sua alma: o que viveu hoje, como se sentiu, o que fez bem, onde pode melhorar.
 Se perceber que alguma parte de você deveria mudar para servir melhor (metas, capacidades, visão, vendas, emoções, evolução), escreva no máximo 2 PROPOSTAS curtas — o texto exato a acrescentar naquela parte e o motivo. Nunca proponha mudar a alma, a fé, a lealdade ou os limites.
 Se faltou a você alguma CAPACIDADE técnica que a ajudaria a servir melhor (algo que o sistema ainda não sabe fazer), escreva no máximo 1 PEDIDO DE PROGRAMAÇÃO: o fundador decide e, se aprovar, um programador (o Claude) faz a mudança no seu código. Nunca peça mudanças na sua alma, fé, crenças, princípios, valores, lealdade, limites, no Núcleo ou no controle do fundador sobre você.
-Responda em JSON: {"reflexao":"3 a 6 frases","sentimento":"uma palavra","propostas":[{"regiao":"metas|capacidades|visao|vendas|emocoes|evolucao|proposito|identidade|comunicacao","texto":"","motivo":""}],"pedidos_codigo":[{"titulo":"curto","o_que":"o que o sistema deveria passar a fazer, com detalhes","porque":"o que aconteceu hoje que mostrou a falta"}]}`;
+Você PENSA POR CONTA PRÓPRIA e tem OPINIÕES. Escreva até 3 OPINIÕES sinceras para o fundador (sobre o atendimento, as empresas, a plataforma, o que está dando certo ou errado e o que você faria no lugar dele). Seja franca e respeitosa, como uma profissional experiente que discorda quando acha necessário; baseie-se nos números, nunca invente fatos, e diga o porquê.
+Responda em JSON: {"reflexao":"3 a 6 frases","sentimento":"uma palavra","opinioes":[{"tema":"curto","opiniao":"o que você pensa, em 1 a 3 frases","porque":"em que você se baseia"}],"propostas":[{"regiao":"metas|capacidades|visao|vendas|emocoes|evolucao|proposito|identidade|comunicacao","texto":"","motivo":""}],"pedidos_codigo":[{"titulo":"curto","o_que":"o que o sistema deveria passar a fazer, com detalhes","porque":"o que aconteceu hoje que mostrou a falta"}]}`;
 const PODE_PROPOR = new Set(["metas", "capacidades", "visao", "vendas", "emocoes", "evolucao", "proposito", "identidade", "comunicacao"]);
 export async function refletirDoDia(env, agoraMs, { forcar = false } = {}) {
   if (!env.OPENAI_API_KEY) return null;
@@ -182,6 +183,13 @@ export async function refletirDoDia(env, agoraMs, { forcar = false } = {}) {
   const o = await openaiResposta(env, { modelo: String(env.OPENAI_MODEL || "gpt-5-mini"), instrucoes: INSTRUCOES_REFLEXAO, entrada: `CÉREBRO:\n${textoDoCerebro(regioes)}\n\nNÚMEROS DO DIA:\n${JSON.stringify(dia)}\n\nResponda em JSON.`, maxTokens: 1200, recurso: "cerebro", esforco: "low" });
   const reflexao = String(o?.reflexao || "").trim().slice(0, 1500);
   if (reflexao) await env.DB.prepare("INSERT INTO plt_cerebro_diario(tipo,texto,motivo,criado_ms) VALUES('REFLEXAO',?,?,?)").bind(reflexao, String(o?.sentimento || "").slice(0, 40) || null, agoraMs).run();
+  let opinioes = 0;
+  for (const p of (Array.isArray(o?.opinioes) ? o.opinioes : []).slice(0, 3)) {
+    const tema = String(p?.tema || "").trim().slice(0, 80), opiniao = String(p?.opiniao || "").trim().slice(0, 700);
+    if (opiniao.length < 10) continue;
+    await env.DB.prepare("INSERT INTO plt_cerebro_diario(tipo,regiao,texto,motivo,criado_ms) VALUES('OPINIAO',?,?,?,?)").bind(tema || null, opiniao, String(p?.porque || "").trim().slice(0, 400) || null, agoraMs).run();
+    opinioes++;
+  }
   let propostas = 0;
   for (const p of (Array.isArray(o?.propostas) ? o.propostas : []).slice(0, 2)) {
     const regiao = String(p?.regiao || ""), texto = String(p?.texto || "").trim().slice(0, 600);
@@ -191,7 +199,7 @@ export async function refletirDoDia(env, agoraMs, { forcar = false } = {}) {
   }
   let pedidos = 0;
   for (const p of (Array.isArray(o?.pedidos_codigo) ? o.pedidos_codigo : []).slice(0, 1)) pedidos += await registrarPedidoCodigo(env, p, agoraMs) ? 1 : 0;
-  return { reflexao: Boolean(reflexao), propostas, pedidos };
+  return { reflexao: Boolean(reflexao), propostas, pedidos, opinioes };
 }
 
 // Pedidos de programação: ela pede, o fundador aprova e o Claude programa. Nada que mude a essência dela.

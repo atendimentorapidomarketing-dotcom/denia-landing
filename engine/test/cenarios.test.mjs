@@ -2641,3 +2641,47 @@ test("Prova da alma: o motor entrega a amostra das respostas da DENIA sem telefo
   assert.ok(!JSON.stringify(r).includes(CLI), "sem telefone na amostra");
   assert.equal((await a.http("/platform/soul-sample")).status, 401);
 });
+
+test("Cliente incomodado: a DENIA percebe, avisa a IA para ser breve, registra o raciocínio e não manda mais nada por iniciativa própria", async () => {
+  const QEZIA = "5521998652205";
+  const a = await criarAmbiente();
+  a.llmCliente = () => decisao({ resposta: "Certo!", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "marcenaria", problema: "armário sob medida", bairro: "Tijuca" } });
+  await a.cliente(CLI, "Quero um armário sob medida na Tijuca", { nome: "Paula" });
+  a.llmPrestador = () => prest({ tipo: "COMENTARIO" });
+  await a.cliente(QEZIA, "Vou ver aqui minha agenda e te falo");
+  let entrada = "";
+  a.llmCliente = (e) => { entrada = e; return decisao({ raciocinio: "Ela está impaciente; não insistir e deixar a porta aberta.", resposta: "Tudo bem, Paula! Qualquer coisa é só me chamar." }); };
+  a.avancar(15 * 60000);
+  await a.cliente(CLI, "Já falei, depois eu vejo isso");
+  assert.match(entrada, /CLIENTE DEMONSTROU INCÔMODO/, "a IA sabe que incomodou");
+  assert.ok(a.DB.q("SELECT 1 FROM d30_meta WHERE chave LIKE 'incomodo:%'").length, "fica marcado");
+  assert.ok(a.DB.q("SELECT 1 FROM d30_eventos WHERE tipo='DENIA_PENSOU'").length, "o raciocínio fica registrado");
+  const n = a.para(CLI).length;
+  a.avancar(21 * 3600000);
+  await a.cron();
+  assert.match(a.ultimoPara(QEZIA), /esperando a sua resposta/, "o profissional continua sendo cobrado");
+  assert.equal(a.para(CLI).length, n, "a cliente incomodada não recebe 'sigo acompanhando'");
+});
+
+test("Valor em aberto ('a partir de', 'depende'): não passa ao cliente; pede o valor fechado ao profissional", async () => {
+  const a = await criarAmbiente();
+  await iniciarConsultaChaveiro(a);
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 20000, valor_e_final: "SIM", disponibilidade: "hoje às 18h" });
+  await a.cliente(CHAVEIRO, "A partir de 200, depende da fechadura. Hoje às 18h");
+  assert.doesNotMatch(a.ultimoPara(CLI), /R\$ 200/, "valor incerto não vai ao cliente");
+  assert.match(a.ultimoPara(CHAVEIRO), /valor fechado/);
+  a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 25000, valor_e_final: "SIM" });
+  await a.cliente(CHAVEIRO, "Fechado 250, valor final");
+  assert.match(a.ultimoPara(CLI), /R\$ 250,00/, "com o valor fechado, passa ao cliente");
+});
+
+test("Atendimento finalizado: mensagem por iniciativa da DENIA é segurada (só o pós-venda pode)", async () => {
+  const a = await criarAmbiente();
+  await iniciarConsultaChaveiro(a);
+  const caso = a.DB.q("SELECT caso_id FROM d30_casos")[0].caso_id;
+  a.DB.db.prepare("UPDATE d30_casos SET etapa='CONCLUIDO' WHERE caso_id=?").run(caso);
+  a.avancar(3 * 3600000);
+  const n = a.para(CLI).length;
+  await a.cron();
+  assert.equal(a.para(CLI).length, n, "nada é mandado ao cliente de um atendimento concluído");
+});

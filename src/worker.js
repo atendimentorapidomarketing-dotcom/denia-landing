@@ -47,7 +47,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.92.0";
+const VERSAO = "3.93.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -446,6 +446,24 @@ async function registrarFalha(env, chaves) {
 // Login
 // ---------------------------------------------------------------------------
 
+// O administrador geral mudou (outro e-mail em PLATFORM_ADMIN_EMAIL): o login antigo deixa de ser administrador geral e
+// vira uma conta comum, dona só da primeira empresa (a Central), sem ver as outras. Sessões abertas dele caem.
+// Ele não tem senha própria: entra pelo "Esqueci minha senha" e cria a dele.
+async function rebaixarAdminsAntigos(env, request, novo) {
+  const antigos = (await env.DB.prepare("SELECT id, email FROM plt_usuarios WHERE super_admin=1 AND origem='ENV' AND id<>?").bind(novo.id).all().catch(() => null))?.results || [];
+  if (!antigos.length) return;
+  const primeira = Number((await env.DB.prepare("SELECT MIN(id) id FROM plt_organizacoes").first())?.id || 0);
+  for (const a of antigos) {
+    const st = [
+      env.DB.prepare("UPDATE plt_usuarios SET super_admin=0, origem='EX_ADMIN', sessao_versao=sessao_versao+1 WHERE id=?").bind(a.id),
+      env.DB.prepare("DELETE FROM plt_membros WHERE usuario_id=? AND org_id<>?").bind(a.id, primeira)
+    ];
+    if (primeira) st.push(env.DB.prepare("INSERT OR REPLACE INTO plt_membros(org_id,usuario_id,papel,criado_ms) VALUES(?,?,'OWNER',?)").bind(primeira, a.id, agora(env)));
+    await env.DB.batch(st);
+    await auditar(env, request, { usuario: novo }, primeira || null, "ADMIN_GERAL_TROCADO", `${a.email} deixou de ser administrador geral e ficou só com a primeira empresa`).catch(() => {});
+  }
+}
+
 async function entrar(request, env) {
   if (!postLegitimo(request)) return json({ erro: "Requisição não autorizada." }, 403);
   const { corpo, erro } = await lerCorpo(request, 4000);
@@ -462,9 +480,10 @@ async function entrar(request, env) {
       if (!usuario) {
         usuario = await env.DB.prepare("INSERT INTO plt_usuarios(email,nome,super_admin,ativo,origem,criado_ms) VALUES(?,?,1,1,'ENV',?) RETURNING *").bind(email, "Administrador", agora(env)).first();
       } else if (!usuario.super_admin || !usuario.ativo) {
-        await env.DB.prepare("UPDATE plt_usuarios SET super_admin=1, ativo=1, trocar_senha=0 WHERE id=?").bind(usuario.id).run();
-        usuario = { ...usuario, super_admin: 1, ativo: 1, trocar_senha: 0 };
+        await env.DB.prepare("UPDATE plt_usuarios SET super_admin=1, ativo=1, trocar_senha=0, origem='ENV' WHERE id=?").bind(usuario.id).run();
+        usuario = { ...usuario, super_admin: 1, ativo: 1, trocar_senha: 0, origem: "ENV" };
       }
+      await rebaixarAdminsAntigos(env, request, usuario);
     }
   } else if (emailValido(email)) {
     const u = await env.DB.prepare("SELECT * FROM plt_usuarios WHERE email=?").bind(email).first();
@@ -1660,6 +1679,29 @@ async function api(request, env, caminho, ctx) {
   if (u.trocar_senha) return json({ erro: "Troque a senha temporária para continuar.", codigo: "TROCAR_SENHA" }, 403);
 
   let m;
+  // Visão geral da administradora geral: todas as empresas lado a lado (sem entrar em nenhuma).
+  if (caminho === "/api/admin/visao-geral" && metodo === "GET") {
+    if (!u.super_admin) return json({ erro: "Só a administradora geral vê todas as empresas." }, 403);
+    const t = agora(env), d7 = t - 7 * 86400000, d30 = new Date(t - 30 * 86400000).toISOString().slice(0, 10);
+    const orgs = (await env.DB.prepare("SELECT id, nome, segmento, status, plano, plano_status, criado_ms FROM plt_organizacoes ORDER BY id").all())?.results || [];
+    const empresas = [];
+    for (const o of orgs) {
+      const [membros, zap, msgs, uso, ult] = await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) n FROM plt_membros WHERE org_id=?").bind(o.id).first().catch(() => null),
+        env.DB.prepare("SELECT 1 ok FROM plt_zap_contas WHERE org_id=? AND phone_number_id IS NOT NULL").bind(o.id).first().catch(() => null),
+        env.DB.prepare("SELECT SUM(CASE WHEN direcao='E' THEN 1 ELSE 0 END) e, SUM(CASE WHEN direcao='S' AND origem='IA' THEN 1 ELSE 0 END) ia, COUNT(DISTINCT telefone) pessoas FROM plt_zap_msgs WHERE org_id=? AND criado_ms>?").bind(o.id, d7).first().catch(() => null),
+        env.DB.prepare("SELECT SUM(custo_usd) c FROM plt_uso_dia WHERE org_id=? AND dia>=?").bind(o.id, d30).first().catch(() => null),
+        env.DB.prepare("SELECT MAX(criado_ms) m FROM plt_auditoria WHERE org_id=?").bind(o.id).first().catch(() => null)
+      ]);
+      const ia = await conexaoDa(env, o.id).catch(() => null);
+      empresas.push({ id: o.id, nome: o.nome, segmento: o.segmento || "", status: o.status, plano: o.plano || "", plano_status: o.plano_status || "",
+        equipe: Number(membros?.n || 0), whatsapp: Boolean(zap), ia_atendimento: Boolean(ia),
+        mensagens_7d: Number(msgs?.e || 0), respostas_ia_7d: Number(msgs?.ia || 0), clientes_7d: Number(msgs?.pessoas || 0),
+        custo_ia_30d_usd: Math.round(Number(uso?.c || 0) * 100) / 100, ultima_atividade_ms: ult?.m || null });
+    }
+    const soma = k => empresas.reduce((a, e) => a + (Number(e[k]) || 0), 0);
+    return json({ empresas, totais: { empresas: empresas.length, ativas: empresas.filter(e => e.status === "ATIVA").length, mensagens_7d: soma("mensagens_7d"), respostas_ia_7d: soma("respostas_ia_7d"), clientes_7d: soma("clientes_7d"), custo_ia_30d_usd: Math.round(soma("custo_ia_30d_usd") * 100) / 100 } });
+  }
   if (caminho === "/api/admin/contatos" && metodo === "GET") {
     if (!u.super_admin) return json({ erro: "Sem permissão." }, 403);
     const r = await env.DB.prepare("SELECT * FROM plt_contatos ORDER BY id DESC LIMIT 300").all();

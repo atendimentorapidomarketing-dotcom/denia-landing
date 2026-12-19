@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.36.0";
+const VERSAO = "34.37.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2006,6 +2006,7 @@ async function alertarEquipe(c, texto, chave, casoId = null) {
 async function proativaLiberada(c, tel) {
   const t = digitos(tel), vs = variantesTel(t);
   if (await naoQuerContato(c, t)) return { ok: false, motivo: "o cliente pediu para não receber mensagens" };
+  if (await incomodadoRecente(c, t)) return { ok: false, motivo: "o cliente demonstrou incômodo recentemente" };
   const max = Math.max(1, Number(c.env.PROATIVAS_MAX) || 2);
   const ultEntrada = Number((await c.db.prepare(`SELECT MAX(recebido_ms) m FROM d30_fila WHERE telefone IN (${vs.map(() => "?").join(",")})`).bind(...vs).first().catch(() => null))?.m || 0);
   let m = null;
@@ -2014,6 +2015,23 @@ async function proativaLiberada(c, tel) {
   if (m.n >= max) return { ok: false, motivo: `já foram ${m.n} mensagens sem resposta` };
   if (c.agora() - Number(m.ultimo || 0) < 10 * 60000) return { ok: false, motivo: "outra mensagem nossa há menos de 10 min" };
   return { ok: true, m, chave: "proativas:" + t };
+}
+// Cliente incomodado ("já falei", "toda hora", "já resolvi", "chato"...): fica marcado 30 dias. Nesse tempo a DENIA
+// não manda nada por iniciativa própria e, quando ele escreve, responde curto, sem insistir.
+const INCOMODO_MS = 30 * 86400000;
+function demonstrouIncomodo(texto) {
+  const s = norm(texto).replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!s) return false;
+  return /\b(ja (te )?(falei|disse|expliquei|respondi|mandei|avisei)|quantas vezes|toda hora|o tempo todo|toda vez|de novo isso|que chat[oa]|chat[oa] (isso|demais|viu)|insistente|que insistencia|para de insistir|me deixa em paz|nao enche|ja (resolvi|contratei|consegui|fechei com outr|achei outr)|nao preciso mais|nao (tenho|estou com) interesse|sem interesse|nao quero mais (nada|o servico|orcamento)|depois eu (vejo|te chamo|falo|aviso|retorno)|quando eu (precisar|quiser) eu (chamo|aviso|falo)|ja chega|que saco|aff+|af+ )\b/.test(s + " ");
+}
+async function marcarIncomodo(c, tel, trecho) {
+  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind("incomodo:" + digitos(tel), JSON.stringify({ ms: c.agora(), trecho: txt(trecho, 160) })).run().catch(() => { });
+}
+async function incomodadoRecente(c, tel) {
+  const vs = variantesTel(digitos(tel));
+  const rows = (await c.db.prepare(`SELECT valor FROM d30_meta WHERE chave IN (${vs.map(() => "?").join(",")})`).bind(...vs.map(v => "incomodo:" + v)).all().catch(() => null))?.results || [];
+  for (const r of rows) { try { const m = JSON.parse(r.valor); if (c.agora() - Number(m.ms || 0) < INCOMODO_MS) return m; } catch { } }
+  return null;
 }
 async function naoQuerContato(c, tel) {
   const vs = variantesTel(digitos(tel));
@@ -2037,13 +2055,19 @@ async function marcarNaoContatar(c, tel, quem) {
   for (const { caso_id } of casos) await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind("fechar:" + caso_id, JSON.stringify({ desde: c.agora(), n: 3, ultimo: c.agora(), optout: true })).run().catch(() => { });
 }
 
-async function enviarAoCliente(c, { tel, pessoaId, casoId, texto, chave, origem = "IA", proativa = false }) {
+async function enviarAoCliente(c, { tel, pessoaId, casoId, texto, chave, origem = "IA", proativa = false, posVenda = false }) {
   const t = (await humanizarCasos(c, String(texto || ""))).trim();
   if (!t) return { ok: false, vazio: true };
   if (await estaPausado(c, tel)) return { ok: false, pausado: true };
   let lib = null;
   if (proativa) {
     lib = await proativaLiberada(c, tel);
+    // Atendimento finalizado (concluído ou cancelado): ninguém chama o cliente de novo por iniciativa própria.
+    // A única exceção é a pergunta de pós-venda ("ficou tudo certo?"), uma vez.
+    if (lib.ok && casoId && !posVenda) {
+      const et = (await c.db.prepare("SELECT etapa FROM d30_casos WHERE caso_id=?").bind(casoId).first().catch(() => null))?.etapa;
+      if (ETAPAS_ENCERRADAS.has(String(et || ""))) lib = { ok: false, motivo: "o atendimento já foi finalizado" };
+    }
     if (!lib.ok) { await evento(c, casoId, "PROATIVA_SEGURADA", `Não enviada: ${lib.motivo} — "${txt(t, 120)}"`).catch(() => { }); return { ok: false, segurada: true, erro: lib.motivo }; }
   }
   if (chave && !(await reservarChave(c, "cli:" + chave))) return { ok: true, duplicado: true };
@@ -2570,6 +2594,9 @@ PENSE COMO UMA PESSOA EXPERIENTE DA EQUIPE QUE ACABOU DE RECEBER A MENSAGEM: ant
 
 ANTES DE RESPONDER, LEIA TUDO: a MEMÓRIA COMPLETA DO CLIENTE, o PERFIL, a FICHA, os OUTROS CASOS e o HISTÓRICO inteiro. Cliente que já falou com a empresa NUNCA é tratado como novo: cumprimente pelo nome só na primeira mensagem do dia (depois, sem nome), lembre do que já foi feito ("da última vez trocamos o disjuntor, certo?"), use o endereço que ele já passou (confirme em vez de perguntar de novo) e continue de onde a conversa parou. Se houve problema ou reclamação antes, tenha ainda mais cuidado.
 BREVIDADE E JEITO HUMANO: escreva como as atendentes escrevem no WhatsApp (veja COMO A EQUIPE FALA): 1 a 2 frases curtas, no máximo 1 pergunta por mensagem, sem repetir o que o cliente acabou de dizer, sem listas, sem formalidade de robô ("Prezado", "Informamos que"). Se der para resolver em uma frase, use uma frase.
+PENSE ANTES DO PRÓXIMO PASSO: antes de escrever a resposta, preencha "raciocinio" (o cliente NÃO vê; até 3 frases curtas): o que o cliente quer de verdade, em que ponto o atendimento está, se há risco de você estar incomodando, e qual é o próximo passo certo. A resposta tem que seguir esse raciocínio.
+EDUCAÇÃO E SENSIBILIDADE: nunca seja seca, irônica, impaciente nem rude, mesmo se o cliente for. Perceba quando está incomodando: respostas curtas e secas, "já falei", "depois eu vejo", "já resolvi", demora longa, irritação. Nesses casos peça desculpas só se fizer sentido, seja breve, não insista, não repita perguntas já respondidas e deixe a porta aberta ("qualquer coisa é só me chamar"). Atendimento finalizado não se reabre por iniciativa sua.
+VALOR SÓ COM CERTEZA: só informe valor ao cliente se ele estiver em VALORES AUTORIZADOS. Nunca invente, estime, arredonde nem passe faixa ("entre X e Y", "a partir de", "mais ou menos"). Sem valor certo, diga que vai confirmar com o profissional.
 NÚMEROS DE CASO são internos: nunca escreva "caso 210", "#210" ou qualquer número de caso para o cliente; fale do serviço ("a instalação do chuveiro", "o conserto da geladeira").
 
 SEU PAPEL: você interpreta as mensagens e redige a resposta. Você NÃO executa ações. O sistema decide e executa (consultar profissional, enviar orçamento, agendar) com base nos fatos que você extrai. Portanto:
@@ -2614,7 +2641,7 @@ CALENDÁRIO: para QUALQUER data (reunião ou serviço), confira no CALENDÁRIO o
 COMO O SISTEMA AGE: quando o serviço está claro e o cliente quer orçamento, visita ou atendimento, o sistema consulta sozinho o profissional da categoria e avisa o cliente. Para isso basta preencher os fatos, quer_orcamento_ou_atendimento=true e pronto_para_profissional=true. Não é preciso bairro nem endereço para consultar.
 
 Responda SOMENTE com um objeto JSON neste formato:
-{"resposta":"","intencao":"CONVERSA","novo_pedido":false,"quer_orcamento_ou_atendimento":false,"pronto_para_profissional":false,"fatos":{"servico":"","categoria":"","problema":"","marca":"","modelo":"","bairro":"","cidade":"","endereco":"","preferencia_horario":"","nome":""},"categoria_confianca":"BAIXA","resposta_para_profissional":"","descricao_anexos":"","comprovante_pagamento":false,"precisa_humano":false,"motivo_humano":"","resumo_caso":"","caso_anterior":0,"reuniao":{"acao":"","quando":"","assunto":""}}
+{"raciocinio":"","resposta":"","intencao":"CONVERSA","novo_pedido":false,"quer_orcamento_ou_atendimento":false,"pronto_para_profissional":false,"fatos":{"servico":"","categoria":"","problema":"","marca":"","modelo":"","bairro":"","cidade":"","endereco":"","preferencia_horario":"","nome":""},"categoria_confianca":"BAIXA","resposta_para_profissional":"","descricao_anexos":"","comprovante_pagamento":false,"precisa_humano":false,"motivo_humano":"","resumo_caso":"","caso_anterior":0,"reuniao":{"acao":"","quando":"","assunto":""}}
 
 intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTRO_HORARIO | PEDE_ALTERACAO | PERGUNTA_PARA_PROFISSIONAL | PEDE_CANCELAMENTO | PERGUNTA_STATUS | AGRADECIMENTO | FALAR_COM_HUMANO | RETORNO_SERVICO (com caso_anterior).
 - ACEITA_PROPOSTA/RECUSA_PROPOSTA/PEDE_OUTRO_HORARIO: só quando o cliente responde à proposta enviada (etapa AGUARDANDO_CLIENTE).
@@ -2628,7 +2655,7 @@ intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTR
 - descricao_anexos: descrição objetiva das imagens/documentos anexados (leia textos visíveis). Se for comprovante de pagamento, comprovante_pagamento=true (isso não confirma o pagamento).
 - resumo_caso: 1 ou 2 frases atualizadas sobre o caso ativo.`;
 
-function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", exemplos = "", pago = "", ficha = "", memoria = "", reunioes = "", calendario = "" }) {
+function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", exemplos = "", pago = "", ficha = "", memoria = "", reunioes = "", calendario = "", incomodo = "" }) {
   // Ordem pensada para o cache da OpenAI: o que é igual para todos os clientes vem primeiro (treinamento,
   // categorias, jeito da equipe) e é cobrado a 10%; o que muda por cliente vem depois.
   return `TREINAMENTO DA EMPRESA (siga sempre):
@@ -2679,7 +2706,7 @@ ${recentes.map(k => `#${k.casoId} (${k.etapa}${k.fatos?.retorno_aberto ? ", RETO
 HISTÓRICO (mais antigo primeiro):
 ${hist}
 
-MENSAGENS NOVAS DO CLIENTE:
+${incomodo ? `CLIENTE DEMONSTROU INCÔMODO: ${incomodo}. Seja breve e gentil, não insista, não ofereça nada que ele não pediu e não faça perguntas desnecessárias.\n` : ""}MENSAGENS NOVAS DO CLIENTE:
 ${novas}
 ${temAnexos ? "\n(Há anexos de imagem/documento nesta mensagem; descreva-os em descricao_anexos.)" : ""}
 
@@ -2715,6 +2742,12 @@ Campos:
 // FLUXO DO CLIENTE
 // ============================================================================
 
+// Valor dito sem certeza: "a partir de", "uns 300", "em média", "aproximadamente", "depende", "entre 300 e 400", "até 500".
+function valorEmAberto(texto) {
+  const s = norm(texto);
+  return /\b(a partir de|apartir de|partindo de|mais ou menos|aproximad\w*|em media|media de|cerca de|por volta de|em torno de|na faixa de|faixa de|no maximo|no minimo|depende|dependendo|vai depender|so vendo|so olhando|estimad\w*|estimativa|chute|na base de)\b|\b(uns|umas|entre|ate|de) (r\$ ?)?\d+([.,]\d+)? (a|e|ate) (r\$ ?)?\d|\b(uns|umas|entre|ate) (r\$ ?)?\d|~|\+\/-|\+-/.test(s);
+}
+
 function normalizarDecisaoCliente(o) {
   const intencoes = ["CONVERSA", "NOVO_PEDIDO", "ACEITA_PROPOSTA", "RECUSA_PROPOSTA", "PEDE_OUTRO_HORARIO", "PEDE_ALTERACAO", "PERGUNTA_PARA_PROFISSIONAL", "PEDE_CANCELAMENTO", "PERGUNTA_STATUS", "AGRADECIMENTO", "FALAR_COM_HUMANO", "RETORNO_SERVICO"];
   const f = o?.fatos && typeof o.fatos === "object" ? o.fatos : {};
@@ -2727,7 +2760,7 @@ function normalizarDecisaoCliente(o) {
     novo_pedido: o?.novo_pedido === true, quer: o?.quer_orcamento_ou_atendimento === true, pronto: o?.pronto_para_profissional === true,
     resposta_para_profissional: txt(o?.resposta_para_profissional, 600), descricao_anexos: txt(o?.descricao_anexos, 1500),
     comprovante: o?.comprovante_pagamento === true, precisa_humano: o?.precisa_humano === true, motivo_humano: txt(o?.motivo_humano, 300),
-    resumo: txt(o?.resumo_caso, 600), caso_anterior: Number(o?.caso_anterior) || 0,
+    resumo: txt(o?.resumo_caso, 600), caso_anterior: Number(o?.caso_anterior) || 0, raciocinio: txt(o?.raciocinio, 400),
     reuniao: o?.reuniao && typeof o.reuniao === "object" && ["marcar", "remarcar", "cancelar"].includes(String(o.reuniao.acao || "").toLowerCase())
       ? { acao: String(o.reuniao.acao).toLowerCase(), quando: txt(o.reuniao.quando, 40), assunto: txt(o.reuniao.assunto, 200) } : null
   };
@@ -2821,7 +2854,7 @@ async function posVendaClientes(c) {
     const dentroJanela = desdeUltima >= 0 && desdeUltima < 23 * 3600000;
     let r;
     if (await naoQuerContato(c, tel)) { await marcar("PULADO"); continue; }
-    if (dentroJanela) r = await enviarAoCliente(c, { tel, pessoaId: pessoa?.id, casoId: caso.casoId, proativa: true, texto: `Oi${nome ? ", " + nome : ""}! Passando para saber se ficou tudo certo com ${/^(o|a|os|as) /.test(servico) ? servico : "o serviço de " + servico}. Se algo não estiver bem, é só me contar por aqui. 😊`, chave: "posvenda:" + caso.casoId });
+    if (dentroJanela) r = await enviarAoCliente(c, { tel, pessoaId: pessoa?.id, casoId: caso.casoId, proativa: true, posVenda: true, texto: `Oi${nome ? ", " + nome : ""}! Passando para saber se ficou tudo certo com ${/^(o|a|os|as) /.test(servico) ? servico : "o serviço de " + servico}. Se algo não estiver bem, é só me contar por aqui. 😊`, chave: "posvenda:" + caso.casoId });
     else if (modelo) {
       r = await c.saida.template(tel, modelo, [nome || "tudo bem", servico], { papel: "cliente" });
       if (r.ok) await registrarMensagem(c, { pessoaId: pessoa?.id, casoId: caso.casoId, wamid: r.id, direcao: "SAIDA", origem: "IA", conteudo: `[Pós-venda] Pergunta se ficou tudo certo com ${servico}.` });
@@ -2909,6 +2942,13 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
     }
     return;
   }
+  // Incômodo: marca (30 dias sem mensagens por iniciativa nossa) e avisa a IA para ser breve e não insistir.
+  const textoNovo = msgs.map(m => m.conteudo).join(" ");
+  if (demonstrouIncomodo(textoNovo)) {
+    await marcarIncomodo(c, tel, textoNovo);
+    await evento(c, caso?.casoId || null, "CLIENTE_INCOMODADO", txt(textoNovo, 200)).catch(() => { });
+  }
+  const incomodo = await incomodadoRecente(c, tel);
   if (await tratarPosVenda(c, { tel, pessoa, msgs, recentes, caso, chaveLote })) return;
 
   // 30 últimas mensagens bastam: o que é mais antigo já está resumido na MEMÓRIA COMPLETA do cliente.
@@ -2947,9 +2987,10 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
 
   let d;
   try {
-    const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, montarEntradaCliente({ agora: c.agora(), treinamento, caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()) }), anexos);
+    const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, montarEntradaCliente({ agora: c.agora(), treinamento, caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" }), anexos);
     d = normalizarDecisaoCliente(bruto);
     capturarRespostaCurta(d, msgs, hist);
+    if (d.raciocinio) await evento(c, caso?.casoId || null, "DENIA_PENSOU", d.raciocinio).catch(() => { });
   } catch (e) {
     console.error("OpenAI cliente:", e?.message);
     await enviarAoCliente(c, { tel, pessoaId: pessoa.id, casoId: caso?.casoId, texto: "Um momento, por favor.", chave: chaveLote });
@@ -3850,6 +3891,17 @@ async function tratarRespostaPrestador(c, { caso, consulta, d, textoTodo, chaveL
     }
     await atualizarConsulta(c, consulta.id, { status: "AGUARDANDO_COMPOSICAO", valor_prestador: null, disponibilidade: disp || consulta.disponibilidade });
     await responder(`Para eu passar ao cliente sem erro: qual é o valor TOTAL do serviço (${candidatos.map(moeda).join(" ou ")}…)? E ele é o valor final para o cliente ou só a sua parte?`, "multivalor");
+    return;
+  }
+
+  // Valor em aberto ("a partir de 300", "uns 400", "depende", "entre..."): não passa ao cliente sem um valor fechado.
+  if (valor > 0 && ["ACEITA", "CONFIRMA_AGENDAMENTO"].includes(tipo) && caso.etapa !== "AGUARDANDO_CONFIRMACAO_PRESTADOR" && valorEmAberto(textoTodo)) {
+    if (!(await reservarChave(c, "valor-aberto:" + consulta.id))) {
+      await alertarEquipe(c, `${consulta.prestador_nome} (caso #${caso.casoId}) ainda não deu um valor fechado: "${txt(textoTodo, 250)}". Nada foi passado ao cliente — confirme manualmente.`, "valor-aberto:" + chaveLote, caso.casoId);
+      return;
+    }
+    await atualizarConsulta(c, consulta.id, { status: "AGUARDANDO_COMPOSICAO", valor_prestador: null, disponibilidade: disp || consulta.disponibilidade });
+    await responder(`Para eu passar ao cliente com certeza: qual é o valor fechado do serviço? E ele é o valor final para o cliente ou só a sua parte?`, "valor-aberto");
     return;
   }
 
@@ -4834,6 +4886,7 @@ async function pendenciasDoDia(c) {
     if (sobram(c) < 20) return;
     const caso = await carregarCasoPorId(c, caso_id);
     const cli = caso?.clienteId ? await c.db.prepare("SELECT * FROM pessoas WHERE id=?").bind(caso.clienteId).first().catch(() => null) : null;
+    if (!caso || ETAPAS_ENCERRADAS.has(caso.etapa)) continue; // finalizado: não chama mais
     if (!cli?.telefone || await estaPausado(c, cli.telefone)) continue;
     const vs = variantesTel(cli.telefone), inV = vs.map(() => "?").join(",");
     const ent = Number((await c.db.prepare(`SELECT MAX(recebido_ms) m FROM d30_fila WHERE telefone IN (${inV})`).bind(...vs).first().catch(() => null))?.m || 0);
