@@ -1429,12 +1429,14 @@
       const padrao = h("input", { class: "entrada", type: "number", min: "0", max: "500", step: "1", value: m.padrao });
       const minimo = h("input", { class: "entrada", type: "number", min: "0", step: "5", value: m.minimo_reais || "" , placeholder: "0" });
       const arred = h("input", { type: "checkbox", checked: m.arredondar !== false });
+      const praticado = m.praticado || {};
       const porArea = cats.map(k => [k.id, h("input", { class: "entrada", type: "number", min: "0", max: "500", step: "1", value: m.areas?.[k.id] ?? "", placeholder: `padrão (${m.padrao}%)` })]);
+      const usarPraticado = Object.keys(praticado).length ? botao("Usar o que as atendentes praticam", () => { for (const [id, inp] of porArea) if (praticado[id]) inp.value = praticado[id].pct; }, "btn-secundario btn-pequeno") : null;
       const ok = await modal({ titulo: "Margem da central", conteudo: [
         h("p", { class: "sub", text: "Quanto a central soma ao valor que o profissional passa. O profissional nunca vê o valor do cliente: a DENIA segura qualquer mensagem que mostraria esse valor a ele." }),
         campo("Margem padrão (%)", padrao), campo("Ganho mínimo por serviço (R$)", minimo, "Ex.: 50 — mesmo em serviço barato, a central ganha pelo menos isso."),
         h("label", { class: "fin-check" }, arred, " Arredondar como uma atendente (R$ 387 → R$ 390; nada de R$ 580,50)"),
-        h("h4", { style: "margin:12px 0 4px", text: "Por área (vazio = padrão)" }), ...porArea.map(([id, inp]) => campo(nomeArea(id) + " (%)", inp))], confirmar: "Salvar" });
+        h("h4", { style: "margin:12px 0 4px", text: "Por área (vazio = padrão)" }), usarPraticado, ...porArea.map(([id, inp]) => campo(nomeArea(id) + " (%)", inp, praticado[id] ? `As atendentes praticam cerca de ${praticado[id].pct}% (${praticado[id].n} serviços).` : undefined))], confirmar: "Salvar" });
       if (!ok) return;
       try { await eng("margins", { metodo: "POST", corpo: { padrao: padrao.value, minimo_reais: minimo.value || 0, arredondar: arred.checked, areas: Object.fromEntries(porArea.map(([id, inp]) => [id, inp.value])) } }); aviso("Margens salvas. Valem nos próximos orçamentos.", "ok"); }
       catch (e) { aviso(e.message, "erro"); }
@@ -1600,7 +1602,41 @@
       ultimo && (ultimo.erros || []).length ? h("details", {}, h("summary", { text: `Erros que ela encontrou no último dia (${ultimo.erros.length})` }),
         h("ul", { class: "lista-saude" }, ultimo.erros.map(e => h("li", {}, h("span", {}, h("strong", { text: e.erro }), h("span", { class: "sub", text: "Como deveria ser: " + e.correcao })))))) : null,
       licoes.length ? h("details", { open: true }, h("summary", { text: `Lições que ela segue (${licoes.length})` }), h("ol", { class: "passos" }, licoes.map(l => h("li", { text: l })))) : null,
-      blocoCaderno(st.caderno)));
+      blocoCaderno(st.caderno)), blocoAtendentes(st, caixa));
+  }
+  // Aprender com as atendentes: o que ela tirou das conversas das atendentes e das correções da equipe.
+  function blocoAtendentes(st, caixa) {
+    const rel = (st.relatorios || []).filter(r => r.tipo === "APRENDIZADO_ATENDENTES");
+    const u = rel[0];
+    const nomeArea = a => ({ MARCENARIA: "Marcenaria", ASSISTENCIA_TECNICA: "Assistência técnica", ELETRODOMESTICO: "Eletrodomésticos", REFORMA: "Reforma", ELETRICA: "Elétrica", CHAVEIRO: "Chaveiro", ESTOFADOR: "Estofador", HIGIENIZACAO: "Higienização", PEQUENOS_REPAROS: "Pequenos reparos", BALCAO: "Balcão" })[a] || a;
+    const listaEx = h("div", {});
+    const carregarExemplos = async () => {
+      trocar(listaEx, carregando());
+      let d; try { d = await eng("examples", { fresco: true }); } catch (e) { trocar(listaEx, h("p", { class: "nota", text: e.message })); return; }
+      if (!(d.exemplos || []).length) { trocar(listaEx, h("p", { class: "sub", text: "Ainda nenhum exemplo. Eles aparecem depois do primeiro estudo da noite com conversas das atendentes." })); return; }
+      trocar(listaEx, h("ul", { class: "lista-saude" }, d.exemplos.map(e => h("li", {}, h("span", {},
+        h("strong", { text: `${e.area_rotulo}: ${e.situacao}` }), h("span", { class: "sub", text: `Atendente: ${e.resposta}` }), e.porque ? h("span", { class: "sub", text: `Por quê: ${e.porque}` }) : null,
+        h("span", { class: "sub", text: `Usado ${numero(e.usos || 0)} vez(es)` }),
+        pode("ADMIN") ? botao("Apagar", async (_ev, b) => { b.disabled = true; try { await eng(`examples/${e.id}/delete`, { metodo: "POST", corpo: {} }); aviso("Exemplo apagado. Ela não usa mais.", "ok"); carregarExemplos(); } catch (er) { aviso(er.message, "erro"); b.disabled = false; } }, "btn-secundario btn-pequeno") : null)))));
+    };
+    const detEx = h("details", {}, h("summary", { text: "Exemplos reais que ela consulta antes de responder" }), listaEx);
+    detEx.addEventListener("toggle", () => { if (detEx.open && !listaEx.childElementCount) carregarExemplos(); });
+    const margem = Object.entries(u?.margem || {});
+    return h("section", { class: "cartao vidro", style: "margin-top:12px" },
+      h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Aprendendo com as atendentes" }),
+        pode("ADMIN") ? h("div", { class: "acoes" }, botao("Aprender com as atendentes agora", async (_e, b) => { b.textContent = "Estudando as atendentes…"; try { await eng("study/run", { metodo: "POST", corpo: { tipo: "atendentes" } }); aviso("Pronto. O que ela aprendeu já vale nos próximos atendimentos.", "ok"); await blocoEstudo(caixa); } catch (e) { aviso(e.message, "erro"); b.textContent = "Aprender com as atendentes agora"; } }, "btn-primario btn-pequeno")) : null),
+      h("p", { class: "sub", text: "Toda noite (22 h) ela estuda as conversas em que uma atendente respondeu — inclusive as que ela nem participou — e as correções que a equipe deu no Telegram. Guarda como a atendente resolveu cada situação e por quê, e consulta esses exemplos antes de responder um cliente parecido. Correções viram lições na hora; preço novo vai para você aprovar." }),
+      u ? h("section", { class: "grade grade-3" }, metrica("Conversas de atendentes estudadas", numero(u.conversas || 0), u.dia ? dataCompleta(u.dia) : ""), metrica("Vezes que a atendente assumiu depois dela", numero(u.assumiu || 0), "cada uma vira comparação"), metrica("Exemplos guardados", numero(u.exemplos_total || 0), `+${numero(u.exemplos_novos || 0)} no último estudo`))
+        : h("p", { class: "nota", text: "Ainda não houve estudo das atendentes. Ele roda sozinho às 22 h, ou clique no botão acima." }),
+      u && u.resumo ? h("p", { style: "margin:10px 0 0", text: u.resumo }) : null,
+      u && (u.correcoes || []).length ? h("details", { open: true }, h("summary", { text: `Onde ela foi corrigida e o que aprendeu (${u.correcoes.length})` }),
+        h("ul", { class: "lista-saude" }, u.correcoes.map(x => h("li", {}, h("span", {}, h("strong", { text: x.licao }), x.denia ? h("span", { class: "sub", text: "Ela fez: " + x.denia }) : null, x.atendente ? h("span", { class: "sub", text: "A atendente fez: " + x.atendente }) : null))))) : null,
+      u && (u.riscos || []).length ? h("details", {}, h("summary", { text: `Cuidados legais que ela anotou (${u.riscos.length})` }),
+        h("ul", { class: "lista-saude" }, u.riscos.map(x => h("li", {}, h("span", {}, h("strong", { text: x.cuidado }), x.situacao ? h("span", { class: "sub", text: x.situacao }) : null))))) : null,
+      margem.length ? h("details", {}, h("summary", { text: "Margem que as atendentes praticam de verdade" }),
+        h("ul", { class: "lista-saude" }, margem.map(([a, v]) => h("li", { text: `${nomeArea(a)}: cerca de ${v.pct}% sobre o valor do profissional (${v.n} serviços)` }))),
+        h("p", { class: "sub", text: "Para usar esses números, abra Profissionais → Margem da central." })) : null,
+      detEx);
   }
   // Caderno: o que ela decidiu estudar, o que já estudou e as dúvidas que levou às atendentes.
   function blocoCaderno(k) {
