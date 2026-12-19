@@ -1886,3 +1886,16 @@ body.fundo-travado-cheia { overflow: hidden; }
 body.fundo-travado-cheia .conteudo, .conteudo:has(.fin-tela-cheia) { animation: none !important; transform: none !important; filter: none !important; }
 /* Na tela cheia, a roda do mouse sobre a tabela rola a tela (a lista não segura a rolagem). */
 .fin-tela-cheia .lista-rolavel, .fin-tela-cheia .tabela-rolagem { overscroll-behavior: auto; max-height: none; }
+
+/* Cérebro da DENIA (3D) */
+.cerebro-palco { position: relative; width: 100%; border-radius: 18px; overflow: hidden; background: radial-gradient(ellipse at 50% 45%, #1b2350 0%, #0a0d1f 70%); box-shadow: inset 0 0 80px rgba(80,120,255,.18); }
+.cerebro-canvas { display: block; width: 100%; touch-action: none; cursor: grab; }
+.cerebro-dica { position: absolute; pointer-events: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 10px; background: rgba(10,13,31,.92); color: #fff; border: 1px solid rgba(255,255,255,.18); font-size: .85rem; max-width: 220px; }
+.cerebro-dica strong { font-size: .95rem; }
+.cerebro-dica span { opacity: .7; }
+.cerebro-legenda { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.cerebro-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--borda); background: transparent; color: inherit; border-radius: 999px; padding: 4px 10px; font: inherit; font-size: .85rem; cursor: pointer; }
+.cerebro-chip:hover { border-color: var(--cor); }
+.cerebro-ponto { width: 9px; height: 9px; border-radius: 50%; background: var(--cor); box-shadow: 0 0 8px var(--cor); }
+.cerebro-cofre { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 32px 16px; }
+.cerebro-cadeado { font-size: 2.4rem; }

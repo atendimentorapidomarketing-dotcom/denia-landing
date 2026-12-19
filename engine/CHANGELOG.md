@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.34.0
+- Cérebro da DENIA: uma mente única, a mesma em todas as empresas (alma, identidade, propósito, metas, visão de mundo, capacidades, mente vendedora, emoções, memória, fé, vida pessoal, limites, lealdade e evolução). Só o fundador abre e altera, com super admin + verificação em duas etapas (código novo do autenticador a cada abertura, trava em 30 min).
+- O texto do cérebro entra em toda chamada de IA, da plataforma e dos motores (rota /platform/brain); o Núcleo fixo continua prevalecendo (verdade, LGPD, nunca se passar por humano).
+- Cada mudança fica no histórico (quem, quando, antes/depois) e em auditoria. Partes sagradas (alma, fé, lealdade, limites) pedem confirmação extra.
+- Evolução: toda noite ela escreve uma reflexão do dia e pode propor ajustes (nunca nas partes sagradas); nada muda sem aprovação do fundador.
+- Memória geral: números de todas as empresas (pessoas, ações, mensagens, reuniões ao vivo) só para o fundador; cada empresa continua vendo só os próprios dados.
+
 ## 34.33.0
 - A mente da DENIA: método de atendimento e venda consultiva (acolher, entender com uma pergunta certa, apresentar valor, fechar com próximo passo fácil, confirmar), respostas a objeções ("está caro", "vou pensar", "vou falar com meu marido", "achei mais barato"), sinais de compra, regras anti-estresse, o que ela decide sozinha, o que nunca faz e quando chama a equipe. Entra no atendimento de todo cliente.
 - Ela sabe quanto cada cliente já pagou (serviços confirmados/concluídos e o financeiro) e pode citar esses valores; valor antigo não vira orçamento novo.

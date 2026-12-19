@@ -36,8 +36,8 @@
 //       relatório diário. Nunca inicia conversa nova por conta própria.
 // ============================================================================
 
-import { comNucleo, blindarTextoDaEmpresa } from "../src/nucleo.js";
-const VERSAO = "34.33.0";
+import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
+const VERSAO = "34.34.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -1037,6 +1037,15 @@ async function historicoFinanceiroCliente(c, pessoa) {
     linhas.push(`- ${new Date(Number(r.atualizado_ms)).toISOString().slice(0, 10).split("-").reverse().join("/")}: ${txt(f.servico || f.problema || CATEGORIAS[r.area]?.rotulo.split(" (")[0] || "serviço", 100)} — ${moeda(v)}${r.etapa === "CONCLUIDO" ? " (concluído)" : ""}`);
   }
   return { texto: linhas.join("\n"), valores };
+}
+
+// Cérebro da DENIA: definido só pelo fundador na plataforma, que manda o texto para cá (POST /platform/brain).
+let CACHE_CEREBRO = { em: -1, db: null };
+async function carregarCerebroMotor(c) {
+  if (CACHE_CEREBRO.db === c.env.DB && CACHE_CEREBRO.em >= 0 && c.agora() - CACHE_CEREBRO.em < 60000) return;
+  const v = await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='cerebro'").first().catch(() => null);
+  definirCerebro(v?.valor || "");
+  CACHE_CEREBRO = { em: c.agora(), db: c.env.DB };
 }
 
 // Ficha do cliente no sistema de cadastro (CRM). Contrato: GET CRM_CONSULTA_URL?telefone=55DDDNUMERO
@@ -2247,7 +2256,7 @@ const ehTarefaInterna = instrucoes => PREFIXOS_INTERNOS.some(p => String(instruc
 async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400, modeloForcado = "") {
   const env = c.env;
   // Onde a DENIA fala com alguém, o núcleo (valores, princípios e personalidade) entra no fim e prevalece.
-  if (PERSONAS_COM_NUCLEO.has(instrucoes)) instrucoes = comNucleo(instrucoes);
+  if (PERSONAS_COM_NUCLEO.has(instrucoes)) { await carregarCerebroMotor(c).catch(() => { }); instrucoes = comNucleo(instrucoes); }
   if (!env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY não configurada.");
   // A OpenAI exige a palavra "json" na mensagem quando a resposta é em JSON (senão: HTTP 400).
   if (!/json/i.test(String(entrada))) entrada = String(entrada) + "\n\nResponda em JSON.";
@@ -5424,6 +5433,14 @@ async function platformApi(request, env, caminho, metodo) {
     const r = await conectarTelegramEquipe(c, base, corpo?.forcar === true);
     await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('telegram_equipe',?)").bind(JSON.stringify({ ...r, em: c.agora() })).run().catch(() => { });
     return json({ sucesso: r.ok, ...r, situacao: await situacaoTelegram(c) });
+  }
+  // Cérebro da DENIA vindo da plataforma (só o fundador edita lá). Guarda e passa a usar em toda conversa.
+  if (caminho === "/platform/brain" && metodo === "POST") {
+    const texto = String(corpo?.texto ?? "").slice(0, 60000);
+    await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('cerebro',?)").bind(texto).run();
+    CACHE_CEREBRO = { em: -1, db: null };
+    await evento(c, null, "CEREBRO", `Cérebro atualizado pela plataforma (${texto.length} caracteres)`);
+    return json({ sucesso: true, tamanho: texto.length });
   }
   // A mente da DENIA: método, o que ela sabe e como está indo (autonomia e fechamento nos últimos 7 dias).
   if (caminho === "/platform/mind" && metodo === "GET") {

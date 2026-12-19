@@ -292,6 +292,7 @@
     equipe: { titulo: "Equipe", render: paginaEquipe, minimo: "ADMIN" },
     auditoria: { titulo: "Auditoria", render: paginaAuditoria, minimo: "ADMIN" },
     empresas: { titulo: "Empresas", render: paginaEmpresas, superAdmin: true },
+    cerebro: { titulo: "Cérebro da DENIA", render: paginaCerebro, superAdmin: true },
     conta: { titulo: "Conta e segurança", render: paginaConta },
     guia: { titulo: "Guia de lojas", render: paginaGuia },
     chatbot: { titulo: "Chatbot do WhatsApp", render: paginaChatbot },
@@ -1647,6 +1648,168 @@
       (k.temas || []).length ? h("div", {}, h("h4", { style: "margin:8px 0 4px", text: "Quer estudar" }), h("ul", { class: "lista-saude" }, k.temas.map(t => h("li", {}, h("span", {}, h("strong", { text: t.tema }), t.motivo ? h("span", { class: "sub", text: "Por quê: " + t.motivo }) : null))))) : null,
       (k.estudados || []).length ? h("div", {}, h("h4", { style: "margin:8px 0 4px", text: "Já estudou" }), h("ul", { class: "lista-saude" }, k.estudados.slice(0, 10).map(t => h("li", {}, h("span", { text: `${t.tema} — ${quando(t.em)}${t.regras ? ` (${t.regras} regra${t.regras > 1 ? "s" : ""} para aprovar)` : ""}` }))))) : null,
       (k.duvidas || []).length ? h("div", {}, h("h4", { style: "margin:8px 0 4px", text: "Dúvidas que levou às atendentes" }), h("ul", { class: "lista-saude" }, k.duvidas.slice(0, 10).map(d => h("li", {}, h("span", {}, h("strong", { text: d.pergunta }), h("span", { class: "sub", text: [d.situacao, quando(d.em)].filter(Boolean).join(" · ") })))))) : null);
+  }
+  // ---------------------------------------------------------------------------
+  // Cérebro da DENIA (só o fundador): um cérebro 3D que gira; cada região guarda uma parte de quem ela é.
+  // ---------------------------------------------------------------------------
+  const REGIOES_SAGRADAS = new Set(["alma", "fe", "lealdade", "limites"]);
+  async function paginaCerebro(el, _p, vivo) {
+    el.appendChild(cabeca("Cérebro da DENIA", "A mente única da DENIA, a mesma em todas as empresas. Só você abre e muda. Passe o mouse para ver cada parte e clique para abrir."));
+    const area = h("div", {}, carregando());
+    el.appendChild(area);
+    let d;
+    try { d = await api("/api/cerebro"); }
+    catch (e) {
+      if (!vivo()) return;
+      if (e.dados && e.dados.codigo === "SEM_DUAS_ETAPAS") { trocar(area, h("section", { class: "cartao vidro" }, h("p", { text: e.message }), h("a", { class: "btn btn-primario", href: "#/conta" }, "Ativar duas etapas"))); return; }
+      if (e.dados && e.dados.codigo === "CEREBRO_TRANCADO") {
+        const cod = h("input", { class: "entrada", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", placeholder: "000000", style: "max-width:160px;font-size:1.4rem;letter-spacing:.3em;text-align:center" });
+        const abrir = async () => { try { await api("/api/cerebro/desbloquear", { metodo: "POST", corpo: { codigo: cod.value } }); el.replaceChildren(); paginaCerebro(el, _p, vivo); } catch (er) { aviso(er.message, "erro"); cod.select(); } };
+        cod.addEventListener("keydown", ev => { if (ev.key === "Enter") abrir(); });
+        trocar(area, h("section", { class: "cartao vidro cerebro-cofre" }, h("div", { class: "cerebro-cadeado", text: "🔒" }), h("h3", { style: "margin:0", text: "Cérebro trancado" }),
+          h("p", { class: "sub", text: "Digite o código atual do seu aplicativo autenticador. Ele fica aberto por 30 minutos." }), h("div", { class: "acoes" }, cod, botao("Abrir o cérebro", abrir, "btn-primario"))));
+        setTimeout(() => cod.focus(), 50);
+        return;
+      }
+      falha(area, e); return;
+    }
+    if (!vivo()) return;
+    const regioes = d.regioes || [];
+    const porId = Object.fromEntries(regioes.map(r => [r.id, r]));
+    const palco = h("div", { class: "cerebro-palco" });
+    const tela = h("canvas", { class: "cerebro-canvas", "aria-label": "Cérebro da DENIA em 3D" });
+    const dica = h("div", { class: "cerebro-dica oculto" });
+    const legenda = h("div", { class: "cerebro-legenda" }, regioes.map(r => h("button", { class: "cerebro-chip", type: "button", style: `--cor:${r.cor}`, onclick: () => abrirRegiao(r.id) }, h("span", { class: "cerebro-ponto" }), r.nome)));
+    palco.append(tela, dica);
+    const diario = h("div", {});
+    const ate = new Date(d.ate_ms).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+    area.replaceChildren(
+      h("div", { class: "acoes", style: "margin-bottom:8px" }, h("span", { class: "sub", text: `Aberto até ${ate} · versão ${d.versao}` }),
+        botao("Trancar agora", async () => { await api("/api/cerebro/trancar", { metodo: "POST", corpo: {} }).catch(() => {}); el.replaceChildren(); paginaCerebro(el, _p, vivo); }, "btn-secundario btn-pequeno")),
+      palco, legenda, diario);
+    montarDiario();
+
+    // Nuvem de pontos com forma de cérebro (dois hemisférios com giros, cerebelo e tronco).
+    let semente = 7; const rnd = () => { semente = (semente * 16807) % 2147483647; return semente / 2147483647; };
+    const pts = [];
+    const juntar = (x, y, z) => { let melhor = null, md = 1e9; for (const r of regioes) { const [a, b, c] = r.pos; const dd = (x - a) ** 2 + (y - b) ** 2 + (z - c) ** 2; if (dd < md) { md = dd; melhor = r; } } pts.push({ x, y, z, r: melhor, cor: melhor.cor }); };
+    for (let i = 0; i < 4600; i++) {
+      const lado = i % 2 ? 1 : -1, u = rnd() * 2 - 1, t = rnd() * Math.PI * 2, s = Math.sqrt(1 - u * u);
+      let dx = s * Math.cos(t), dy = u, dz = s * Math.sin(t);
+      const dentro = rnd() < 0.22 ? 0.55 + rnd() * 0.4 : 1;
+      const giro = 1 + 0.07 * Math.sin(dx * 9 + dz * 7) * Math.sin(dy * 8 + dz * 5);
+      if (lado * dx < 0) dx *= 0.35;
+      if (dy < -0.4) dy = -0.4 + (dy + 0.4) * 0.5;
+      juntar(lado * 0.47 + 0.52 * dx * giro * dentro, 0.12 + 0.6 * dy * giro * dentro, 1.0 * dz * giro * dentro);
+    }
+    for (let i = 0; i < 800; i++) {
+      const u = rnd() * 2 - 1, t = rnd() * Math.PI * 2, s = Math.sqrt(1 - u * u), k = 1 + 0.05 * Math.sin(u * 30);
+      juntar(0.55 * s * Math.cos(t) * k, -0.4 + 0.22 * u * k, -0.72 + 0.3 * s * Math.sin(t) * k);
+    }
+    for (let i = 0; i < 160; i++) { const t = rnd() * Math.PI * 2; juntar(0.12 * Math.cos(t), -0.78 + rnd() * 0.45, -0.35 + 0.12 * Math.sin(t)); }
+
+    let ay = 0.6, ax = 0.22, arrastando = null, movido = false, foco = null, ultimo = [];
+    const ctx = tela.getContext("2d");
+    let W = 0, H = 0, dpr = 1;
+    const medir = () => { dpr = Math.min(2, window.devicePixelRatio || 1); W = palco.clientWidth; H = Math.max(320, Math.min(620, Math.round(W * 0.62))); tela.width = W * dpr; tela.height = H * dpr; tela.style.height = H + "px"; };
+    medir();
+    const ro = new ResizeObserver(medir); ro.observe(palco);
+    const quadro = () => {
+      if (!vivo() || !tela.isConnected) { ro.disconnect(); return; }
+      if (!arrastando) ay += 0.0035;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax), esc = Math.min(W * 0.78, H * 1.25) * 0.62, mx = W / 2, my = H / 2 + 10;
+      const proj = [];
+      ctx.globalCompositeOperation = "lighter";
+      for (const p of pts) {
+        const x1 = p.x * cy + p.z * sy, z1 = -p.x * sy + p.z * cy;
+        const y2 = p.y * cx - z1 * sx, z2 = p.y * sx + z1 * cx;
+        const f = 3.2 / (3.2 - z2), px = mx + x1 * esc * f / 1.6, py = my - y2 * esc * f / 1.6;
+        const frente = (z2 + 1.2) / 2.4, aceso = foco && p.r.id === foco;
+        ctx.globalAlpha = Math.max(0.12, Math.min(1, (aceso ? 0.7 : 0.28) + frente * 0.55));
+        ctx.fillStyle = p.cor;
+        const t = (aceso ? 3 : 2) * f;
+        ctx.fillRect(px - t / 2, py - t / 2, t, t);
+        proj.push([px, py, z2, p.r.id]);
+      }
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+      if (foco && porId[foco]) {
+        const [a, b, c] = porId[foco].pos;
+        const x1 = a * cy + c * sy, z1 = -a * sy + c * cy, y2 = b * cx - z1 * sx, z2 = b * sx + z1 * cx, f = 3.2 / (3.2 - z2);
+        const px = mx + x1 * esc * f / 1.6, py = my - y2 * esc * f / 1.6;
+        ctx.strokeStyle = porId[foco].cor; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px, py, 16, 0, Math.PI * 2); ctx.stroke();
+      }
+      ultimo = proj;
+      requestAnimationFrame(quadro);
+    };
+    requestAnimationFrame(quadro);
+    const regiaoEm = (ev) => {
+      const b = tela.getBoundingClientRect(), x = ev.clientX - b.left, y = ev.clientY - b.top;
+      let melhor = null;
+      for (const [px, py, z, id] of ultimo) { const dd = (px - x) ** 2 + (py - y) ** 2; if (dd < 140 && (!melhor || z > melhor.z)) melhor = { z, id }; }
+      return { id: melhor ? melhor.id : null, x, y };
+    };
+    tela.addEventListener("pointerdown", ev => { arrastando = { x: ev.clientX, y: ev.clientY, ay, ax }; movido = false; tela.setPointerCapture(ev.pointerId); });
+    tela.addEventListener("pointermove", ev => {
+      if (arrastando) {
+        const dx = ev.clientX - arrastando.x, dy = ev.clientY - arrastando.y;
+        if (Math.abs(dx) + Math.abs(dy) > 4) movido = true;
+        ay = arrastando.ay + dx * 0.008; ax = Math.max(-1.2, Math.min(1.2, arrastando.ax + dy * 0.006));
+        return;
+      }
+      const r = regiaoEm(ev);
+      foco = r.id;
+      tela.style.cursor = r.id ? "pointer" : "grab";
+      if (r.id) { const reg = porId[r.id]; dica.replaceChildren(h("strong", { text: reg.nome }), h("span", { text: reg.area })); dica.style.left = Math.min(r.x + 14, palco.clientWidth - 200) + "px"; dica.style.top = (r.y + 14) + "px"; dica.classList.remove("oculto"); }
+      else dica.classList.add("oculto");
+    });
+    tela.addEventListener("pointerleave", () => { if (!arrastando) { foco = null; dica.classList.add("oculto"); } });
+    tela.addEventListener("pointerup", ev => { const era = arrastando; arrastando = null; if (era && !movido) { const r = regiaoEm(ev); if (r.id) abrirRegiao(r.id); } });
+
+    async function abrirRegiao(id) {
+      const r = porId[id];
+      if (!r) return;
+      if (r.calculada) return abrirMemoria(r);
+      const campo1 = h("textarea", { class: "entrada", style: "min-height:260px;font-family:inherit", maxlength: "12000" }, r.conteudo || "");
+      const hist = h("div", {});
+      const verHist = botao("Ver versões anteriores", async () => {
+        try { const x = await api(`/api/cerebro/regiao/${id}/historico`); trocar(hist, (x.historico || []).length ? h("ul", { class: "lista-saude" }, x.historico.map(v => h("li", {}, h("span", {}, h("strong", { text: `${new Date(v.criado_ms).toLocaleString(LOCALE)} — ${v.por || ""}` }), h("span", { class: "sub", text: String(v.conteudo).slice(0, 400) }))))) : h("p", { class: "sub", text: "Ainda sem versões anteriores." })); } catch (e) { aviso(e.message, "erro"); }
+      }, "btn-secundario btn-pequeno");
+      const padrao = botao("Voltar ao texto inicial", () => { campo1.value = r.padrao || ""; }, "btn-secundario btn-pequeno");
+      const ok = await modal({ titulo: `${r.nome} · ${r.area}`, conteudo: [h("p", { class: "sub", text: r.descricao }), REGIOES_SAGRADAS.has(id) ? h("p", { class: "nota nota-alerta", text: "Parte sagrada: mudar aqui muda quem ela é em todas as empresas." }) : null, campo1,
+        r.atualizado_ms ? h("p", { class: "sub", text: `Última mudança: ${new Date(r.atualizado_ms).toLocaleString(LOCALE)} por ${r.por || ""}` }) : h("p", { class: "sub", text: "Texto inicial (ainda não alterado)." }),
+        h("div", { class: "acoes" }, verHist, padrao), hist], confirmar: "Salvar" });
+      if (!ok) return;
+      if (campo1.value.trim() === String(r.conteudo || "").trim()) return;
+      if (REGIOES_SAGRADAS.has(id) && !(await modal({ titulo: `Mudar ${r.nome.toLowerCase()} da DENIA?`, conteudo: "Isso muda quem ela é em todas as empresas, a partir da próxima conversa. A versão anterior fica no histórico.", confirmar: "Sim, mudar", perigo: true }))) return;
+      try {
+        const x = await api(`/api/cerebro/regiao/${id}`, { metodo: "POST", corpo: { conteudo: campo1.value } });
+        r.conteudo = campo1.value; r.atualizado_ms = Date.now();
+        aviso(`${r.nome} salva. Já vale nas conversas da plataforma${x.motores && x.motores.ok ? ` e em ${x.motores.ok} motor(es) do WhatsApp` : ""}.`, "ok");
+      } catch (e) { aviso(e.message, "erro"); }
+    }
+    function abrirMemoria(r) {
+      const m = d.memoria || {};
+      modal({ titulo: `${r.nome} · ${r.area}`, conteudo: [h("p", { class: "sub", text: "Tudo o que ela viveu, somando todas as empresas. Cada empresa só vê o que é dela; o conjunto é só seu." }),
+        h("section", { class: "grade grade-3" }, metrica("Empresas", numero(m.empresas || 0), `${numero(m.pessoas || 0)} pessoas nas equipes`), metrica("Conversas ao vivo (voz e vídeo)", numero(m.sessoes_ao_vivo || 0), `${numero(m.sessoes_ao_vivo_30d || 0)} nos últimos 30 dias`),
+          metrica("Mensagens de WhatsApp", numero(m.mensagens_whatsapp || 0), "nas contas da plataforma"), metrica("Ações registradas", numero(m.acoes_total || 0), `${numero(m.acoes_30d || 0)} nos últimos 30 dias`), metrica("Pensamentos (chamadas à IA)", numero(m.pensamentos || 0), "desde o início")),
+        (m.por_empresa_30d || []).length ? h("details", {}, h("summary", { text: "Atividade por empresa (30 dias)" }), h("ul", { class: "lista-saude" }, m.por_empresa_30d.map(x => h("li", { text: `${x.empresa}: ${numero(x.n)} ações` })))) : null,
+        (m.recentes || []).length ? h("details", { open: true }, h("summary", { text: "Quem fez o quê, e quando (todas as empresas)" }), h("ul", { class: "lista-saude" }, m.recentes.map(x => h("li", {}, h("span", {}, h("strong", { text: `${x.empresa} · ${x.acao}` }), h("span", { class: "sub", text: `${new Date(x.ms).toLocaleString(LOCALE)} · ${x.quem}${x.detalhe ? " · " + x.detalhe : ""}` })))))) : null], confirmar: "Fechar" });
+    }
+    function montarDiario() {
+      const itens = d.diario || [];
+      const pend = itens.filter(x => x.tipo === "PROPOSTA" && x.status === "PENDENTE");
+      trocar(diario, h("section", { class: "cartao vidro", style: "margin-top:12px" },
+        h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Diário e evolução" }),
+          h("div", { class: "acoes" }, botao("Refletir agora", async (_e, b) => { b.textContent = "Refletindo…"; try { await api("/api/cerebro/refletir", { metodo: "POST", corpo: {} }); d = await api("/api/cerebro"); montarDiario(); } catch (er) { aviso(er.message, "erro"); b.textContent = "Refletir agora"; } }, "btn-secundario btn-pequeno"))),
+        h("p", { class: "sub", text: "Toda noite ela reflete sobre o dia e escreve aqui. Quando quer mudar algo em si, faz uma proposta: só entra no cérebro se você aprovar." }),
+        pend.length ? h("div", {}, h("h4", { style: "margin:8px 0 4px", text: `Propostas esperando você (${pend.length})` }), h("ul", { class: "lista-saude" }, pend.map(x => h("li", {}, h("span", {},
+          h("strong", { text: `${(porId[x.regiao] || {}).nome || x.regiao}: ${x.texto}` }), x.motivo ? h("span", { class: "sub", text: "Por quê: " + x.motivo } ) : null,
+          h("span", { class: "acoes" }, botao("Aprovar", async () => { try { await api(`/api/cerebro/diario/${x.id}`, { metodo: "POST", corpo: { acao: "aprovar" } }); d = await api("/api/cerebro"); regioes.forEach(r => Object.assign(r, (d.regioes || []).find(n => n.id === r.id) || {})); montarDiario(); aviso("Ela evoluiu. Já vale.", "ok"); } catch (er) { aviso(er.message, "erro"); } }, "btn-primario btn-pequeno"),
+            botao("Recusar", async () => { try { await api(`/api/cerebro/diario/${x.id}`, { metodo: "POST", corpo: { acao: "recusar" } }); d = await api("/api/cerebro"); montarDiario(); } catch (er) { aviso(er.message, "erro"); } }, "btn-secundario btn-pequeno"))))))) : null,
+        itens.filter(x => x.tipo === "REFLEXAO").length ? h("ul", { class: "lista-saude" }, itens.filter(x => x.tipo === "REFLEXAO").slice(0, 10).map(x => h("li", {}, h("span", {}, h("strong", { text: `${new Date(x.criado_ms).toLocaleDateString(LOCALE)}${x.motivo ? " · " + x.motivo : ""}` }), h("span", { class: "sub", text: x.texto }))))) : h("p", { class: "sub", text: "Ainda sem reflexões. A primeira acontece hoje às 23 h." })));
+    }
   }
   // Mente da DENIA: o método que ela segue, o que sabe, o que pode e não pode, e como está indo rumo a atender sozinha.
   async function paginaMente(el, _p, vivo) {
