@@ -1,5 +1,9 @@
 # Changelog — DENIA Engine
 
+## 34.36.0
+- Menos chamadas à equipe: quando ela não sabe qual profissional atende o pedido, primeiro pergunta ao cliente (uma vez) o que falta; só chama a equipe se continuar sem saber.
+- Quando nenhum profissional pôde pegar o pedido, o cliente recebe uma resposta honesta ("estou confirmando a disponibilidade dos profissionais e já te retorno") em vez de "Um momento, por favor."
+
 ## Plataforma 3.92.0 (motor sem mudança: 34.35.0)
 - Mão no cérebro mais precisa e estável: filtro One Euro no cursor e no giro (parado não treme, rápido não atrasa), pinça com histerese e confirmação em 2 quadros, parte sob o cursor só troca após 3 quadros, leitura a cada quadro novo da câmera (até 60 por segundo), área de toque maior e o esqueleto da mão desenhado na prévia da câmera.
 - Passar para outro aparelho na hora: a DENIA aberta no aparelho certo (TV, computador, tablet ou celular) assume sozinha em segundos, com som, e continua falando se a conversa era por voz; funciona também falando "passa pra TV" no meio da conversa ao vivo. Com o app fechado, chega a notificação.
