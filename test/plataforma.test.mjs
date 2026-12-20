@@ -5478,6 +5478,11 @@ test("Cérebro da DENIA: só o fundador, com 2 etapas e código novo; entra em t
   assert.equal(c.regioes.find(r => r.id === "memoria").area, "Hipocampo");
   assert.ok(c.regioes.every(r => r.porque), "toda parte diz por que fica naquele lugar do cérebro");
   assert.ok(Array.isArray(c.comunicacoes) && Array.isArray(c.exames));
+  const pa = await p.req("/api/cerebro/prova-atendimento", { quem: "admin" });
+  assert.equal(pa.status, 200, JSON.stringify(pa.dados));
+  assert.equal(pa.dados.provas.length, 1, "uma prova por motor de atendimento");
+  assert.equal(pa.dados.provas[0].prova, null, "ainda sem prova");
+  assert.equal((await p.req("/api/cerebro/prova-atendimento", { quem: "dona" })).status, 403, "só a fundadora");
   assert.ok(c.regioes.find(r => r.id === "fe").conteudo.includes("nunca nega a Cristo"));
   assert.ok(c.memoria.empresas >= 1);
   // O cérebro (texto inicial) já entra em toda conversa, antes do núcleo.

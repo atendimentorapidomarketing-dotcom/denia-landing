@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## 34.39.0 (plataforma 3.95.0)
+- Fim do vácuo: toda promessa de retorno ("vou verificar", "um momento", "já te retorno") fica anotada. Se em 15 min (PROMESSA_MIN) ninguém voltou com resposta de verdade, a equipe recebe um aviso urgente no Telegram ("⏰ A DENIA disse a fulana ... há X min") e o cliente recebe um retorno honesto. Quando o caso está com o profissional, o acompanhamento do profissional continua cuidando.
+- Sabe o horário da equipe (EQUIPE_HORARIO; padrão seg–sex 8h–18h e sáb 8h–12h, sem feriados). Fora do expediente, ela acolhe, pede detalhes e fotos, registra, avisa a equipe e diz com clareza quando vem o retorno ("segunda a partir das 8h"). Se ela encaminhar à equipe sem dizer quando, o sistema completa a frase.
+- Regra nova: nunca prometer "vou verificar" sem uma ação real em andamento; se dá para responder agora, responde agora.
+- Prova de atendimento (teste de inteligência): 12 situações difíceis passam pelo mesmo cérebro que atende os clientes, na data e hora de cada uma, e uma avaliadora compara com a melhor atendente humana (nota de 0 a 10, aprovada com média 8,5 e nenhuma abaixo de 6). Fica no Cérebro da DENIA, com cada resposta, o que ela pensou e o comentário da avaliadora.
+
 ## 34.38.0 (plataforma 3.94.0)
 - Bom senso na categoria: instalar, fixar, colocar ou montar algo pronto (prateleira, armário comprado, porta, cortina, suporte) é pequenos reparos/pequenas reformas, nunca marcenaria (que é só fabricar sob medida). "Instalação" sozinha também vai para pequenos reparos; instalar ar-condicionado, tomada ou fechadura vai ao especialista daquilo.
 - Pequenos reparos sem profissional próprio vão para quem faz reforma (pequenas reformas), em vez de travar na equipe.

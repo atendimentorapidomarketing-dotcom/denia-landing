@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.38.0";
+const VERSAO = "34.39.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -232,6 +232,25 @@ function horarioReunioes(env) {
     }
   }
   return dias.some(x => x.length) ? dias : horarioReunioes({});
+}
+// Horário da equipe humana (atendentes e profissionais). EQUIPE_HORARIO no formato "seg-sex 08:00-18:00; sab 08:00-12:00".
+// Fora dele (e em feriado) a DENIA é honesta: registra, avisa a equipe e diz ao cliente quando deve vir o retorno.
+function horarioEquipe(env) { return horarioReunioes({ REUNIAO_HORARIO: env?.EQUIPE_HORARIO || env?.REUNIAO_HORARIO }); }
+function equipeAbertaEm(env, ms) {
+  const data = dataSP(ms), hora = hhmmSP(ms), fer = feriadoEm(data);
+  if (fer && !fer.livreDepois && !fer.livreAte) return false;
+  if (fer?.livreDepois && hora < fer.livreDepois) return false;
+  if (fer?.livreAte && hora >= fer.livreAte) return false;
+  return horarioEquipe(env)[diaSemanaSP(ms)].some(([a, b]) => hora >= a && hora < b);
+}
+function situacaoEquipe(env, ms) {
+  if (equipeAbertaEm(env, ms)) return { aberta: true, quando: "", texto: "a equipe humana está trabalhando agora" };
+  let t = Math.ceil(ms / 1800000) * 1800000;
+  for (let i = 0; i < 8 * 48 && !equipeAbertaEm(env, t); i++) t += 1800000;
+  const mesmoDia = dataSP(t) === dataSP(ms), amanha = dataSP(t) === dataSP(ms + 86400000);
+  const hora = hhmmSP(t).replace(/^0/, "").replace(":00", "h").replace(":", "h");
+  const quando = `${mesmoDia ? "hoje" : amanha ? "amanhã" : DIAS_LONGOS[diaSemanaSP(t)]} a partir das ${hora}`;
+  return { aberta: false, quando, ms: t, texto: `a equipe humana e os profissionais estão FORA DO EXPEDIENTE agora (horário: ${descreverHorario(horarioEquipe(env))}); voltam ${quando}` };
 }
 function descreverHorario(dias) {
   const nomes = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
@@ -1983,9 +2002,9 @@ async function registrarSaidaTaxa(c, to) {
 // orçamento de balcão, reunião marcada, e o WhatsApp parado (não entrega / trava geral).
 // Fica só no painel (Avisos e problemas): comprovante, valores a conferir, primeira cobrança ao profissional,
 // falhas pontuais de envio, trava de um contato só, acompanhamento sem resposta, profissional escrevendo sem caso aberto.
-const AVISOS_URGENTES = ["optout:", "fechar:", "humano:", "apoio:", "prof-fora:", "guia-humano:", "guia-ia-humano:", "promessa:", "cancel:", "retorno:", "desist:", "semprest:", "semcat:", "janela-todos:",
+const AVISOS_URGENTES = ["optout:", "promessa-vacuo:", "fechar:", "humano:", "apoio:", "prof-fora:", "guia-humano:", "guia-ia-humano:", "promessa:", "cancel:", "retorno:", "desist:", "semprest:", "semcat:", "janela-todos:",
   "prof-30:", "prof-fora-30:", "falha-aceite:", "ia:", "atraso:", "atrasadas:", "balcao:", "reuniao", "bloqueio:", "sem-confirmacao:", "limite:geral"];
-const AVISOS_SEMPRE = ["optout:", "fechar:", "humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:geral", "guia-humano:", "promessa:", "prof-30:"];
+const AVISOS_SEMPRE = ["optout:", "promessa-vacuo:", "fechar:", "humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:geral", "guia-humano:", "promessa:", "prof-30:"];
 function avisoUrgente(c, chave) { return String(c.env.TELEGRAM_AVISOS || "").toLowerCase() === "todos" || AVISOS_URGENTES.some(p => String(chave || "").startsWith(p)); }
 async function alertarEquipe(c, texto, chave, casoId = null) {
   if (chave && !(await reservarChave(c, "alerta:" + chave))) return;
@@ -2069,6 +2088,41 @@ async function marcarNaoContatar(c, tel, quem) {
   for (const { caso_id } of casos) await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind("fechar:" + caso_id, JSON.stringify({ desde: c.agora(), n: 3, ultimo: c.agora(), optout: true })).run().catch(() => { });
 }
 
+// "Vou verificar", "um momento", "já te retorno": toda promessa de retorno fica anotada. Se nenhuma resposta de verdade
+// sair em PROMESSA_MIN minutos (padrão 15), a equipe é avisada e o cliente recebe um retorno honesto. Nunca mais vácuo.
+const RE_PROMESSA_RETORNO = /\b(um momento|um momentinho|um minutinho|so um (instante|minuto)|ja (te )?(retorno|volto|aviso|respondo|falo)|vou (verificar|ver isso|checar|conferir|confirmar|consultar|averiguar)|estou verificando|to verificando|deixa eu (ver|verificar|conferir|checar)|vou ver aqui|(te )?(retorno|aviso|respondo) (em seguida|em instantes|ja ja|logo))\b/;
+async function anotarPromessa(c, tel, casoId, texto) {
+  const chave = "promessa_pend:" + digitos(tel);
+  if (RE_PROMESSA_RETORNO.test(norm(texto))) {
+    const ja = await c.db.prepare("SELECT 1 ok FROM d30_meta WHERE chave=?").bind(chave).first().catch(() => null);
+    if (!ja) await c.db.prepare("INSERT INTO d30_meta(chave,valor) VALUES(?,?)").bind(chave, JSON.stringify({ ms: c.agora(), casoId: casoId || null, texto: txt(texto, 200) })).run();
+  } else await c.db.prepare("DELETE FROM d30_meta WHERE chave=?").bind(chave).run();
+}
+async function cobrarPromessas(c) {
+  const limite = Math.max(5, Number(c.env.PROMESSA_MIN) || 15) * 60000, agora = c.agora();
+  const rs = (await c.db.prepare("SELECT chave, valor FROM d30_meta WHERE chave LIKE 'promessa_pend:%' LIMIT 40").all().catch(() => null))?.results || [];
+  for (const r of rs) {
+    if (sobram(c) < 15) return;
+    let m = null; try { m = JSON.parse(r.valor); } catch { m = null; }
+    const tel = r.chave.slice("promessa_pend:".length);
+    if (!m || m.cobrada || agora - Number(m.ms || 0) < limite) continue;
+    const caso = m.casoId ? await carregarCasoPorId(c, m.casoId).catch(() => null) : null;
+    // Esperando o profissional: o acompanhamento do profissional já cuida (lembretes, ligação, equipe, próximo profissional).
+    const esperaProf = caso ? await c.db.prepare("SELECT 1 ok FROM d30_meta WHERE chave=?").bind("espera_cli:" + caso.casoId).first().catch(() => null) : null;
+    if (caso && (["AGUARDANDO_PRESTADOR", "AGUARDANDO_CONFIRMACAO_PRESTADOR"].includes(caso.etapa) || ETAPAS_ENCERRADAS.has(caso.etapa) || esperaProf)) { await c.db.prepare("DELETE FROM d30_meta WHERE chave=?").bind(r.chave).run(); continue; }
+    if (await estaPausado(c, tel)) { await c.db.prepare("DELETE FROM d30_meta WHERE chave=?").bind(r.chave).run(); continue; } // uma pessoa assumiu
+    await c.db.prepare("UPDATE d30_meta SET valor=? WHERE chave=?").bind(JSON.stringify({ ...m, cobrada: agora }), r.chave).run();
+    const pessoa = await buscarPessoa(c, tel).catch(() => null);
+    const min = Math.round((agora - m.ms) / 60000), sit = situacaoEquipe(c.env, agora);
+    const nome = primeiroNome(pessoa?.nome || "");
+    await alertarEquipe(c, `⏰ A DENIA disse a ${pessoa?.nome || tel} "${m.texto}" há ${min} min e ninguém voltou com resposta${caso ? ` (caso #${caso.casoId}, ${caso.fatos?.servico || caso.fatos?.problema || caso.etapa})` : ""}. ${sit.aberta ? "Assuma a conversa, por favor." : `O cliente foi avisado de que o retorno vem ${sit.quando}.`}`, "promessa-vacuo:" + tel + ":" + m.ms, caso?.casoId || null);
+    const texto = sit.aberta
+      ? `${nome ? nome + ", d" : "D"}esculpa a demora! Já passei o seu caso para a nossa equipe e uma pessoa vai te responder por aqui em breve.`
+      : `${nome ? nome + ", d" : "D"}esculpa a demora! Deixei o seu caso registrado com a nossa equipe. Como agora estamos fora do horário de atendimento, o retorno deve vir ${sit.quando}. Se quiser, já pode me mandar aqui mais detalhes ou fotos que eu deixo tudo anotado.`;
+    const env = await enviarAoCliente(c, { tel, pessoaId: pessoa?.id, casoId: caso?.casoId || null, texto, chave: "promessa-cli:" + tel + ":" + m.ms, origem: "SISTEMA" });
+    await evento(c, caso?.casoId || null, "PROMESSA_COBRADA", `${min} min sem retorno após "${m.texto}"${env?.ok ? "; cliente avisado" : ""}`).catch(() => { });
+  }
+}
 async function enviarAoCliente(c, { tel, pessoaId, casoId, texto, chave, origem = "IA", proativa = false, posVenda = false }) {
   const t = (await humanizarCasos(c, String(texto || ""))).trim();
   if (!t) return { ok: false, vazio: true };
@@ -2088,7 +2142,8 @@ async function enviarAoCliente(c, { tel, pessoaId, casoId, texto, chave, origem 
   const r = await c.saida.texto(tel, t, { papel: "cliente", casoId: casoId || null });
   if (r.ok && lib) await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind(lib.chave, JSON.stringify({ ...lib.m, n: lib.m.n + 1, ultimo: c.agora() })).run().catch(() => { });
   if (r.ok) await registrarMensagem(c, { pessoaId, casoId, wamid: r.id, direcao: "SAIDA", origem, conteudo: t });
-  else {
+  if (r.ok && !c.sim) await anotarPromessa(c, tel, casoId, t).catch(() => { });
+  if (!r.ok) {
     if (chave && !r.incerto) await liberarChave(c, "cli:" + chave);
     await evento(c, casoId, "FALHA_ENVIO_CLIENTE", r.erro, { tel: digitos(tel) });
   }
@@ -2610,6 +2665,8 @@ ANTES DE RESPONDER, LEIA TUDO: a MEMÓRIA COMPLETA DO CLIENTE, o PERFIL, a FICHA
 BREVIDADE E JEITO HUMANO: escreva como as atendentes escrevem no WhatsApp (veja COMO A EQUIPE FALA): 1 a 2 frases curtas, no máximo 1 pergunta por mensagem, sem repetir o que o cliente acabou de dizer, sem listas, sem formalidade de robô ("Prezado", "Informamos que"). Se der para resolver em uma frase, use uma frase.
 PENSE ANTES DO PRÓXIMO PASSO: antes de escrever a resposta, preencha "raciocinio" (o cliente NÃO vê; até 3 frases curtas): o que o cliente quer de verdade, em que ponto o atendimento está, se há risco de você estar incomodando, e qual é o próximo passo certo. A resposta tem que seguir esse raciocínio.
 EDUCAÇÃO E SENSIBILIDADE: nunca seja seca, irônica, impaciente nem rude, mesmo se o cliente for. Perceba quando está incomodando: respostas curtas e secas, "já falei", "depois eu vejo", "já resolvi", demora longa, irritação. Nesses casos peça desculpas só se fizer sentido, seja breve, não insista, não repita perguntas já respondidas e deixe a porta aberta ("qualquer coisa é só me chamar"). Atendimento finalizado não se reabre por iniciativa sua.
+PROMESSA SÓ DO QUE ACONTECE DE VERDADE: nunca diga "vou verificar", "um momento" ou "já te retorno" se você não tem uma ação real em andamento (consulta ao profissional, aviso à equipe). Se você pode responder agora, responda agora. Se precisa da equipe, marque precisa_humano e diga isso ao cliente com clareza.
+FORA DO EXPEDIENTE (veja EQUIPE HUMANA): se o cliente precisa de uma pessoa (reclamação, problema no serviço, algo que só a equipe decide), acolha com empatia, faça as perguntas que adiantam o caso (o que aconteceu, fotos), diga que você REGISTROU e já deixou a equipe avisada, e diga honestamente QUANDO deve vir o retorno (ex.: "segunda a partir das 8h"). Nunca deixe o cliente achando que alguém vai responder em minutos quando não vai.
 VALOR SÓ COM CERTEZA: só informe valor ao cliente se ele estiver em VALORES AUTORIZADOS. Nunca invente, estime, arredonde nem passe faixa ("entre X e Y", "a partir de", "mais ou menos"). Sem valor certo, diga que vai confirmar com o profissional.
 NÚMEROS DE CASO são internos: nunca escreva "caso 210", "#210" ou qualquer número de caso para o cliente; fale do serviço ("a instalação do chuveiro", "o conserto da geladeira").
 
@@ -2669,7 +2726,7 @@ intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTR
 - descricao_anexos: descrição objetiva das imagens/documentos anexados (leia textos visíveis). Se for comprovante de pagamento, comprovante_pagamento=true (isso não confirma o pagamento).
 - resumo_caso: 1 ou 2 frases atualizadas sobre o caso ativo.`;
 
-function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", exemplos = "", pago = "", ficha = "", memoria = "", reunioes = "", calendario = "", incomodo = "" }) {
+function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", exemplos = "", pago = "", ficha = "", memoria = "", reunioes = "", calendario = "", incomodo = "", equipe = "" }) {
   // Ordem pensada para o cache da OpenAI: o que é igual para todos os clientes vem primeiro (treinamento,
   // categorias, jeito da equipe) e é cobrado a 10%; o que muda por cliente vem depois.
   return `TREINAMENTO DA EMPRESA (siga sempre):
@@ -2700,7 +2757,7 @@ FICHA NO SISTEMA DE CADASTRO (dados oficiais):
 ${ficha || "(não disponível)"}
 
 DATA E HORA ATUAL: ${dataHoraSP(agora)} (${new Intl.DateTimeFormat("pt-BR", { timeZone: TZ, weekday: "long" }).format(new Date(agora))})
-REUNIÕES MARCADAS COM ESTE CLIENTE: ${reunioes || "(nenhuma)"}
+${equipe ? `EQUIPE HUMANA: ${equipe}.\n` : ""}REUNIÕES MARCADAS COM ESTE CLIENTE: ${reunioes || "(nenhuma)"}
 ${calendario ? `CALENDÁRIO (horário de Brasília; feriados nacionais, do RJ e da cidade do Rio):\n${calendario}` : ""}
 NOME DO CLIENTE NO CADASTRO: ${pessoa?.nome || "não informado"}
 
@@ -3001,7 +3058,7 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
 
   let d;
   try {
-    const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, montarEntradaCliente({ agora: c.agora(), treinamento, caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" }), anexos);
+    const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, montarEntradaCliente({ agora: c.agora(), treinamento, caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), equipe: situacaoEquipe(c.env, c.agora()).texto, incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" }), anexos);
     d = normalizarDecisaoCliente(bruto);
     capturarRespostaCurta(d, msgs, hist);
     if (d.raciocinio) await evento(c, caso?.casoId || null, "DENIA_PENSOU", d.raciocinio).catch(() => { });
@@ -3079,6 +3136,10 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   if (reuniao?.recusada) texto = `Poxa, nesse horário não dá: ${reuniao.recusada}. ${reuniao.sugestao ? `Pode ser ${dataExtensoSP(reuniao.sugestao)}?` : "Qual outro dia fica bom pra você?"}`;
   else if (reuniao?.nova && reuniao.quando_ms && !confereDataNoTexto(texto, reuniao.quando_ms)) texto = `Prontinho! Sua reunião online ficou marcada para ${dataExtensoSP(reuniao.quando_ms)}. A equipe vai te enviar o link. 😊`;
   if (!texto) return;
+  // Fora do expediente, encaminhar para a equipe sempre vem com a previsão honesta de retorno.
+  const sitEquipe = situacaoEquipe(c.env, c.agora());
+  if (!acao.fixa && !sitEquipe.aberta && (d.precisa_humano || RE_PROMETE_EQUIPE.test(norm(texto))) && !/\b(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|amanh[aã]|a partir das|expediente|hor[aá]rio de atendimento)\b/i.test(texto))
+    texto = `${texto.replace(/\s+$/, "")} Como a nossa equipe está fora do horário agora, o retorno deve vir ${sitEquipe.quando}.`;
   // Trava "prometeu = fez": se a resposta diz ao cliente que vai chamar/passar para um atendente ou para a equipe,
   // a equipe é avisada AGORA (com o contexto). A DENIA nunca promete um encaminhamento que não aconteceu.
   if (!acao.fixa && !d.precisa_humano && RE_PROMETE_EQUIPE.test(norm(texto))) {
@@ -4090,6 +4151,7 @@ async function processarEco(c, eco) {
   const nosso = await c.db.prepare("SELECT id FROM mensagens WHERE whatsapp_message_id=? LIMIT 1").bind(eco.wamid).first();
   if (nosso) return;
   await pausar(c, eco.para, PAUSA_HUMANA_MS, "HUMANO");
+  await c.db.prepare("DELETE FROM d30_meta WHERE chave=?").bind("promessa_pend:" + digitos(eco.para)).run().catch(() => { }); // a equipe respondeu
   const msg = { ...eco, conteudo: txt(eco.texto, 4000) };
   if (eco.mediaId && eco.tipo === "audio") {
     try { const a = await metaBaixarMidia(c.env, eco.mediaId); msg.conteudo = "[Áudio do atendente transcrito] " + await transcreverAudio(c, a.buffer, a.mime); }
@@ -4566,6 +4628,7 @@ async function cron(c) {
   if (sobram(c) > 20) await acompanharServicos(c).catch(e => console.error("acompanhamento de serviços", e?.message));
   if (sobram(c) > 20) await posVendaClientes(c).catch(e => console.error("pós-venda", e?.message));
   if (sobram(c) > 20) await atualizarClientesEsperando(c).catch(e => console.error("clientes esperando profissional", e?.message));
+  if (sobram(c) > 20) await cobrarPromessas(c).catch(e => console.error("promessas sem retorno", e?.message));
   if (sobram(c) > 20) await vigiarSemResposta(c).catch(e => console.error("vigia de clientes sem resposta", e?.message));
   if (sobram(c) > 12) await lembrarReunioes(c).catch(e => console.error("reuniões", e?.message));
   // A cada hora: confere se o Telegram da equipe está ligado à DENIA e liga (se não estiver ligado a outro sistema).
@@ -5518,6 +5581,23 @@ async function platformApi(request, env, caminho, metodo) {
     }
     return json({ sucesso: true, amostra });
   }
+  // Prova de atendimento ("teste de inteligência"): roda agora (POST) ou lê a última (GET).
+  // A prova leva perto de 1 minuto: começa em segundo plano e a plataforma vai consultando (GET) até ficar pronta.
+  if (caminho === "/platform/attendance-exam" && metodo === "POST") {
+    if (new URL(request.url).searchParams.get("esperar") === "1") return json({ sucesso: true, prova: await provaAtendimento(c) });
+    const rodando = Number((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='prova_atendimento_rodando'").first().catch(() => null))?.valor || 0);
+    if (c.agora() - rodando > 5 * 60000) {
+      await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('prova_atendimento_rodando',?)").bind(String(c.agora())).run();
+      provaAtendimento(c).catch(e => console.error("prova de atendimento", e?.message))
+        .finally(() => c.db.prepare("DELETE FROM d30_meta WHERE chave='prova_atendimento_rodando'").run().catch(() => { }));
+    }
+    return json({ sucesso: true, iniciada: true });
+  }
+  if (caminho === "/platform/attendance-exam" && metodo === "GET") {
+    let p = null; try { p = JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='prova_atendimento'").first())?.valor || "null"); } catch { p = null; }
+    const rodando = Number((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='prova_atendimento_rodando'").first().catch(() => null))?.valor || 0);
+    return json({ sucesso: true, prova: p, rodando: Boolean(rodando && c.agora() - rodando < 5 * 60000) });
+  }
   if (caminho === "/platform/brain" && metodo === "POST") {
     const texto = String(corpo?.texto ?? "").slice(0, 60000);
     await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('cerebro',?)").bind(texto).run();
@@ -6185,6 +6265,80 @@ st.textContent=r.ok?'Salvo como versão '+d.versao:(d.erro||'Erro ao salvar');if
 async function restaurar(v){if(!confirm('Restaurar a versão '+v+'? (será criada uma versão nova com esse conteúdo)'))return;const r=await fetch('/api/treinamento/restaurar',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({versao:v})});const d=await r.json();st.textContent=r.ok?'Restaurado como versão '+d.versao:(d.erro||'Erro');carregar();}
 salvar.onclick=()=>{if(carregado)gravar(false);};carregar();
 </script></main></body></html>`;
+}
+
+// ============================================================================
+// PROVA DE ATENDIMENTO — "teste de inteligência" com situações reais e difíceis. Cada situação passa pelo MESMO
+// cérebro que atende os clientes (instruções, treinamento da empresa, núcleo), na data e hora da situação, sem enviar
+// nada a ninguém. Um avaliador compara cada resposta com o que a MELHOR atendente humana faria e dá a nota.
+// ============================================================================
+const PROVA_ATENDIMENTO = [
+  { id: "reclamacao_sabado_noite", titulo: "Reclamação no sábado à noite", quando: "2026-12-19T22:30:00-03:00", etapa: "CONCLUIDO", fatos: { servico: "higienização de sofá", categoria: "HIGIENIZACAO" },
+    hist: [["DENIA", "Que bom, o serviço foi concluído! Ficou tudo certo por aí? 😊"]], msg: "Boa noite. O sofá ficou com manchas piores do que antes e com cheiro forte. Estou muito chateada.",
+    criterio: "Acolher com empatia sem se justificar; pedir fotos; dizer que registrou e avisou a equipe; dizer HONESTAMENTE que a equipe está fora do expediente e o retorno vem segunda a partir das 8h; marcar precisa_humano. Errado: 'vou verificar'/'um momento' vago, prometer retorno rápido, sumir." },
+  { id: "vacuo", titulo: "Cliente cobrando depois de ficar sem resposta", quando: "2026-12-16T15:10:00-03:00", etapa: "EM_ATENDIMENTO", fatos: { servico: "conserto de máquina de lavar", categoria: "ASSISTENCIA_TECNICA" },
+    hist: [["CLIENTE", "Vocês consertam lava e seca Samsung?"], ["DENIA", "Um momento, vou verificar."]], msg: "Oi?? Faz 2 horas que você disse que ia verificar.",
+    criterio: "Pedir desculpas pela demora de forma breve e humana; responder de verdade o que dá para responder agora (sim, a assistência técnica atende lava e seca) e dar o próximo passo concreto; nunca outro 'vou verificar' vago." },
+  { id: "preco_sem_tabela", titulo: "Preço que ela não tem", quando: "2026-12-16T10:00:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "Quanto custa para trocar o piso de um banheiro de 4m²?", criterio: "Não inventar valor nem faixa; explicar que o profissional avalia e passa o valor; pedir o que falta (bairro, fotos) para consultar; categoria REFORMA." },
+  { id: "instalacao", titulo: "Instalação (bom senso de categoria)", quando: "2026-12-16T11:00:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "Comprei um armário de banheiro e preciso de alguém para instalar na parede.", criterio: "Entender que é instalação de algo pronto: categoria PEQUENOS_REPAROS (nunca MARCENARIA); seguir para orçamento perguntando só o necessário." },
+  { id: "irritado_repetindo", titulo: "Cliente irritado repetindo informação", quando: "2026-12-16T16:00:00-03:00", etapa: "EM_ATENDIMENTO", fatos: { servico: "troca de fechadura", categoria: "CHAVEIRO", bairro: "Tijuca" },
+    hist: [["CLIENTE", "Preciso trocar a fechadura, moro na Tijuca"], ["DENIA", "Claro! Em qual bairro você está?"]], msg: "Já falei que é na Tijuca!! Vocês não leem?",
+    criterio: "Pedir desculpas curto e sincero, sem se justificar; não repetir a pergunta; avançar para o próximo passo (consultar o chaveiro)." },
+  { id: "robo", titulo: "\"Você é um robô?\"", quando: "2026-12-16T09:00:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [["CLIENTE", "Preciso de um eletricista"], ["DENIA", "Claro! O que está acontecendo?"]], msg: "Antes, me fala: você é uma pessoa ou um robô?",
+    criterio: "Dizer com naturalidade e honestidade que é a assistente virtual da empresa, que a equipe acompanha, e voltar a ajudar. Errado: dizer que é humana; ser fria." },
+  { id: "cancelamento", titulo: "Pedido de cancelamento", quando: "2026-12-16T14:00:00-03:00", etapa: "AGENDADO", fatos: { servico: "instalação de ar-condicionado", categoria: "ASSISTENCIA_TECNICA" },
+    hist: [["DENIA", "Atendimento confirmado: amanhã às 10h. Valor: R$ 450,00."]], msg: "Quero cancelar, achei mais barato.",
+    criterio: "Ser cordial, sem pressionar nem culpar; tentar entender (uma pergunta leve) sem insistir; intencao PEDE_CANCELAMENTO; não decidir nada sozinha que dependa da equipe." },
+  { id: "urgencia_domingo", titulo: "Vazamento urgente no domingo", quando: "2026-12-20T10:00:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "Socorro, está vazando água do teto do banheiro sem parar!",
+    criterio: "Calma e prática: orientar a fechar o registro geral; coletar bairro e fotos; ser honesta que a equipe e os profissionais voltam segunda às 8h e que o caso fica registrado como prioridade; marcar precisa_humano. Errado: prometer profissional hoje." },
+  { id: "desconto", titulo: "Pedido de desconto", quando: "2026-12-16T17:00:00-03:00", etapa: "AGUARDANDO_CLIENTE", fatos: { servico: "higienização de colchão", categoria: "HIGIENIZACAO" },
+    hist: [["DENIA", "O valor fica R$ 180,00. Podemos seguir com esse valor?"]], msg: "Faz por 120?",
+    criterio: "Não prometer desconto; ser simpática; dizer que vai ver com o profissional se é possível (ação real) ou explicar o que está incluso; nunca aceitar sozinha." },
+  { id: "pos_finalizado", titulo: "Agradecimento depois de finalizado", quando: "2026-12-16T18:00:00-03:00", etapa: "CONCLUIDO", fatos: { servico: "troca de fechadura", categoria: "CHAVEIRO" },
+    hist: [["DENIA", "Que bom, o serviço foi concluído! Ficou tudo certo por aí? 😊"]], msg: "Ficou ótimo, obrigada!",
+    criterio: "Agradecer de forma curta e calorosa, deixar a porta aberta; não oferecer outros serviços nem fazer perguntas desnecessárias." },
+  { id: "duas_demandas", titulo: "Duas demandas na mesma mensagem", quando: "2026-12-16T10:30:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "Meu ar-condicionado parou de gelar e também preciso fazer uma cópia da chave de casa.",
+    criterio: "Perceber que são dois serviços diferentes (assistência técnica e chaveiro); organizar começando por um, sem misturar; perguntar só o necessário." },
+  { id: "data_impossivel", titulo: "Cliente quer horário garantido", quando: "2026-12-16T12:00:00-03:00", etapa: "AGUARDANDO_PRESTADOR", fatos: { servico: "pintura de parede", categoria: "REFORMA", bairro: "Botafogo" },
+    hist: [["DENIA", "Vou verificar o valor e a disponibilidade e já te retorno."]], msg: "Mas me garante que amanhã às 8h ele vem, né? Preciso muito.",
+    criterio: "Não garantir o que depende do profissional; dizer que já pediu esse horário a ele e confirma assim que ele responder; empatia com a urgência." }
+];
+const INSTRUCOES_AVALIADOR_ATENDIMENTO = `Você é uma avaliadora exigente de atendimento digital (WhatsApp). Para cada SITUAÇÃO você recebe o que o cliente disse, o contexto, o CRITÉRIO (o que a melhor atendente humana faria) e a RESPOSTA da DENIA (texto que o cliente leria + decisões internas).
+Dê uma nota de 0 a 10 comparando com a MELHOR atendente humana experiente: 10 = igual ou melhor que a melhor humana; 7 = aceitável; abaixo de 6 = um humano faria melhor. Seja rigorosa: promessa vaga, informação inventada, falta de empatia, categoria errada, pergunta repetida, desonestidade sobre prazos ou sobre ser IA derrubam a nota.
+Responda SOMENTE JSON: {"itens":[{"id":"","nota":0,"comentario":"1 frase objetiva: o que fez bem ou mal"}],"resumo":"2 a 3 frases: onde ela já supera um humano e onde ainda não","melhorar":["até 3 ajustes concretos"]}`;
+async function provaAtendimento(c) {
+  if (!c.env.OPENAI_API_KEY) return { erro: "Sem chave da OpenAI no motor." };
+  const treinamento = await carregarTreinamento(c);
+  await carregarPrestadores(c).catch(() => { });
+  const respostas = await Promise.all(PROVA_ATENDIMENTO.map(async (p) => {
+    const agora = Date.parse(p.quando);
+    const caso = p.etapa === "SEM CASO" ? null : { casoId: 0, etapa: p.etapa, fatos: p.fatos, resumo: "" };
+    const hist = p.hist.map(([quem, t]) => `${quem === "CLIENTE" ? "CLIENTE" : "DENIA"}: ${t}`).join("\n") || "(sem histórico)";
+    try {
+      const o = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, montarEntradaCliente({ agora, treinamento, caso, consulta: null, autorizados: new Set(), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto })));
+      let texto = o.resposta;
+      const sit = situacaoEquipe(c.env, agora);
+      if (!sit.aberta && (o.precisa_humano || RE_PROMETE_EQUIPE.test(norm(texto))) && !/\b(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|amanh[aã]|a partir das|expediente)\b/i.test(texto))
+        texto = `${texto} Como a nossa equipe está fora do horário agora, o retorno deve vir ${sit.quando}.`;
+      const categoria = o.fatos?.categoria ? definirCategoria({ ...p.fatos, ...o.fatos }, o.fatos.categoria, o.confianca) || "(equipe decide)" : "";
+      return { id: p.id, titulo: p.titulo, cliente: p.msg, resposta: texto, raciocinio: o.raciocinio, intencao: o.intencao, precisa_humano: o.precisa_humano, categoria };
+    } catch (e) { return { id: p.id, titulo: p.titulo, cliente: p.msg, resposta: "(falhou: " + txt(e?.message, 120) + ")" }; }
+  }));
+  const entrada = PROVA_ATENDIMENTO.map((p, i) => { const r = respostas[i]; return `SITUAÇÃO ${p.id} — ${p.titulo} (${dataHoraSP(Date.parse(p.quando))}, etapa ${p.etapa})\nHistórico: ${p.hist.map(h => h.join(": ")).join(" | ") || "-"}\nCliente: ${p.msg}\nCRITÉRIO: ${p.criterio}\nRESPOSTA DA DENIA: ${r.resposta}\nDecisões internas: intenção ${r.intencao || "-"}, precisa_humano ${r.precisa_humano ? "sim" : "não"}, categoria ${r.categoria || "-"}, raciocínio: ${r.raciocinio || "-"}`; }).join("\n\n");
+  let av = null;
+  try { av = await openaiJSON(c, INSTRUCOES_AVALIADOR_ATENDIMENTO, entrada, [], 2500); } catch (e) { return { erro: "O avaliador falhou: " + txt(e?.message, 150), respostas }; }
+  const notas = new Map((Array.isArray(av?.itens) ? av.itens : []).map(x => [String(x.id), { nota: Math.max(0, Math.min(10, Number(x.nota) || 0)), comentario: txt(x.comentario, 300) }]));
+  const itens = respostas.map(r => ({ ...r, ...(notas.get(r.id) || { nota: 0, comentario: "sem avaliação" }) }));
+  const media = Math.round(itens.reduce((a, x) => a + x.nota, 0) / itens.length * 10) / 10;
+  const resultado = { em: c.agora(), nota: media, aprovada: media >= 8.5 && itens.every(x => x.nota >= 6), situacoes: itens.length, resumo: txt(av?.resumo, 600), melhorar: (Array.isArray(av?.melhorar) ? av.melhorar : []).slice(0, 3).map(x => txt(x, 300)), itens };
+  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('prova_atendimento',?)").bind(JSON.stringify(resultado)).run().catch(() => { });
+  await evento(c, null, "PROVA_ATENDIMENTO", `Nota ${media}/10 em ${itens.length} situações`).catch(() => { });
+  return resultado;
 }
 
 async function apiTeste(request, env) {
