@@ -190,3 +190,55 @@ body::before { transition: background 2s ease; }
   .pulso-vital { width: 90px; }
   .denia-neural .metrica, .denia-neural .boas-vindas { transform: none; }
 }
+
+/* ---------- Medidor de inteligência (Cérebro) ---------- */
+.intel-corpo { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin: 6px 0 10px; }
+.intel-mostrador { position: relative; width: 320px; max-width: 100%; flex: 0 1 320px; }
+.intel-arco { width: 100%; height: auto; display: block; overflow: visible; }
+.intel-risco { stroke: var(--hud-fraco, rgba(34, 211, 238, .2)); stroke-width: 1.5; }
+.intel-faixa { fill: none; stroke: rgba(148, 163, 184, .22); stroke-width: 18; stroke-linecap: round; cursor: pointer; transition: stroke .3s ease, filter .3s ease; outline: none; }
+.intel-faixa.ligada { stroke: url(#intel-grad); filter: drop-shadow(0 0 6px rgba(var(--neon, 34, 211, 238), .65)); }
+.intel-faixa:hover, .intel-faixa:focus-visible { stroke-width: 22; }
+.intel-num { fill: var(--texto-2, #94a3b8); font: 600 12px "JetBrains Mono", ui-monospace, monospace; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+.intel-ponteiro { transform-origin: 160px 160px; transform-box: view-box; transition: transform .8s cubic-bezier(.2, 1.4, .4, 1); }
+.intel-ponteiro line { stroke: rgb(var(--neon, 34, 211, 238)); stroke-width: 3; stroke-linecap: round; filter: drop-shadow(0 0 4px rgba(var(--neon, 34, 211, 238), .9)); }
+.intel-ponteiro circle { fill: var(--fundo, #0b1020); stroke: rgb(var(--neon, 34, 211, 238)); stroke-width: 3; }
+.intel-centro { margin-top: -4px; text-align: center; pointer-events: none; }
+.intel-centro strong { display: block; font: 700 34px/1 "Space Grotesk", system-ui, sans-serif; background: linear-gradient(90deg, #22d3ee, #a78bfa, #f472b6); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.intel-centro span { font: 500 11px "JetBrains Mono", ui-monospace, monospace; letter-spacing: .2em; text-transform: uppercase; color: var(--texto-2, #94a3b8); }
+.intel-botoes { display: flex; justify-content: center; gap: 10px; margin-top: 4px; }
+.intel-botoes .btn-pequeno { min-width: 44px; font-size: 18px; }
+.intel-dados { flex: 1 1 260px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.intel-dados > p { grid-column: 1 / -1; }
+.intel-dado { border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .18)); border-radius: 10px; padding: 8px 10px; background: linear-gradient(135deg, rgba(var(--neon, 34, 211, 238), .06), transparent); }
+.intel-dado span { display: block; font: 500 10px "JetBrains Mono", ui-monospace, monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--texto-2, #94a3b8); }
+.intel-dado strong { font-size: 14px; }
+.intel-tabela tr.atual td { background: rgba(var(--neon, 34, 211, 238), .1); font-weight: 600; }
+.intel-mudando { opacity: .6; pointer-events: none; transition: opacity .2s; }
+@media (prefers-reduced-motion: reduce) { .intel-ponteiro { transition: none; } }
+
+/* ---------- Afinador da voz ---------- */
+.afinador { border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .18)); border-radius: 14px; padding: 14px; display: grid; gap: 12px;
+  background: radial-gradient(120% 140% at 0% 0%, rgba(var(--neon, 34, 211, 238), .08), transparent 60%), radial-gradient(120% 140% at 100% 100%, rgba(var(--neon-2, 139, 92, 246), .08), transparent 60%); }
+.afinador-topo { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.afinador-topo strong { font-family: "Space Grotesk", system-ui, sans-serif; letter-spacing: .02em; }
+.afinador-estado { font: 600 10px "JetBrains Mono", ui-monospace, monospace; letter-spacing: .2em; color: rgb(var(--neon, 34, 211, 238)); padding: 3px 8px; border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .2)); border-radius: 999px; }
+.afinador-tela { position: relative; height: 90px; border-radius: 10px; overflow: hidden; background: rgba(2, 6, 23, .55); border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .18)); }
+:root[data-tema="claro"] .afinador-tela { background: rgba(15, 23, 42, .06); }
+.afinador-espectro { position: absolute; inset: 0; width: 100%; height: 100%; }
+.afinador-grade { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(rgba(var(--neon, 34, 211, 238), .08) 1px, transparent 1px), linear-gradient(90deg, rgba(var(--neon, 34, 211, 238), .08) 1px, transparent 1px); background-size: 100% 22px, 40px 100%; }
+.afinador-giros { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 10px; }
+.giro { display: grid; justify-items: center; gap: 2px; padding: 6px 2px 8px; border-radius: 12px; cursor: ns-resize; user-select: none; touch-action: none; outline: none; transition: background .2s; }
+.giro:hover, .giro:focus-visible, .giro.girando { background: rgba(var(--neon, 34, 211, 238), .07); }
+.giro:focus-visible { box-shadow: 0 0 0 2px rgba(var(--neon, 34, 211, 238), .6); }
+.giro svg { width: 64px; height: 64px; overflow: visible; }
+.giro-trilho { fill: none; stroke: rgba(148, 163, 184, .25); stroke-width: 5; stroke-linecap: round; }
+.giro-cheio { fill: none; stroke: rgb(var(--neon, 34, 211, 238)); stroke-width: 5; stroke-linecap: round; filter: drop-shadow(0 0 4px rgba(var(--neon, 34, 211, 238), .8)); }
+.giro-miolo { fill: var(--superficie, rgba(15, 23, 42, .85)); stroke: rgba(var(--neon, 34, 211, 238), .35); stroke-width: 1; }
+.giro-marca { stroke: var(--texto, #e2e8f0); stroke-width: 2.5; stroke-linecap: round; }
+.giro-valor { font: 600 12px "JetBrains Mono", ui-monospace, monospace; }
+.giro.mexido .giro-valor { color: rgb(var(--neon, 34, 211, 238)); }
+.giro-nome { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--texto-2, #94a3b8); }
+.afinador-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.afinador-presets button { font: 500 12px/1 inherit; padding: 7px 11px; border-radius: 999px; cursor: pointer; color: inherit; background: transparent; border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .25)); transition: background .2s, border-color .2s; }
+.afinador-presets button:hover { background: rgba(var(--neon, 34, 211, 238), .1); border-color: rgba(var(--neon, 34, 211, 238), .6); }

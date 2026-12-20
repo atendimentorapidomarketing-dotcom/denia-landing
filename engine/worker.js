@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.39.0";
+const VERSAO = "34.40.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2345,9 +2345,47 @@ async function consumoDoPeriodo(c, de, ate) {
 function modeloEconomico(env) { return String(env.OPENAI_MODEL_ECONOMICO || "gpt-5-mini").trim(); }
 const PREFIXOS_INTERNOS = ["Você é a supervisora", "Você é a memória", "Você analisa conversas", "Descreva objetivamente", "Você identifica de qual atendimento",
   "Você trabalha na Central", "Você é da equipe da Central", "Você cuida do acompanhamento", "Você audita"];
+// MEDIDOR DE INTELIGÊNCIA (ajustável pela fundadora): muda de verdade como a DENIA pensa quando fala com alguém.
+// 1 Ágil: raciocínio baixo (o mais rápido) · 2 Atenta: raciocínio médio · 3 Analítica: raciocínio alto ·
+// 4 Máxima: raciocínio alto + revisão dupla (uma revisora sênior confere cada resposta antes de sair).
+// Se a IA demorar demais num nível alto, a resposta sai no nível ágil: o cliente nunca fica sem resposta.
+const NIVEIS_INTELIGENCIA = {
+  1: { nome: "Ágil", esforco: "low", revisao: false, tempo: 18000, custo: "1x", descricao: "Responde mais rápido; raciocínio curto." },
+  2: { nome: "Atenta", esforco: "medium", revisao: false, tempo: 40000, custo: "≈2x", descricao: "Pensa mais antes de responder; erra menos em situações difíceis." },
+  3: { nome: "Analítica", esforco: "high", revisao: false, tempo: 60000, custo: "≈3x", descricao: "Raciocínio profundo em cada resposta; um pouco mais lenta." },
+  4: { nome: "Máxima", esforco: "high", revisao: true, tempo: 60000, custo: "≈5x", descricao: "Raciocínio profundo + revisão dupla de cada resposta por uma revisora sênior." }
+};
+async function nivelInteligencia(c) {
+  if (c.nivelIA) return c.nivelIA;
+  const v = Number((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='inteligencia'").first().catch(() => null))?.valor || 0);
+  c.nivelIA = NIVEIS_INTELIGENCIA[v] ? v : Math.min(4, Math.max(1, Number(c.env.INTELIGENCIA_NIVEL) || 1));
+  return c.nivelIA;
+}
+async function medirResposta(c, nivel, ms) {
+  let m = {}; try { m = JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='ia_medidas'").first())?.valor || "{}") || {}; } catch { m = {}; }
+  const x = m[nivel] || { n: 0, ms: 0 };
+  // Média móvel das últimas ~200 respostas por nível.
+  x.ms = x.n >= 200 ? x.ms * (199 / 200) + ms : x.ms + ms; x.n = Math.min(200, x.n + 1);
+  m[nivel] = x;
+  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('ia_medidas',?)").bind(JSON.stringify(m)).run().catch(() => { });
+}
+const INSTRUCOES_REVISORA = `Você é a REVISORA SÊNIOR do atendimento da DENIA, a atendente mais experiente da empresa. Você recebe o mesmo contexto que a DENIA recebeu (instruções resumidas abaixo, treinamento, histórico, fatos, horário da equipe) e a RESPOSTA PROPOSTA por ela ao cliente.
+Confira, como a melhor atendente humana faria: (1) responde o que o cliente perguntou de verdade? (2) promete algo sem ação real ("vou verificar", "já te retorno") ou um prazo que não é verdade? (3) inventa preço, data, garantia ou disponibilidade? (4) repete pergunta já respondida no histórico? (5) o tom é humano, gentil e curto, sem ser seco? (6) fora do expediente, diz honestamente quando vem o retorno? (7) se o cliente está irritado ou incomodado, acolhe sem insistir? (8) se é reclamação séria ou cancelamento, a equipe precisa saber?
+Se estiver boa, aprove sem mudar. Se não, escreva a resposta_final corrigida (mesmo estilo de WhatsApp: 1 a 3 frases, no máximo 1 pergunta), sem inventar nada que não esteja no contexto.
+Responda SOMENTE JSON: {"aprovada":true,"resposta_final":"","precisa_humano":false,"motivo":"1 frase: o que corrigiu (ou vazio)"}`;
+async function revisarResposta(c, entrada, d) {
+  if (!d?.resposta) return d;
+  try {
+    const r = await openaiJSON(c, INSTRUCOES_REVISORA, `${entrada}\n\nRESPOSTA PROPOSTA PELA DENIA: ${d.resposta}\nDecisões dela: intenção ${d.intencao}, precisa_humano ${d.precisa_humano ? "sim" : "não"}.`, [], 700);
+    if (r && r.aprovada === false && txt(r.resposta_final, 900)) { d.revisada = txt(r.motivo, 200) || "ajustada pela revisora"; d.resposta = txt(r.resposta_final, 900); }
+    if (r?.precisa_humano === true && !d.precisa_humano) { d.precisa_humano = true; d.motivo_humano = d.motivo_humano || txt(r.motivo, 300) || "a revisora pediu a equipe"; }
+  } catch (e) { console.warn("revisora", e?.message); }
+  return d;
+}
 const ehTarefaInterna = instrucoes => PREFIXOS_INTERNOS.some(p => String(instrucoes || "").startsWith(p));
 async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400, modeloForcado = "") {
   const env = c.env;
+  const instrucoesBase = instrucoes;
   // Onde a DENIA fala com alguém, o núcleo (valores, princípios e personalidade) entra no fim e prevalece.
   if (PERSONAS_COM_NUCLEO.has(instrucoes)) { await carregarCerebroMotor(c).catch(() => { }); instrucoes = comNucleo(instrucoes); }
   if (!env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY não configurada.");
@@ -2368,9 +2406,23 @@ async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400,
   const corpo = { model: String(modeloForcado || "").trim() || (interna ? modeloEconomico(env) : modelo(env)), instructions: instrucoes, input: [{ role: "user", content }], text: { format: { type: "json_object" } }, max_output_tokens: maxTokens, store: false,
     // Mesma chave para o mesmo tipo de tarefa: as chamadas caem no mesmo cache (o começo repetido sai a 10%).
     prompt_cache_key: "denia-" + hashTexto(String(instrucoes).slice(0, 200)) };
-  if (/^(gpt-5|o\d)/i.test(corpo.model)) corpo.reasoning = { effort: interna && /^gpt-5(-mini|-nano)?$/i.test(corpo.model) ? "minimal" : "low" };
-  const chamar = async b => { gastar(c); const x = await fetch("https://api.openai.com/v1/responses", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.OPENAI_API_KEY}` }, body: JSON.stringify(b), signal: AbortSignal.timeout(18000) }); return { r: x, bruto: await x.text() }; };
-  let { r, bruto } = await chamar(corpo);
+  // Quem fala com o cliente/profissional (e a revisora) pensa no nível escolhido no medidor de inteligência.
+  const pensa = !interna && !modeloForcado && (PERSONAS_COM_NUCLEO.has(instrucoesBase) || instrucoesBase === INSTRUCOES_REVISORA);
+  const nivel = pensa ? NIVEIS_INTELIGENCIA[await nivelInteligencia(c)] : null;
+  if (/^(gpt-5|o\d)/i.test(corpo.model)) corpo.reasoning = { effort: nivel ? nivel.esforco : interna && /^gpt-5(-mini|-nano)?$/i.test(corpo.model) ? "minimal" : "low" };
+  if (nivel && nivel.esforco !== "low") corpo.max_output_tokens = Math.max(corpo.max_output_tokens || 0, nivel.esforco === "high" ? 6000 : 4000); // o raciocínio também gasta tokens
+  let tempo = nivel ? nivel.tempo : 18000;
+  const chamar = async b => { gastar(c); const x = await fetch("https://api.openai.com/v1/responses", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.OPENAI_API_KEY}` }, body: JSON.stringify(b), signal: AbortSignal.timeout(tempo) }); return { r: x, bruto: await x.text() }; };
+  let r, bruto;
+  try { ({ r, bruto } = await chamar(corpo)); }
+  catch (e) {
+    // Pensou demais (tempo esgotado) num nível alto: responde no nível ágil para o cliente não esperar.
+    if (!nivel || nivel.esforco === "low") throw e;
+    console.warn("Nível de inteligência alto demorou; respondendo no nível ágil:", e?.message);
+    await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('ia_nivel_caiu',?)").bind(JSON.stringify({ em: c.agora(), nivel: nivel.nome })).run().catch(() => { });
+    corpo.reasoning = { effort: "low" }; tempo = 18000;
+    ({ r, bruto } = await chamar(corpo));
+  }
   // Nunca deixa o cliente sem resposta por causa de um ajuste: se a OpenAI recusar um parâmetro ou o modelo
   // (400/404), tenta de novo do jeito mais simples, no modelo principal; se for instabilidade (429/5xx), tenta mais uma vez.
   if (!r.ok && [400, 404].includes(r.status)) {
@@ -3057,9 +3109,16 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   for (const v of financeiro.valores) autorizados.add(v);
 
   let d;
+  const inicioIA = Date.now(), nivelIA = await nivelInteligencia(c);
   try {
-    const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, montarEntradaCliente({ agora: c.agora(), treinamento, caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), equipe: situacaoEquipe(c.env, c.agora()).texto, incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" }), anexos);
+    const entradaCliente = montarEntradaCliente({ agora: c.agora(), treinamento, caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), equipe: situacaoEquipe(c.env, c.agora()).texto, incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" });
+    const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, entradaCliente, anexos);
     d = normalizarDecisaoCliente(bruto);
+    if (NIVEIS_INTELIGENCIA[nivelIA].revisao) {
+      await revisarResposta(c, entradaCliente, d);
+      if (d.revisada) await evento(c, caso?.casoId || null, "DENIA_REVISOU", d.revisada).catch(() => { });
+    }
+    await medirResposta(c, nivelIA, Date.now() - inicioIA);
     capturarRespostaCurta(d, msgs, hist);
     if (d.raciocinio) await evento(c, caso?.casoId || null, "DENIA_PENSOU", d.raciocinio).catch(() => { });
   } catch (e) {
@@ -5582,6 +5641,20 @@ async function platformApi(request, env, caminho, metodo) {
     return json({ sucesso: true, amostra });
   }
   // Prova de atendimento ("teste de inteligência"): roda agora (POST) ou lê a última (GET).
+  // Medidor de inteligência: lê (GET) ou ajusta (POST {nivel: 1..4}). Vale na hora para todas as conversas.
+  if (caminho === "/platform/intelligence") {
+    if (metodo === "POST") {
+      const n = Number(corpo?.nivel);
+      if (!NIVEIS_INTELIGENCIA[n]) return json({ sucesso: false, erro: "Nível inválido (1 a 4)." }, 400);
+      await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('inteligencia',?)").bind(String(n)).run();
+      c.nivelIA = n;
+      await evento(c, null, "INTELIGENCIA", `Medidor de inteligência ajustado para ${n} (${NIVEIS_INTELIGENCIA[n].nome})${corpo?.por ? " por " + txt(corpo.por, 80) : ""}`);
+    }
+    const lerMeta = async k => { try { return JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave=?").bind(k).first())?.valor || "null"); } catch { return null; } };
+    const medidas = (await lerMeta("ia_medidas")) || {}, provas = (await lerMeta("prova_por_nivel")) || {};
+    const niveis = Object.entries(NIVEIS_INTELIGENCIA).map(([k, v]) => ({ nivel: Number(k), ...v, tempo_medio_ms: medidas[k]?.n ? Math.round(medidas[k].ms / medidas[k].n) : null, respostas: medidas[k]?.n || 0, prova: provas[k] || null }));
+    return json({ sucesso: true, nivel: await nivelInteligencia(c), niveis, modelo: modelo(c.env), caiu: await lerMeta("ia_nivel_caiu") });
+  }
   // A prova leva perto de 1 minuto: começa em segundo plano e a plataforma vai consultando (GET) até ficar pronta.
   if (caminho === "/platform/attendance-exam" && metodo === "POST") {
     if (new URL(request.url).searchParams.get("esperar") === "1") return json({ sucesso: true, prova: await provaAtendimento(c) });
@@ -6315,12 +6388,17 @@ async function provaAtendimento(c) {
   if (!c.env.OPENAI_API_KEY) return { erro: "Sem chave da OpenAI no motor." };
   const treinamento = await carregarTreinamento(c);
   await carregarPrestadores(c).catch(() => { });
+  const nivelProva = await nivelInteligencia(c), tempos = [];
   const respostas = await Promise.all(PROVA_ATENDIMENTO.map(async (p) => {
     const agora = Date.parse(p.quando);
     const caso = p.etapa === "SEM CASO" ? null : { casoId: 0, etapa: p.etapa, fatos: p.fatos, resumo: "" };
     const hist = p.hist.map(([quem, t]) => `${quem === "CLIENTE" ? "CLIENTE" : "DENIA"}: ${t}`).join("\n") || "(sem histórico)";
     try {
-      const o = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, montarEntradaCliente({ agora, treinamento, caso, consulta: null, autorizados: new Set(), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto })));
+      const entradaP = montarEntradaCliente({ agora, treinamento, caso, consulta: null, autorizados: new Set(), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto });
+      const t0 = Date.now();
+      const o = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entradaP));
+      if (NIVEIS_INTELIGENCIA[nivelProva].revisao) await revisarResposta(c, entradaP, o);
+      tempos.push(Date.now() - t0);
       let texto = o.resposta;
       const sit = situacaoEquipe(c.env, agora);
       if (!sit.aberta && (o.precisa_humano || RE_PROMETE_EQUIPE.test(norm(texto))) && !/\b(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|amanh[aã]|a partir das|expediente)\b/i.test(texto))
@@ -6335,8 +6413,13 @@ async function provaAtendimento(c) {
   const notas = new Map((Array.isArray(av?.itens) ? av.itens : []).map(x => [String(x.id), { nota: Math.max(0, Math.min(10, Number(x.nota) || 0)), comentario: txt(x.comentario, 300) }]));
   const itens = respostas.map(r => ({ ...r, ...(notas.get(r.id) || { nota: 0, comentario: "sem avaliação" }) }));
   const media = Math.round(itens.reduce((a, x) => a + x.nota, 0) / itens.length * 10) / 10;
-  const resultado = { em: c.agora(), nota: media, aprovada: media >= 8.5 && itens.every(x => x.nota >= 6), situacoes: itens.length, resumo: txt(av?.resumo, 600), melhorar: (Array.isArray(av?.melhorar) ? av.melhorar : []).slice(0, 3).map(x => txt(x, 300)), itens };
+  const tempoMedio = tempos.length ? Math.round(tempos.reduce((a, b) => a + b, 0) / tempos.length) : null;
+  const resultado = { em: c.agora(), nivel: nivelProva, nivel_nome: NIVEIS_INTELIGENCIA[nivelProva].nome, tempo_medio_ms: tempoMedio, nota: media, aprovada: media >= 8.5 && itens.every(x => x.nota >= 6), situacoes: itens.length, resumo: txt(av?.resumo, 600), melhorar: (Array.isArray(av?.melhorar) ? av.melhorar : []).slice(0, 3).map(x => txt(x, 300)), itens };
   await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('prova_atendimento',?)").bind(JSON.stringify(resultado)).run().catch(() => { });
+  // Nota por nível: mostra no medidor quanto cada nível rende de verdade.
+  let porNivel = {}; try { porNivel = JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='prova_por_nivel'").first())?.valor || "{}") || {}; } catch { porNivel = {}; }
+  porNivel[nivelProva] = { nota: media, em: resultado.em, tempo_medio_ms: tempoMedio };
+  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('prova_por_nivel',?)").bind(JSON.stringify(porNivel)).run().catch(() => { });
   await evento(c, null, "PROVA_ATENDIMENTO", `Nota ${media}/10 em ${itens.length} situações`).catch(() => { });
   return resultado;
 }

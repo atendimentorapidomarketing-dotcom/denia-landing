@@ -2752,3 +2752,27 @@ test("Prova de atendimento: situações difíceis passam pelo mesmo cérebro, co
   const g = await (await api(a, "/platform/attendance-exam")).json();
   assert.equal(g.prova.nota, r.prova.nota, "a última prova fica guardada");
 });
+
+test("Medidor de inteligência: muda de verdade o raciocínio da IA; no nível máximo a revisora sênior corrige a resposta antes de sair", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  const g0 = await (await api(a, "/platform/intelligence")).json();
+  assert.equal(g0.nivel, 1); assert.equal(g0.niveis.length, 4);
+  a.llmCliente = () => decisao({ resposta: "Olá! Como posso ajudar?" });
+  await a.cliente(CLI, "Oi");
+  assert.equal(a.llm.filter(x => x.papel === "cliente").at(-1).esforco, "low", "nível 1: raciocínio baixo");
+  assert.equal((await (await api(a, "/platform/intelligence", { method: "POST", body: JSON.stringify({ nivel: 2 }) })).json()).nivel, 2);
+  a.avancar(60000); await a.cliente(CLI, "Tudo bem?");
+  assert.equal(a.llm.filter(x => x.papel === "cliente").at(-1).esforco, "medium", "nível 2: raciocínio médio");
+  await api(a, "/platform/intelligence", { method: "POST", body: JSON.stringify({ nivel: 4 }) });
+  let revisou = "";
+  a.llmCliente = () => decisao({ resposta: "Vou verificar." });
+  a.llmRevisora = (e) => { revisou = e; return { aprovada: false, resposta_final: "Sim, fazemos lavagem de sofá! Em qual bairro você está?", motivo: "promessa vaga trocada por resposta direta" }; };
+  a.avancar(60000); await a.cliente(CLI, "Vocês lavam sofá?");
+  assert.equal(a.llm.filter(x => x.papel === "cliente").at(-1).esforco, "high", "nível 4: raciocínio alto");
+  assert.match(revisou, /RESPOSTA PROPOSTA PELA DENIA: Vou verificar\./, "a revisora vê o mesmo contexto e a resposta proposta");
+  assert.equal(a.ultimoPara(CLI), "Sim, fazemos lavagem de sofá! Em qual bairro você está?", "sai a resposta corrigida");
+  assert.ok(a.DB.q("SELECT 1 FROM d30_eventos WHERE tipo='DENIA_REVISOU'").length);
+  const g = await (await api(a, "/platform/intelligence")).json();
+  assert.ok(g.niveis.find(n => n.nivel === 1).respostas >= 1 && g.niveis.find(n => n.nivel === 4).respostas >= 1, "o tempo de resposta é medido por nível");
+  assert.equal((await api(a, "/platform/intelligence", { method: "POST", body: JSON.stringify({ nivel: 9 }) })).status, 400);
+});

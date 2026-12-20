@@ -1706,15 +1706,17 @@
     const ajuda = h("div", { class: "cerebro-ajuda", text: "Arraste para girar · role para aproximar · clique numa parte para abrir" });
     palco.append(tela, dica, controles, ajuda, cursorMao, caixaCamera);
     const consciencia = h("div", { class: "cerebro-consciencia" });
+    const intel = h("div", {});
     const provaAt = h("div", {});
     const diario = h("div", {});
     const ate = new Date(d.ate_ms).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
     area.replaceChildren(
       h("div", { class: "acoes", style: "margin-bottom:8px" }, h("span", { class: "sub", text: `Aberto até ${ate} · versão ${d.versao}` }),
         botao("Trancar agora", async () => { await api("/api/cerebro/trancar", { metodo: "POST", corpo: {} }).catch(() => {}); el.replaceChildren(); paginaCerebro(el, _p, vivo); }, "btn-secundario btn-pequeno")),
-      palco, legenda, provaAt, consciencia, diario);
+      palco, legenda, intel, provaAt, consciencia, diario);
     montarDiario();
     montarConsciencia();
+    montarInteligencia(intel);
     montarProvaAtendimento(provaAt);
 
     // Nuvem de pontos com forma de cérebro (dois hemisférios com giros, cerebelo e tronco).
@@ -2000,6 +2002,75 @@
         (m.recentes || []).length ? h("details", { open: true }, h("summary", { text: "Quem fez o quê, e quando (todas as empresas)" }), h("ul", { class: "lista-saude" }, m.recentes.map(x => h("li", {}, h("span", {}, h("strong", { text: `${x.empresa} · ${x.acao}` }), h("span", { class: "sub", text: `${new Date(x.ms).toLocaleString(LOCALE)} · ${x.quem}${x.detalhe ? " · " + x.detalhe : ""}` })))))) : null], confirmar: "Fechar" });
     }
     // Prova de atendimento: o "teste de inteligência" dela contra a melhor atendente humana.
+    // Medidor de inteligência: o nível muda de verdade o raciocínio da IA (esforço, tempo, revisora sênior).
+    async function montarInteligencia(caixa) {
+      let r = null;
+      try { r = await api("/api/cerebro/inteligencia"); } catch (e) { caixa.replaceChildren(h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0", text: "Medidor de inteligência" }), h("p", { class: "sub", text: e.message }))); return; }
+      const m0 = (r.motores || []).find(x => !x.erro) || (r.motores || [])[0] || {};
+      if (!m0.niveis) { caixa.replaceChildren(h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0", text: "Medidor de inteligência" }), h("p", { class: "sub", text: "O motor de atendimento não respondeu agora. Tente de novo em instantes." }))); return; }
+      const NS = "http://www.w3.org/2000/svg";
+      const sv = (tag, at = {}) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) e.setAttribute(k, v); return e; };
+      const atual = Number(m0.nivel) || 1, info = m0.niveis.find(n => n.nivel === atual) || m0.niveis[0];
+      const RAC = { low: "Curto", medium: "Médio", high: "Profundo" };
+      const seg = v => v == null ? "—" : (v / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 1 }) + " s";
+      // Mostrador em arco: 4 faixas (1 a 4), ponteiro no nível atual. Clique numa faixa para mudar.
+      const cx = 160, cy = 160, R = 120, ang = i => Math.PI + (i / 4) * Math.PI;
+      const ponto = (a, raio) => [cx + raio * Math.cos(a), cy + raio * Math.sin(a)];
+      const svg = sv("svg", { viewBox: "0 0 320 190", class: "intel-arco", role: "img", "aria-label": `Nível ${atual} de 4: ${info.nome}` });
+      const defs = sv("defs"), gr = sv("linearGradient", { id: "intel-grad", x1: "0", x2: "1", y1: "0", y2: "0" });
+      [["0", "#22d3ee"], ["0.5", "#818cf8"], ["1", "#f472b6"]].forEach(([o, c]) => gr.appendChild(sv("stop", { offset: o, "stop-color": c })));
+      defs.appendChild(gr); svg.appendChild(defs);
+      for (let t = 0; t <= 40; t++) { const a = Math.PI + (t / 40) * Math.PI, [x1, y1] = ponto(a, R + 14), [x2, y2] = ponto(a, R + (t % 10 ? 19 : 25)); svg.appendChild(sv("line", { x1, y1, x2, y2, class: "intel-risco" })); }
+      for (let i = 0; i < 4; i++) {
+        const a1 = ang(i) + 0.03, a2 = ang(i + 1) - 0.03, [x1, y1] = ponto(a1, R), [x2, y2] = ponto(a2, R);
+        const faixa = sv("path", { d: `M${x1} ${y1} A${R} ${R} 0 0 1 ${x2} ${y2}`, class: "intel-faixa" + (i < atual ? " ligada" : ""), tabindex: "0", role: "button", "aria-label": `Nível ${i + 1}: ${m0.niveis[i].nome}` });
+        faixa.addEventListener("click", () => mudar(i + 1)); faixa.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); mudar(i + 1); } });
+        svg.appendChild(faixa);
+        const [lx, ly] = ponto((a1 + a2) / 2, R - 26); const t = sv("text", { x: lx, y: ly, class: "intel-num" }); t.textContent = String(i + 1); svg.appendChild(t);
+      }
+      // A CSP do site bloqueia style= por atributo: o giro do ponteiro vai pelo CSSOM, animando do nível anterior.
+      const ponteiro = sv("g", { class: "intel-ponteiro" });
+      const anguloDe = n => -90 + ((n - 0.5) / 4) * 180;
+      ponteiro.style.transform = `rotate(${anguloDe(caixa._nivelAnterior || atual)}deg)`;
+      requestAnimationFrame(() => requestAnimationFrame(() => { ponteiro.style.transform = `rotate(${anguloDe(atual)}deg)`; }));
+      caixa._nivelAnterior = atual;
+      ponteiro.appendChild(sv("line", { x1: cx, y1: cy, x2: cx, y2: cy - R + 6 })); ponteiro.appendChild(sv("circle", { cx, cy, r: "9" }));
+      svg.appendChild(ponteiro);
+      let ocupado = false;
+      async function mudar(n) {
+        if (ocupado || n === atual || n < 1 || n > 4) return;
+        ocupado = true; caixa.classList.add("intel-mudando");
+        try { await api("/api/cerebro/inteligencia", { metodo: "POST", corpo: { nivel: n } }); aviso(`Inteligência ajustada para o nível ${n} (${m0.niveis[n - 1].nome}). Já vale na próxima resposta.`, "ok"); }
+        catch (e) { aviso(e.message, "erro"); }
+        ocupado = false; await montarInteligencia(caixa); caixa.classList.remove("intel-mudando");
+      }
+      const dado = (rotulo, valor, dica) => h("div", { class: "intel-dado", title: dica || "" }, h("span", { text: rotulo }), h("strong", { text: valor }));
+      const caiuRecente = m0.caiu && Date.now() - m0.caiu.em < 24 * 3600e3;
+      const linhas = m0.niveis.map(n => h("tr", { class: n.nivel === atual ? "atual" : "" },
+        h("td", { text: `${n.nivel} · ${n.nome}` }), h("td", { text: RAC[n.esforco] || n.esforco }), h("td", { text: n.revisao ? "Sim" : "Não" }),
+        h("td", { text: n.custo }), h("td", { text: n.respostas ? `${seg(n.tempo_medio_ms)} (${n.respostas})` : "—" }), h("td", { text: n.prova ? `${n.prova.nota}/10` : "—" })));
+      caixa.replaceChildren(h("section", { class: "cartao vidro intel" },
+        h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Medidor de inteligência" }), h("span", { class: "selo", text: m0.modelo || "" })),
+        h("p", { class: "sub", text: "Gire para cima e ela pensa mais antes de responder ao cliente (de verdade: muda o esforço de raciocínio do modelo e, no nível 4, toda resposta passa por uma revisora sênior antes de sair). Mais nível = mais qualidade, mais tempo e mais custo de IA." }),
+        h("div", { class: "intel-corpo" },
+          h("div", { class: "intel-mostrador" }, svg,
+            h("div", { class: "intel-centro" }, h("strong", { text: String(atual) }), h("span", { text: info.nome })),
+            h("div", { class: "intel-botoes" },
+              botao("−", () => mudar(atual - 1), "btn-secundario btn-pequeno"),
+              botao("+", () => mudar(atual + 1), "btn-primario btn-pequeno"))),
+          h("div", { class: "intel-dados" },
+            h("p", { style: "margin:0 0 8px" }, h("strong", { text: info.descricao })),
+            dado("Raciocínio", RAC[info.esforco] || info.esforco, "Esforço de raciocínio enviado ao modelo em cada resposta"),
+            dado("Revisora sênior", info.revisao ? "Ligada" : "Desligada", "Segunda IA que confere e corrige a resposta antes de ir ao cliente"),
+            dado("Tempo limite", seg(info.tempo), "Se passar disso, ela responde no modo rápido para o cliente não ficar esperando"),
+            dado("Custo de IA", info.custo, "Estimativa em relação ao nível 1"),
+            dado("Tempo real medido", info.respostas ? `${seg(info.tempo_medio_ms)} em ${info.respostas} respostas` : "ainda sem medições", "Média real das últimas respostas neste nível"),
+            dado("Nota na prova", info.prova ? `${info.prova.nota}/10` : "faça a prova neste nível", "Prova de atendimento feita neste nível"))),
+        caiuRecente ? h("p", { class: "nota nota-alerta", text: `Atenção: em ${new Date(m0.caiu.em).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} o nível ${m0.caiu.nivel} demorou demais e ela respondeu no modo rápido para não deixar o cliente esperando.` }) : null,
+        h("div", { class: "tabela-rolagem" }, h("table", { class: "tabela intel-tabela" },
+          h("thead", {}, h("tr", {}, ["Nível", "Raciocínio", "Revisora", "Custo", "Tempo real", "Prova"].map(t => h("th", { text: t })))), h("tbody", {}, linhas))),
+        h("p", { class: "sub", style: "margin:8px 0 0", text: "Para comparar: escolha um nível e toque em \"Fazer a prova agora\" logo abaixo. A nota fica guardada por nível na tabela." })));
+    }
     async function montarProvaAtendimento(caixa) {
       const corN = n => n >= 8.5 ? "var(--verde)" : n >= 7 ? "var(--ambar)" : "var(--vermelho)";
       let r = null;
@@ -11715,6 +11786,13 @@ Botão só com texto = resposta.` })),
   const esperarSimples = ms => new Promise(r => setTimeout(r, ms));
 
   // Fala e só termina quando o áudio acaba.
+  // Afinador da voz (altura, timbre, ambiente, velocidade): carregado uma vez por empresa e aplicado em toda fala.
+  let ajusteVozDe = null;
+  async function carregarAjusteVoz(forcar) {
+    if (!window.DeniaVoz || !estado.org) return;
+    if (!forcar && ajusteVozDe === estado.org.id) return;
+    try { const c = await mk("voz/config", { fresco: true }); window.DeniaVoz.definir({ ...window.DeniaVoz.NEUTRO, ...(c.ajuste || {}) }); ajusteVozDe = estado.org.id; } catch { /* sem ajuste: voz normal */ }
+  }
   async function falar(texto, aoVivoRapido) {
     estadoAssistente("Falando…");
     try {
@@ -11724,6 +11802,8 @@ Botão só com texto = resposta.` })),
       if (assistente.audio) assistente.audio.pause();
       const audio = new Audio(url);
       assistente.audio = audio;
+      await carregarAjusteVoz();
+      if (window.DeniaVoz) await window.DeniaVoz.prepararElemento(audio);
       await new Promise(fim => { audio.onended = audio.onerror = audio.onpause = fim; audio.play().catch(fim); });
       URL.revokeObjectURL(url);
     } catch {
@@ -11832,7 +11912,16 @@ Botão só com texto = resposta.` })),
       const pc = new RTCPeerConnection();
       aoVivo.pc = pc;
       const audio = new Audio(); audio.autoplay = true; aoVivo.audio = audio;
-      pc.ontrack = e => { audio.srcObject = e.streams[0]; if (aoVivo.video) reuniao.ouvirDenia(e.streams[0]); };
+      pc.ontrack = e => {
+        audio.srcObject = e.streams[0]; if (aoVivo.video) reuniao.ouvirDenia(e.streams[0]);
+        if (window.DeniaVoz && !aoVivo.fx) {
+          aoVivo.fx = { parar() { } };
+          carregarAjusteVoz().then(() => window.DeniaVoz.ligarAoVivo(audio, e.streams[0])).then(fx => {
+            if (aoVivo.pc !== pc) { if (fx) fx.parar(); return; }
+            aoVivo.fx = fx || { parar() { } };
+          }).catch(() => { audio.muted = false; });
+        }
+      };
       pc.addTrack(fluxo.getTracks()[0], fluxo);
       const dc = pc.createDataChannel("oai-events");
       aoVivo.dc = dc;
@@ -11865,6 +11954,7 @@ Botão só com texto = resposta.` })),
     try { if (aoVivo.dc) aoVivo.dc.close(); } catch { /* já fechado */ }
     try { if (aoVivo.pc) aoVivo.pc.close(); } catch { /* já fechado */ }
     if (aoVivo.fluxo) aoVivo.fluxo.getTracks().forEach(t => t.stop());
+    if (aoVivo.fx) { try { aoVivo.fx.parar(); } catch { /* ok */ } aoVivo.fx = null; }
     if (aoVivo.audio) { aoVivo.audio.srcObject = null; }
     aoVivo.pc = aoVivo.dc = aoVivo.fluxo = aoVivo.audio = null;
     if (assistente.continua) { assistente.continua = false; if (assistente.gravador && assistente.gravador.state === "recording") assistente.gravador.stop(); }
@@ -12273,6 +12363,7 @@ Botão só com texto = resposta.` })),
       trocar(caixa,
         h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Voz da DENIA" }), ouvir),
         h("p", { style: "margin:0" }, "Voz atual: ", h("strong", { text: atual })),
+        afinadorVoz(cfg, true, novo => { cfg = { ...cfg, ...novo }; ajusteVozDe = estado.org.id; }),
         h("details", { open: cfg.provedor !== "elevenlabs" }, h("summary", { text: "Vozes naturais (prontas)" }),
           h("div", { class: "formulario", style: "margin-top:10px" }, campo("Voz", selVoz), campo("Jeito de falar (opcional)", estilo, "Ex.: carioca, animada, fala devagar e sorrindo."), h("div", { class: "acoes" }, salvarNatural))),
         h("details", { open: cfg.provedor === "elevenlabs" || cfg.eleven_configurada }, h("summary", { text: "Usar a minha voz" }),
@@ -12283,6 +12374,154 @@ Botão só com texto = resposta.` })),
     };
     desenhar();
     return caixa;
+  }
+  // Afinador da voz da DENIA: botões giratórios (altura, timbre, ambiente, volume, velocidade) com espectro ao vivo.
+  const PRESETS_VOZ = [
+    ["Natural", {}],
+    ["Mais grave", { tom: -2, corpo: 3, brilho: -1 }],
+    ["Mais aguda", { tom: 2, corpo: -2, brilho: 2 }],
+    ["Estúdio quente", { corpo: 3, presenca: 1, brilho: -1, ambiente: 0.06 }],
+    ["Clara e próxima", { corpo: -1, presenca: 4, brilho: 3 }],
+    ["Calma", { tom: -1, velocidade: 0.9, presenca: -1, ambiente: 0.1 }],
+    ["Energia", { tom: 1, velocidade: 1.12, presenca: 3, brilho: 2 }],
+    ["Rádio", { corpo: -6, presenca: 6, brilho: -5, volume: 1.1 }]
+  ];
+  const BOTOES_VOZ = [
+    { k: "tom", nome: "Altura", un: " st", passo: 0.5, fmt: v => (v > 0 ? "+" : "") + v.toLocaleString(LOCALE, { maximumFractionDigits: 1 }) + " st", dica: "Tom da voz em semitons: para baixo fica mais grave, para cima mais aguda" },
+    { k: "corpo", nome: "Corpo", passo: 0.5, fmt: v => (v > 0 ? "+" : "") + v.toLocaleString(LOCALE, { maximumFractionDigits: 1 }) + " dB", dica: "Graves (~250 Hz): voz mais encorpada ou mais leve" },
+    { k: "presenca", nome: "Presença", passo: 0.5, fmt: v => (v > 0 ? "+" : "") + v.toLocaleString(LOCALE, { maximumFractionDigits: 1 }) + " dB", dica: "Médios-agudos (~3 kHz): voz mais próxima e clara" },
+    { k: "brilho", nome: "Brilho", passo: 0.5, fmt: v => (v > 0 ? "+" : "") + v.toLocaleString(LOCALE, { maximumFractionDigits: 1 }) + " dB", dica: "Agudos (acima de 6 kHz): ar e brilho" },
+    { k: "ambiente", nome: "Ambiente", passo: 0.02, fmt: v => Math.round(v * 200) + "%", dica: "Sensação de sala (reverberação)" },
+    { k: "volume", nome: "Volume", passo: 0.05, fmt: v => Math.round(v * 100) + "%", dica: "Volume da voz (com limitador para não distorcer)" },
+    { k: "velocidade", nome: "Velocidade", passo: 0.05, fmt: v => v.toLocaleString(LOCALE, { maximumFractionDigits: 2 }) + "×", dica: "Ritmo da fala gravada (ao vivo o ritmo é o da conversa)" }
+  ];
+  function botaoGiratorio(def, lim, valor, aoMudar) {
+    const NS = "http://www.w3.org/2000/svg";
+    const sv = (tag, at) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) e.setAttribute(k, v); return e; };
+    const A0 = 135, A1 = 405, R = 30, C = 40;
+    const ponto = a => [C + R * Math.cos(a * Math.PI / 180), C + R * Math.sin(a * Math.PI / 180)];
+    const arco = (a, b) => { const [x1, y1] = ponto(a), [x2, y2] = ponto(b); return `M${x1} ${y1} A${R} ${R} 0 ${b - a > 180 ? 1 : 0} 1 ${x2} ${y2}`; };
+    const svg = sv("svg", { viewBox: "0 0 80 80", "aria-hidden": "true" });
+    const trilho = sv("path", { d: arco(A0, A1), class: "giro-trilho" }), cheio = sv("path", { d: "", class: "giro-cheio" });
+    const marca = sv("line", { x1: C, y1: C, x2: C, y2: C - R + 8, class: "giro-marca" });
+    svg.append(trilho, cheio, sv("circle", { cx: C, cy: C, r: R - 9, class: "giro-miolo" }), marca);
+    const leitura = h("strong", { class: "giro-valor" });
+    const el = h("div", { class: "giro", tabindex: "0", role: "slider", "aria-label": def.nome, "aria-valuemin": String(lim.min), "aria-valuemax": String(lim.max), title: def.dica }, svg, leitura, h("span", { class: "giro-nome", text: def.nome }));
+    let v = valor;
+    const pos = x => (x - lim.min) / (lim.max - lim.min);
+    function desenhar() {
+      const ang = A0 + pos(v) * (A1 - A0);
+      const zero = lim.min < 0 ? A0 + pos(0) * (A1 - A0) : A0;
+      cheio.setAttribute("d", Math.abs(ang - zero) < 0.5 ? "" : arco(Math.min(zero, ang), Math.max(zero, ang)));
+      marca.setAttribute("transform", `rotate(${ang - 270} ${C} ${C})`);
+      leitura.textContent = def.fmt(v);
+      el.setAttribute("aria-valuenow", String(v)); el.setAttribute("aria-valuetext", def.fmt(v));
+      el.classList.toggle("mexido", Math.abs(v - (lim.padrao ?? 0)) > 1e-6);
+    }
+    function definir(n, avisar = true) {
+      const q = Math.round(Math.min(lim.max, Math.max(lim.min, n)) / def.passo) * def.passo;
+      const novo = Math.round(q * 100) / 100;
+      if (novo === v && avisar) return;
+      v = novo; desenhar(); if (avisar) aoMudar(v);
+    }
+    let arrasto = null;
+    el.addEventListener("pointerdown", e => { e.preventDefault(); el.focus(); el.setPointerCapture(e.pointerId); arrasto = { y: e.clientY, x: e.clientX, v }; el.classList.add("girando"); });
+    el.addEventListener("pointermove", e => { if (!arrasto) return; const d = (arrasto.y - e.clientY) + (e.clientX - arrasto.x) * 0.5; definir(arrasto.v + d / 160 * (lim.max - lim.min)); });
+    const soltar = () => { arrasto = null; el.classList.remove("girando"); };
+    el.addEventListener("pointerup", soltar); el.addEventListener("pointercancel", soltar);
+    el.addEventListener("dblclick", () => definir(lim.padrao ?? 0));
+    el.addEventListener("wheel", e => { e.preventDefault(); definir(v + (e.deltaY < 0 ? 1 : -1) * def.passo); }, { passive: false });
+    el.addEventListener("keydown", e => {
+      const mapa = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 4, PageDown: -4 };
+      if (mapa[e.key]) { e.preventDefault(); definir(v + mapa[e.key] * def.passo); }
+      else if (e.key === "Home") { e.preventDefault(); definir(lim.min); } else if (e.key === "End") { e.preventDefault(); definir(lim.max); }
+    });
+    desenhar();
+    return { el, definir: n => definir(n, false), valor: () => v };
+  }
+  function afinadorVoz(cfg, admin, aoSalvar) {
+    const lims = cfg.limites_ajuste || {};
+    const salvo = { ...(window.DeniaVoz ? window.DeniaVoz.NEUTRO : {}), ...(cfg.ajuste || {}) };
+    let atual = { ...salvo };
+    const espectro = h("canvas", { class: "afinador-espectro", width: "640", height: "120", "aria-hidden": "true" });
+    const estadoTxt = h("span", { class: "afinador-estado", text: "PRONTA" });
+    const sujo = () => BOTOES_VOZ.some(b => Math.abs((atual[b.k] ?? 0) - (salvo[b.k] ?? 0)) > 1e-6);
+    let salvarBtn = null;
+    const mudou = () => { if (sujo()) ajusteVozDe = null; if (window.DeniaVoz) window.DeniaVoz.definir(atual); if (assistente.audio) { try { assistente.audio.playbackRate = atual.velocidade; } catch { /* ok */ } } if (amostraAudio) { try { amostraAudio.playbackRate = atual.velocidade; } catch { /* ok */ } } if (salvarBtn) salvarBtn.disabled = !sujo(); };
+    const giros = BOTOES_VOZ.map(b => botaoGiratorio(b, lims[b.k] || { min: -6, max: 6, padrao: 0 }, atual[b.k] ?? 0, n => { atual[b.k] = n; mudou(); }));
+    const presets = h("div", { class: "afinador-presets" }, PRESETS_VOZ.map(([nome, p]) => h("button", { type: "button", class: "chip", text: nome, onclick: () => {
+      atual = { ...(window.DeniaVoz ? window.DeniaVoz.NEUTRO : {}), ...p };
+      giros.forEach((g, i) => g.definir(atual[BOTOES_VOZ[i].k]));
+      mudou(); testar();
+    } })));
+    // Amostra gravada uma vez só: girar os botões e ouvir de novo não gera custo novo de voz.
+    let amostra = null, amostraAudio = null, animando = false;
+    async function testar(b) {
+      if (!window.DeniaVoz) { aviso("Este navegador não permite ajustar a voz.", "erro"); return; }
+      try {
+        if (b) b.disabled = true;
+        estadoTxt.textContent = amostra ? "TOCANDO" : "GERANDO AMOSTRA";
+        if (!amostra) {
+          const r = await fetch(`/api/orgs/${estado.org.id}/assistente/falar`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", "x-denia": "1", "x-denia-idioma": IDIOMA }, body: JSON.stringify({ texto: "Oi! Eu sou a DENIA. Estou ajustando a minha voz agora: a altura, o timbre e o ambiente. Ficou do jeito que você gosta?" }) });
+          if (!r.ok) throw new Error("A voz não está disponível agora (confira a chave da OpenAI em Integrações).");
+          amostra = URL.createObjectURL(await r.blob());
+        }
+        pararFala();
+        if (amostraAudio) amostraAudio.pause();
+        const audio = new Audio(amostra);
+        amostraAudio = audio;
+        await window.DeniaVoz.prepararElemento(audio, { forcar: true });
+        estadoTxt.textContent = "TOCANDO";
+        animarEspectro();
+        await new Promise(fim => { audio.onended = audio.onerror = audio.onpause = fim; audio.play().catch(fim); });
+      } catch (e) { aviso(e.message || "Não consegui tocar a amostra.", "erro"); }
+      finally { if (b) b.disabled = false; estadoTxt.textContent = "PRONTA"; }
+    }
+    async function animarEspectro() {
+      if (animando || !window.DeniaVoz) return;
+      const an = await window.DeniaVoz.analisador().catch(() => null);
+      if (!an) return;
+      animando = true;
+      const g = espectro.getContext("2d"), dados = new Uint8Array(an.frequencyBinCount);
+      const cor = getComputedStyle(document.documentElement).getPropertyValue("--neon").trim() || "34, 211, 238";
+      const quadro = () => {
+        if (!espectro.isConnected) { animando = false; return; }
+        an.getByteFrequencyData(dados);
+        const W = espectro.width, H = espectro.height, barras = 64, larg = W / barras;
+        g.clearRect(0, 0, W, H);
+        let soma = 0;
+        for (let i = 0; i < barras; i++) {
+          const idx = Math.floor(Math.pow(i / barras, 1.7) * dados.length * 0.7), v = dados[idx] / 255; soma += v;
+          const alt = Math.max(2, v * H * 0.95);
+          const gr = g.createLinearGradient(0, H, 0, H - alt);
+          gr.addColorStop(0, `rgba(${cor}, 0.25)`); gr.addColorStop(1, `rgba(${cor}, 0.95)`);
+          g.fillStyle = gr; g.fillRect(i * larg + 1, H - alt, larg - 2, alt);
+        }
+        if (soma < 0.5 && (!amostraAudio || amostraAudio.paused) && (!assistente.audio || assistente.audio.paused)) { animando = false; g.clearRect(0, 0, W, H); return; }
+        requestAnimationFrame(quadro);
+      };
+      requestAnimationFrame(quadro);
+    }
+    const testarBtn = botao("▶ Testar a voz", (_e, b) => testar(b), "btn-secundario");
+    const zerar = botao("Zerar", () => { atual = { ...(window.DeniaVoz ? window.DeniaVoz.NEUTRO : {}) }; giros.forEach((g, i) => g.definir(atual[BOTOES_VOZ[i].k])); mudou(); }, "btn-secundario");
+    salvarBtn = admin ? botao("Salvar afinação", async (_e, b) => {
+      b.disabled = true;
+      try {
+        const novo = await mk("voz/config", { metodo: "POST", corpo: { ajuste: atual } });
+        Object.assign(salvo, novo.ajuste || {}); atual = { ...salvo };
+        if (window.DeniaVoz) window.DeniaVoz.definir(atual);
+        aviso("Afinação salva. Vale para toda fala da DENIA, inclusive ao vivo.", "ok");
+        if (aoSalvar) aoSalvar(novo);
+      } catch (e) { aviso(e.message, "erro"); b.disabled = false; }
+    }, "btn-primario") : null;
+    if (salvarBtn) salvarBtn.disabled = true;
+    return h("div", { class: "afinador" },
+      h("div", { class: "afinador-topo" }, h("strong", { text: "Afinador da voz" }), estadoTxt),
+      h("div", { class: "afinador-tela" }, espectro, h("div", { class: "afinador-grade" })),
+      h("div", { class: "afinador-giros" }, giros.map(g => g.el)),
+      presets,
+      h("p", { class: "sub", style: "margin:0", text: "Arraste os botões para cima ou para baixo (ou use a roda do mouse e as setas). Dois cliques voltam ao normal. A amostra é gerada uma vez e depois toca de graça a cada ajuste. A velocidade vale na fala gravada; ao vivo, o ritmo é o da conversa." }),
+      h("div", { class: "acoes" }, testarBtn, zerar, salvarBtn));
   }
   async function paginaDenia(el, _p, vivo) {
     const msgs = h("div", { class: "assistente-msgs voz-msgs", id: "voz-msgs", "aria-live": "polite" });
