@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## 34.40.0 (plataforma 3.96.0)
+- Medidor de inteligência (Cérebro, só a fundadora): 4 níveis que mudam de verdade como a IA de atendimento pensa. 1 Ágil (raciocínio curto, como era), 2 Atenta (raciocínio médio), 3 Analítica (raciocínio profundo), 4 Máxima (profundo + revisora sênior que confere e corrige cada resposta antes de ir ao cliente). Mostra o tempo real medido por nível, a nota da prova de atendimento por nível e o custo estimado. Se um nível alto demorar demais, ela responde no modo rápido para o cliente não esperar e o painel avisa. Toda mudança fica na auditoria (CEREBRO_INTELIGENCIA).
+- Motor: GET/POST /platform/intelligence; nível em d30_meta 'inteligencia' (ou INTELIGENCIA_NIVEL); medições em 'ia_medidas'; prova guardada por nível em 'prova_por_nivel'.
+- Afinador da voz (Voz da DENIA): botões giratórios de altura (±6 semitons), corpo, presença e brilho (equalizador de timbre), ambiente (sala), volume e velocidade, com espectro ao vivo, predefinições e amostra que toca de graça a cada ajuste. Vale para toda fala da DENIA no painel e também na conversa ao vivo (com o cancelamento de eco preservado). Processado no navegador, sem custo extra.
+
 ## 34.39.0 (plataforma 3.95.0)
 - Fim do vácuo: toda promessa de retorno ("vou verificar", "um momento", "já te retorno") fica anotada. Se em 15 min (PROMESSA_MIN) ninguém voltou com resposta de verdade, a equipe recebe um aviso urgente no Telegram ("⏰ A DENIA disse a fulana ... há X min") e o cliente recebe um retorno honesto. Quando o caso está com o profissional, o acompanhamento do profissional continua cuidando.
 - Sabe o horário da equipe (EQUIPE_HORARIO; padrão seg–sex 8h–18h e sáb 8h–12h, sem feriados). Fora do expediente, ela acolhe, pede detalhes e fotos, registra, avisa a equipe e diz com clareza quando vem o retorno ("segunda a partir das 8h"). Se ela encaminhar à equipe sem dizer quando, o sistema completa a frase.

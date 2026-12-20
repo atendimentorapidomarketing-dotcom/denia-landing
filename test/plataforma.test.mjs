@@ -1465,6 +1465,13 @@ test("Voz da DENIA — voz natural escolhida, voz clonada da pessoa (com autoriz
     assert.equal(cfg.voz_openai, "marin", "voz natural por padrão");
     cfg = (await p.req("/api/orgs/1/mk/voz/config", { metodo: "POST", quem: "admin", corpo: { voz_openai: "cedar", estilo: "Carioca, animado." } })).dados;
     assert.equal(cfg.voz_openai, "cedar");
+    // Afinador: altura, velocidade, timbre (corpo/presença/brilho), ambiente e volume, sempre dentro dos limites.
+    assert.deepEqual(cfg.ajuste, { tom: 0, velocidade: 1, corpo: 0, presenca: 0, brilho: 0, ambiente: 0, volume: 1 });
+    cfg = (await p.req("/api/orgs/1/mk/voz/config", { metodo: "POST", quem: "admin", corpo: { ajuste: { tom: 2.5, velocidade: 9, corpo: -20, presenca: "x", brilho: 3 } } })).dados;
+    assert.deepEqual(cfg.ajuste, { tom: 2.5, velocidade: 1.4, corpo: -8, presenca: 0, brilho: 3, ambiente: 0, volume: 1 });
+    cfg = (await p.req("/api/orgs/1/mk/voz/config", { metodo: "POST", quem: "admin", corpo: { ajuste: { ambiente: 0.2 } } })).dados;
+    assert.equal(cfg.ajuste.tom, 2.5, "mudar um botão não zera os outros"); assert.equal(cfg.ajuste.ambiente, 0.2);
+    assert.equal(cfg.voz_openai, "cedar"); assert.ok(cfg.limites_ajuste.tom.max === 6);
     let falado = null;
     p.openai = (url, corpo) => { if (url.endsWith("audio/speech")) { falado = corpo; return new Response(new Uint8Array([1]), { status: 200 }); } return {}; };
     await p.req("/api/orgs/1/assistente/falar", { metodo: "POST", quem: "admin", corpo: { texto: "Oi!" } });
@@ -5483,6 +5490,18 @@ test("Cérebro da DENIA: só o fundador, com 2 etapas e código novo; entra em t
   assert.equal(pa.dados.provas.length, 1, "uma prova por motor de atendimento");
   assert.equal(pa.dados.provas[0].prova, null, "ainda sem prova");
   assert.equal((await p.req("/api/cerebro/prova-atendimento", { quem: "dona" })).status, 403, "só a fundadora");
+  // Medidor de inteligência: lê e ajusta o nível real do motor (com auditoria).
+  const ig = await p.req("/api/cerebro/inteligencia", { quem: "admin" });
+  assert.equal(ig.status, 200, JSON.stringify(ig.dados));
+  assert.equal(ig.dados.motores[0].nivel, 1, "começa no nível 1 (como sempre foi)");
+  assert.equal(ig.dados.motores[0].niveis.length, 4);
+  assert.equal((await p.req("/api/cerebro/inteligencia", { metodo: "POST", quem: "admin", corpo: { nivel: 9 } })).status, 400);
+  const ig3 = await p.req("/api/cerebro/inteligencia", { metodo: "POST", quem: "admin", corpo: { nivel: 3 } });
+  assert.equal(ig3.status, 200, JSON.stringify(ig3.dados));
+  assert.equal(ig3.dados.motores[0].nivel, 3);
+  assert.equal(p.engine.DB.q("SELECT valor FROM d30_meta WHERE chave='inteligencia'")[0].valor, "3");
+  assert.ok(p.env.DB.q("SELECT acao FROM plt_auditoria").some(a => a.acao === "CEREBRO_INTELIGENCIA"));
+  assert.equal((await p.req("/api/cerebro/inteligencia", { quem: "dona" })).status, 403, "só a fundadora");
   assert.ok(c.regioes.find(r => r.id === "fe").conteudo.includes("nunca nega a Cristo"));
   assert.ok(c.memoria.empresas >= 1);
   // O cérebro (texto inicial) já entra em toda conversa, antes do núcleo.

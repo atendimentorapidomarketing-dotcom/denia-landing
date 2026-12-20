@@ -14,6 +14,24 @@ export const VOZES_OPENAI = [
   ["echo", "Echo — masculina, clara"], ["alloy", "Alloy — neutra"]
 ];
 const ESTILO_PADRAO = "Fale como uma pessoa de verdade da equipe: calorosa, segura e simpática, com ritmo natural de conversa, pausas curtas e entonação viva. Nada de tom de locutor ou de robô.";
+// Afinador da voz: aplicado no navegador (Web Audio) em tudo que a DENIA fala, inclusive ao vivo.
+export const AJUSTE_VOZ = {
+  tom: { min: -6, max: 6, padrao: 0 },          // semitons (altura)
+  velocidade: { min: 0.75, max: 1.4, padrao: 1 }, // só na fala gravada (ao vivo o ritmo é da conversa)
+  corpo: { min: -8, max: 8, padrao: 0 },        // dB em ~250 Hz (grave/peito)
+  presenca: { min: -8, max: 8, padrao: 0 },     // dB em ~3 kHz (clareza/proximidade)
+  brilho: { min: -8, max: 8, padrao: 0 },       // dB acima de ~6 kHz (ar/brilho)
+  ambiente: { min: 0, max: 0.5, padrao: 0 },    // mistura de reverberação (sala)
+  volume: { min: 0.5, max: 1.5, padrao: 1 }
+};
+export function normalizarAjuste(a) {
+  const o = {};
+  for (const [k, l] of Object.entries(AJUSTE_VOZ)) {
+    const v = Number(a?.[k]);
+    o[k] = Number.isFinite(v) ? Math.round(Math.min(l.max, Math.max(l.min, v)) * 100) / 100 : l.padrao;
+  }
+  return o;
+}
 const PRECO_ELEVEN_POR_CARACTERE = 0.0003; // estimativa (plano Creator); ajuste fino na fatura da ElevenLabs
 
 export async function configVoz(env, k, orgId) {
@@ -28,13 +46,14 @@ export async function configVoz(env, k, orgId) {
     eleven_voice_id: c.eleven_voice_id || null, eleven_nome: c.eleven_nome || null,
     eleven_chave: c.eleven_chave || null, // cifrada
     estabilidade: Number.isFinite(Number(c.estabilidade)) ? Math.min(1, Math.max(0, Number(c.estabilidade))) : 0.45,
-    semelhanca: Number.isFinite(Number(c.semelhanca)) ? Math.min(1, Math.max(0, Number(c.semelhanca))) : 0.85
+    semelhanca: Number.isFinite(Number(c.semelhanca)) ? Math.min(1, Math.max(0, Number(c.semelhanca))) : 0.85,
+    ajuste: normalizarAjuste(c.ajuste)
   };
 }
 async function salvar(env, orgId, c) {
   await env.DB.prepare("INSERT OR REPLACE INTO plt_meta(chave,valor) VALUES(?,?)").bind("voz_org_" + orgId, JSON.stringify(c)).run();
 }
-function publico(c) { const { eleven_chave, ...resto } = c; return { ...resto, eleven_configurada: Boolean(eleven_chave), vozes_openai: VOZES_OPENAI, estilo_padrao: ESTILO_PADRAO }; }
+function publico(c) { const { eleven_chave, ...resto } = c; return { ...resto, eleven_configurada: Boolean(eleven_chave), vozes_openai: VOZES_OPENAI, estilo_padrao: ESTILO_PADRAO, limites_ajuste: AJUSTE_VOZ }; }
 
 async function eleven(env, k, cfg, metodo, caminho, corpo, extra = {}) {
   const chave = cfg.eleven_chave ? await k.decifrar(env, cfg.eleven_chave) : extra.chave;
@@ -87,6 +106,7 @@ export async function rotasVoz(request, env, k, orgId, papel, resto) {
     if (typeof corpo.ao_vivo_com_minha_voz === "boolean") novo.ao_vivo_com_minha_voz = corpo.ao_vivo_com_minha_voz;
     if (corpo.estabilidade != null) novo.estabilidade = Math.min(1, Math.max(0, Number(corpo.estabilidade) || 0.45));
     if (corpo.semelhanca != null) novo.semelhanca = Math.min(1, Math.max(0, Number(corpo.semelhanca) || 0.85));
+    if (corpo.ajuste && typeof corpo.ajuste === "object") novo.ajuste = normalizarAjuste({ ...cfg.ajuste, ...corpo.ajuste });
     if (corpo.voz_eleven && /^[A-Za-z0-9]{10,40}$/.test(String(corpo.voz_eleven.id || ""))) { novo.eleven_voice_id = corpo.voz_eleven.id; novo.eleven_nome = String(corpo.voz_eleven.nome || "").slice(0, 80); novo.provedor = "elevenlabs"; }
     await salvar(env, orgId, novo);
     return json({ ok: true, ...publico(await configVoz(env, k, orgId)) });

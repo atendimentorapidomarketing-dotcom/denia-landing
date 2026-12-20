@@ -456,6 +456,31 @@ export async function rotasCerebro(request, env, sessao, caminho, k) {
     }
     return json({ provas });
   }
+  // Medidor de inteligência: muda de verdade o quanto a IA de atendimento raciocina (nível 1 a 4) em cada motor.
+  if (caminho === "/api/cerebro/inteligencia") {
+    if (!deps?.conexaoDa || !deps?.chamarEngine) return json({ erro: "Sem motor de atendimento." }, 503);
+    const motores = await motoresDistintos(env, deps.conexaoDa);
+    if (!motores.length) return json({ erro: "Nenhuma empresa com a IA de atendimento conectada." }, 404);
+    if (metodo === "POST") {
+      const { corpo, erro } = await lerCorpo(request);
+      if (erro) return erro;
+      const nivel = Number(corpo?.nivel);
+      if (!Number.isInteger(nivel) || nivel < 1 || nivel > 4) return json({ erro: "Nível inválido (use de 1 a 4)." }, 400);
+      let ok = 0;
+      for (const mt of motores) {
+        const r = await deps.chamarEngine(mt.con, "POST", "intelligence", { nivel, por: u?.nome || u?.email || "fundadora" }).catch(() => null);
+        if (r && r.status === 200) ok++;
+      }
+      if (!ok) return json({ erro: "Não consegui falar com o motor agora. Tente de novo." }, 502);
+      await auditar(env, request, sessao, null, "CEREBRO_INTELIGENCIA", `nível ${nivel}`);
+    }
+    const lista = [];
+    for (const mt of motores) {
+      const r = await deps.chamarEngine(mt.con, "GET", "intelligence", null).catch(() => null);
+      lista.push({ empresa: mt.empresa, ...(r && r.status === 200 ? r.dados : {}), erro: r && r.status === 200 ? "" : "motor indisponível" });
+    }
+    return json({ ok: true, motores: lista });
+  }
   if ((m = caminho.match(/^\/api\/cerebro\/pedido\/(\d{1,12})$/)) && metodo === "POST") {
     const { corpo, erro } = await lerCorpo(request);
     if (erro) return erro;
