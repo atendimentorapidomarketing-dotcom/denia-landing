@@ -1706,14 +1706,16 @@
     const ajuda = h("div", { class: "cerebro-ajuda", text: "Arraste para girar · role para aproximar · clique numa parte para abrir" });
     palco.append(tela, dica, controles, ajuda, cursorMao, caixaCamera);
     const consciencia = h("div", { class: "cerebro-consciencia" });
+    const provaAt = h("div", {});
     const diario = h("div", {});
     const ate = new Date(d.ate_ms).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
     area.replaceChildren(
       h("div", { class: "acoes", style: "margin-bottom:8px" }, h("span", { class: "sub", text: `Aberto até ${ate} · versão ${d.versao}` }),
         botao("Trancar agora", async () => { await api("/api/cerebro/trancar", { metodo: "POST", corpo: {} }).catch(() => {}); el.replaceChildren(); paginaCerebro(el, _p, vivo); }, "btn-secundario btn-pequeno")),
-      palco, legenda, consciencia, diario);
+      palco, legenda, provaAt, consciencia, diario);
     montarDiario();
     montarConsciencia();
+    montarProvaAtendimento(provaAt);
 
     // Nuvem de pontos com forma de cérebro (dois hemisférios com giros, cerebelo e tronco).
     let semente = 7; const rnd = () => { semente = (semente * 16807) % 2147483647; return semente / 2147483647; };
@@ -1996,6 +1998,43 @@
           metrica("Mensagens de WhatsApp", numero(m.mensagens_whatsapp || 0), "nas contas da plataforma"), metrica("Ações registradas", numero(m.acoes_total || 0), `${numero(m.acoes_30d || 0)} nos últimos 30 dias`), metrica("Pensamentos (chamadas à IA)", numero(m.pensamentos || 0), "desde o início")),
         (m.por_empresa_30d || []).length ? h("details", {}, h("summary", { text: "Atividade por empresa (30 dias)" }), h("ul", { class: "lista-saude" }, m.por_empresa_30d.map(x => h("li", { text: `${x.empresa}: ${numero(x.n)} ações` })))) : null,
         (m.recentes || []).length ? h("details", { open: true }, h("summary", { text: "Quem fez o quê, e quando (todas as empresas)" }), h("ul", { class: "lista-saude" }, m.recentes.map(x => h("li", {}, h("span", {}, h("strong", { text: `${x.empresa} · ${x.acao}` }), h("span", { class: "sub", text: `${new Date(x.ms).toLocaleString(LOCALE)} · ${x.quem}${x.detalhe ? " · " + x.detalhe : ""}` })))))) : null], confirmar: "Fechar" });
+    }
+    // Prova de atendimento: o "teste de inteligência" dela contra a melhor atendente humana.
+    async function montarProvaAtendimento(caixa) {
+      const corN = n => n >= 8.5 ? "var(--verde)" : n >= 7 ? "var(--ambar)" : "var(--vermelho)";
+      let r = null;
+      try { r = await api("/api/cerebro/prova-atendimento"); } catch (e) { caixa.replaceChildren(h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0", text: "Prova de atendimento" }), h("p", { class: "sub", text: e.message }))); return; }
+      const p0 = (r.provas || [])[0] || {}, pv = p0.prova, rodando = (r.provas || []).some(x => x.rodando);
+      const fazer = botao(rodando ? "Ela está fazendo a prova…" : pv ? "Fazer a prova de novo" : "Fazer a prova agora", async (_e, b) => {
+        b.disabled = true; b.textContent = "Ela está fazendo a prova… (cerca de 1 min)";
+        try {
+          await api("/api/cerebro/prova-atendimento", { metodo: "POST", corpo: {} });
+          const antes = pv ? pv.em : 0;
+          for (let i = 0; i < 30; i++) {
+            await new Promise(ok => setTimeout(ok, 6000));
+            if (!caixa.isConnected) return;
+            const n = await api("/api/cerebro/prova-atendimento").catch(() => null);
+            const np = n && (n.provas || [])[0];
+            if (np && np.prova && np.prova.em !== antes && !np.rodando) { aviso(`Prova concluída: nota ${np.prova.nota}/10.`, "ok"); return montarProvaAtendimento(caixa); }
+          }
+          aviso("A prova está demorando. Volte aqui em alguns minutos.", "erro"); montarProvaAtendimento(caixa);
+        } catch (er) { aviso(er.message, "erro"); b.disabled = false; b.textContent = "Fazer a prova agora"; }
+      }, "btn-primario btn-pequeno");
+      if (rodando) fazer.disabled = true;
+      const ver = pv ? botao("Ver cada situação", () => modal({ titulo: "Prova de atendimento — situação por situação", conteudo: h("ul", { class: "lista-saude" }, (pv.itens || []).map(x => h("li", {}, h("span", {},
+        h("strong", { text: `${x.nota}/10 · ${x.titulo}`, style: `color:${corN(x.nota)}` }), h("span", { class: "sub", text: "Cliente: " + x.cliente }), h("span", { class: "sub", text: "DENIA: " + x.resposta }),
+        x.raciocinio ? h("span", { class: "sub", text: "O que ela pensou: " + x.raciocinio }) : null, x.comentario ? h("span", { class: "sub", text: "Avaliadora: " + x.comentario }) : null)))), confirmar: "Fechar", soInformar: true }), "btn-secundario btn-pequeno") : null;
+      caixa.replaceChildren(h("section", { class: "cartao vidro" },
+        h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Prova de atendimento (teste de inteligência)" }), h("div", { class: "acoes" }, ver, fazer)),
+        h("p", { class: "sub", text: "12 situações difíceis e reais (reclamação no sábado à noite, cliente no vácuo, preço que ela não tem, cliente irritado, \"você é robô?\", cancelamento, urgência no domingo, desconto…). Cada uma passa pelo mesmo cérebro que atende os clientes, e uma avaliadora compara com o que a MELHOR atendente humana faria. Aprovada = média 8,5 ou mais e nenhuma situação abaixo de 6." }),
+        pv ? h("div", { class: "cerebro-exame" },
+          h("div", { class: "cerebro-nota", style: `--cor:${corN(pv.nota)}` }, h("strong", { text: String(pv.nota) }), h("span", { text: "de 10" })),
+          h("div", { style: "flex:1;min-width:220px" },
+            h("p", { style: "margin:0 0 6px" }, h("strong", { text: pv.aprovada ? "Aprovada: atende como (ou melhor que) a melhor atendente nessas situações." : "Ainda não aprovada: um humano excelente faria melhor em alguma situação." })),
+            pv.resumo ? h("p", { class: "sub", style: "margin:0 0 6px", text: pv.resumo }) : null,
+            (pv.melhorar || []).length ? h("ul", { class: "lista-saude" }, pv.melhorar.map(t => h("li", { text: "Melhorar: " + t }))) : null,
+            h("p", { class: "sub", style: "margin:6px 0 0", text: `${p0.empresa || ""} · ${new Date(pv.em).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` })))
+          : h("p", { class: "sub", text: rodando ? "Ela está fazendo a prova agora…" : "Ainda sem prova. Toque em \"Fazer a prova agora\"." })));
     }
     function montarConsciencia() {
       const VALORES = { verdade: "Verdade", bondade: "Bondade", limites: "Limites", discricao: "Discrição", fe: "Fé", calma: "Calma", identidade: "Não se passa por humana" };

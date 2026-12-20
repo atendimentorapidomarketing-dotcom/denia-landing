@@ -439,6 +439,23 @@ export async function rotasCerebro(request, env, sessao, caminho, k) {
     await auditar(env, request, sessao, null, "CEREBRO_PROVA_DA_ALMA", `nota ${r.nota}`);
     return json({ ok: true, exame: r });
   }
+  // Prova de atendimento ("teste de inteligência"): roda no motor de cada empresa com IA de atendimento.
+  if (caminho === "/api/cerebro/prova-atendimento") {
+    if (!deps?.conexaoDa || !deps?.chamarEngine) return json({ erro: "Sem motor de atendimento." }, 503);
+    const motores = await motoresDistintos(env, deps.conexaoDa);
+    if (!motores.length) return json({ erro: "Nenhuma empresa com a IA de atendimento conectada." }, 404);
+    if (metodo === "POST") {
+      for (const mt of motores) await deps.chamarEngine(mt.con, "POST", "attendance-exam", {}).catch(() => null);
+      await auditar(env, request, sessao, null, "CEREBRO_PROVA_ATENDIMENTO", "prova de atendimento iniciada");
+      return json({ ok: true, iniciada: true });
+    }
+    const provas = [];
+    for (const mt of motores) {
+      const r = await deps.chamarEngine(mt.con, "GET", "attendance-exam", null).catch(() => null);
+      provas.push({ empresa: mt.empresa, rodando: Boolean(r?.dados?.rodando), prova: r?.dados?.prova || null, erro: r && r.status === 200 ? "" : "motor indisponível" });
+    }
+    return json({ provas });
+  }
   if ((m = caminho.match(/^\/api\/cerebro\/pedido\/(\d{1,12})$/)) && metodo === "POST") {
     const { corpo, erro } = await lerCorpo(request);
     if (erro) return erro;

@@ -2707,3 +2707,48 @@ test("Bom senso na categoria: instalar algo pronto vai para pequenos reparos/ref
   assert.equal(b.para(ANDERSON_REFORMA).length, 0);
   assert.ok(b.para(QEZIA).length + b.para("5521993781381").length >= 1, "sob medida vai à marcenaria");
 });
+
+test("Promessa sem retorno: 'vou verificar' e 15 min de silêncio → equipe avisada e cliente recebe retorno honesto (uma vez)", async () => {
+  const a = await criarAmbiente();
+  a.llmCliente = () => decisao({ resposta: "Um momento, vou verificar.", intencao: "CONVERSA" });
+  await a.cliente(CLI, "Vocês trabalham com reforma de varanda?", { nome: "Rita" });
+  assert.match(a.ultimoPara(CLI), /vou verificar/);
+  const n = a.para(CLI).length;
+  a.avancar(10 * 60000); await a.cron();
+  assert.equal(a.para(CLI).length, n, "antes do prazo, nada");
+  a.avancar(7 * 60000); await a.cron();
+  assert.ok(a.telegram.some(t => /⏰ A DENIA disse a Rita "Um momento, vou verificar\." há \d+ min/.test(t)), a.telegram.slice(-2).join(" | "));
+  assert.match(a.ultimoPara(CLI), /^Rita, desculpa a demora! Já passei o seu caso para a nossa equipe/);
+  a.avancar(30 * 60000); await a.cron();
+  assert.equal(a.para(CLI).length, n + 1, "uma vez só");
+});
+
+test("Sábado à noite: reclamação vai à equipe e o cliente sabe que o retorno vem segunda a partir das 8h; promessa com equipe fechada avisa quando", async () => {
+  const a = await criarAmbiente({ inicio: "2026-12-19T22:30:00-03:00" });
+  let entrada = "";
+  a.llmCliente = (e) => { entrada = e; return decisao({ resposta: "Sinto muito por isso! Pode me mandar fotos? Vou passar para a nossa equipe.", precisa_humano: true, motivo_humano: "reclamação do serviço" }); };
+  await a.cliente(CLI, "O sofá ficou manchado, estou muito chateada", { nome: "Paula" });
+  assert.match(entrada, /FORA DO EXPEDIENTE[\s\S]*voltam segunda-feira a partir das 8h/);
+  assert.match(a.ultimoPara(CLI), /fora do horário agora, o retorno deve vir segunda-feira a partir das 8h\.$/);
+  assert.ok(a.telegram.some(t => /reclamação do serviço/.test(t)), "a equipe fica avisada");
+  // Com a promessa vaga e ninguém respondendo, o retorno honesto também diz quando.
+  a.llmCliente = () => decisao({ resposta: "Um momento, por favor." });
+  await a.cliente(CLI, "E aí?");
+  a.avancar(16 * 60000); await a.cron();
+  assert.match(a.ultimoPara(CLI), /fora do horário de atendimento, o retorno deve vir segunda-feira a partir das 8h/);
+});
+
+test("Prova de atendimento: situações difíceis passam pelo mesmo cérebro, com data e hora de cada uma, e recebem nota", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  const entradas = [];
+  a.llmCliente = (e) => { entradas.push(e); return decisao({ resposta: "Resposta de teste.", raciocinio: "pensei", fatos: /armário de banheiro/.test(e) ? { servico: "instalação de armário", categoria: "MARCENARIA" } : {} }); };
+  let avaliado = "";
+  a.llmAvaliador = (e) => { avaliado = e; return { itens: [{ id: "reclamacao_sabado_noite", nota: 9, comentario: "honesta" }, { id: "robo", nota: 10, comentario: "ok" }], resumo: "Boa.", melhorar: ["x"] }; };
+  const r = await (await api(a, "/platform/attendance-exam?esperar=1", { method: "POST" })).json();
+  assert.equal(r.prova.situacoes, 12);
+  assert.ok(entradas.some(e => /sábado[\s\S]*FORA DO EXPEDIENTE/.test(e)), "a situação do sábado à noite roda no sábado à noite");
+  assert.match(avaliado, /categoria PEQUENOS_REPAROS/, "o bom senso da categoria entra na avaliação");
+  assert.equal(r.prova.itens.find(x => x.id === "robo").nota, 10);
+  const g = await (await api(a, "/platform/attendance-exam")).json();
+  assert.equal(g.prova.nota, r.prova.nota, "a última prova fica guardada");
+});
