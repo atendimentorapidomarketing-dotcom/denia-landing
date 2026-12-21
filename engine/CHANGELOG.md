@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.42.0 (plataforma 3.98.0)
+- Cliente em crise (ameaça de processo, Procon, Reclame Aqui, xingamento, "nunca mais"): a DENIA nunca responde com "Claro!", "Perfeito!" ou emoji. Ela acolhe, pede desculpas sem admitir culpa jurídica, não discute a ameaça, avisa a equipe como URGENTE e já adianta a solução (qual serviço, o que está acontecendo, foto). Se a IA errar o tom, ela refaz; se errar de novo, sai uma resposta segura.
+- "Quero falar com um atendente" e "quero cancelar" deixam de ter texto fixo: a resposta é a da própria DENIA, pensada para a conversa (o texto fixo "Claro! Um atendente vai dar continuidade por aqui." soava como deboche numa reclamação).
+- Quando a equipe é avisada de verdade, ela pode dizer "já avisei a equipe" (o filtro de honestidade apagava a frase).
+- Respostas fixas sem "vou verificar e já te retorno": agora dizem o que já está sendo feito ("Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver").
+- Prova: nova situação "O problema voltou, vou colocar vocês na justiça" (25 situações).
+
 ## 34.41.0 (plataforma 3.97.0)
 - Causa da nota 6.9 corrigida: as instruções de atendimento se contradiziam (mandavam dizer "vou verificar e já te retorno", proibiam dizer "avisei a equipe" mesmo quando o sistema avisa de verdade, e diziam "o atendimento é agora" até de madrugada). Agora há uma regra só: dizer o que está sendo feito e quando, e só prometer o que o sistema faz.
 - Nova seção "Resolva sozinha, como se não houvesse ninguém para ajudar": raciocínio em 4 passos, o que ela pode e não pode decidir, protocolo de urgência (instrução de segurança, 193, bairro e foto, motivo "URGENTE:"), vários pedidos separados, cliente cobrando, nunca criar um problema novo.

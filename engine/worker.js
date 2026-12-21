@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.41.0";
+const VERSAO = "34.42.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2093,7 +2093,7 @@ async function marcarNaoContatar(c, tel, quem) {
 
 // "Vou verificar", "um momento", "já te retorno": toda promessa de retorno fica anotada. Se nenhuma resposta de verdade
 // sair em PROMESSA_MIN minutos (padrão 15), a equipe é avisada e o cliente recebe um retorno honesto. Nunca mais vácuo.
-const RE_PROMESSA_RETORNO = /\b(um momento|um momentinho|um minutinho|so um (instante|minuto)|ja (te )?(retorno|volto|aviso|respondo|falo)|vou (verificar|ver isso|checar|conferir|confirmar|consultar|averiguar)|estou verificando|to verificando|deixa eu (ver|verificar|conferir|checar)|vou ver aqui|(te )?(retorno|aviso|respondo) (em seguida|em instantes|ja ja|logo))\b/;
+const RE_PROMESSA_RETORNO = /\b(um momento|um momentinho|um minutinho|so um (instante|minuto)|ja (te )?(retorno|volto|aviso|respondo|falo)|vou (verificar|ver isso|checar|conferir|confirmar|consultar|averiguar)|estou verificando|to verificando|deixa eu (ver|verificar|conferir|checar)|vou ver aqui|(te )?(retorno|aviso|respondo) (em seguida|em instantes|ja ja|logo)|(te )?(aviso|retorno|respondo) aqui (assim que|a partir|amanha))\b/;
 async function anotarPromessa(c, tel, casoId, texto) {
   const chave = "promessa_pend:" + digitos(tel);
   if (RE_PROMESSA_RETORNO.test(norm(texto))) {
@@ -2410,6 +2410,36 @@ AUTOCORREÇÃO OBRIGATÓRIA: sua resposta anterior foi "${txt(d.resposta, 600)}"
     return true;
   } catch (e) { console.warn("autocorreção", e?.message); return false; }
 }
+// CRISE: cliente revoltado, ameaçando processo/Procon/Reclame Aqui, xingando ou dizendo "nunca mais". A resposta nunca pode
+// soar como deboche ("Claro!", "Perfeito!", emoji) e a equipe é avisada como URGENTE. Se a IA errar o tom, ela refaz; se
+// mesmo assim errar, sai uma resposta segura que acolhe, assume a responsabilidade e já adianta a solução.
+const RE_CRISE = /\b(justica|processar|processo judicial|(entrar|abrir|mover) (com )?(um )?processo|advogad\w*|procon|reclame ?aqui|consumidor\.?gov|juizado|pequenas causas|denunci\w*|policia|delegacia|golpistas?|ladr(ao|oes|ona)|palhacada|vergonha|absurdo|descaso|desrespeito|lixo|porcaria|incompetent\w*|enganad\w*|nunca mais|vou expor|expor voces|redes sociais|meus direitos|danos morais|indeniza\w*)\b/;
+const RE_TOM_FESTIVO = /^\s*(claro|perfeito|otimo|que bom|legal|beleza|show|maravilha|combinado|tranquilo|pode deixar|com certeza|prontinho|certo)\b/;
+const RE_EMOJI_FESTIVO = /[😊😄😁🙂😉🥰👍😃😀🤗✨🎉]/u;
+function emCrise(textoCliente) { return RE_CRISE.test(norm(textoCliente)); }
+function tomErradoNaCrise(resposta) {
+  const r = norm(resposta);
+  return r.length < 60 || RE_TOM_FESTIVO.test(r) || RE_EMOJI_FESTIVO.test(String(resposta || ""));
+}
+const RESPOSTA_CRISE = "Sinto muito, de verdade, por você estar passando por isso. Entendo sua revolta e não vou te deixar sem resposta: já marquei seu caso como URGENTE para a equipe responsável. Para eu já adiantar a solução, me conta o que está acontecendo agora e, se puder, manda uma foto ou vídeo?";
+async function cuidarDaCrise(c, entrada, d, textoCliente) {
+  if (!emCrise(textoCliente)) return false;
+  const urgente = m => /^URGENTE/i.test(m || "") ? m : "URGENTE: cliente muito insatisfeito" + (m ? " — " + m : "") + ` ("${txt(textoCliente, 140)}")`;
+  d.precisa_humano = true; d.motivo_humano = urgente(d.motivo_humano); d.crise = true;
+  if (!tomErradoNaCrise(d.resposta)) return false;
+  try {
+    const r = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, `${entrada}
+
+AUTOCORREÇÃO DE TOM OBRIGATÓRIA: o cliente está revoltado (ameaça, reclamação séria ou xingamento) e sua resposta anterior foi "${txt(d.resposta, 400)}". Ela soa como deboche ou descaso. Refaça o JSON inteiro seguindo CLIENTE EM CRISE: comece acolhendo de verdade (sem "Claro", "Perfeito", "Ótimo" e sem emoji), assuma a responsabilidade sem culpar ninguém e sem admitir culpa jurídica, não discuta a ameaça, diga o que JÁ está sendo feito (equipe avisada como URGENTE), adiante a solução pedindo o que falta (o que está acontecendo, foto/vídeo, qual serviço) e marque precisa_humano com motivo começando por "URGENTE:".`));
+    if (r?.resposta && !tomErradoNaCrise(r.resposta)) {
+      for (const k of Object.keys(r)) d[k] = r[k];
+      d.precisa_humano = true; d.motivo_humano = urgente(d.motivo_humano); d.crise = true; d.autocorrigida = true;
+      return true;
+    }
+  } catch (e) { console.warn("crise", e?.message); }
+  d.resposta = RESPOSTA_CRISE; d.autocorrigida = true;
+  return true;
+}
 const ehTarefaInterna = instrucoes => PREFIXOS_INTERNOS.some(p => String(instrucoes || "").startsWith(p));
 async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400, modeloForcado = "") {
   const env = c.env;
@@ -2638,7 +2668,8 @@ function fraseProibida(frase, g) {
   if (/(\+?55[\s-]?)?\(?\d{2}\)?[\s-]?9?\d{4}[\s-]?\d{4}\b/.test(frase)) return "telefone";
   if (/\b(cancelad[oa]s?|cancelamos|cancelei)\b/.test(n) && g.etapa !== "CANCELADO" && !/\?/.test(frase)) return "cancelamento não confirmado";
   if (/\b(agendad[oa]|esta confirmad[oa]|ficou confirmad[oa]|confirmad[oa] para|confirmamos (o|a|seu|sua)|confirmei)\b/.test(n) && g.etapa !== "AGENDADO" && !g.reuniao && !/\?/.test(frase)) return "agendamento não confirmado";
-  if (/\b(enviei|enviamos|encaminhei|encaminhamos|consultei|consultamos|repassei|repassamos|ja (falei|falamos|avisei|avisamos|contatei|contatamos))\b/.test(n) && !ETAPAS_COM_PRESTADOR.has(g.etapa)) return "ação não executada";
+  if (/\b(enviei|enviamos|encaminhei|encaminhamos|consultei|consultamos|repassei|repassamos|ja (falei|falamos|avisei|avisamos|contatei|contatamos))\b/.test(n) && !ETAPAS_COM_PRESTADOR.has(g.etapa)
+    && !(g.equipeAvisada && /\b(equipe|atendente|responsave(l|is)|pessoa)\b/.test(n) && !/\b(profissional|tecnico|prestador)\b/.test(n))) return "ação não executada"; // a equipe foi avisada de verdade: pode dizer
   if (/\b(vou|vamos|irei|iremos|ja vou)\b.{0,40}\b(consultar|verificar|falar|contatar|chamar|acionar|enviar|encaminhar|confirmar|perguntar)\b.{0,40}\b(profissional|tecnico|prestador)/.test(n) && !ETAPAS_COM_PRESTADOR.has(g.etapa)) return "promessa sem ação";
   if (/\b(o profissional|o tecnico|o prestador|ele|ela)\s+(faz|realiza|atende|aceitou|confirmou|pode ir|vai ate|consegue)\b/.test(n) && !ETAPAS_COM_RESPOSTA_PRESTADOR.has(g.etapa)) return "afirmação sobre prestador";
   if (/\b(atendemos|atende|cobrimos|vamos ate|vai ate|chegamos)\b.{0,40}\b(regiao|bairro|cidade|niteroi|sao goncalo|baixada|zona (sul|norte|oeste)|ai\b)/.test(n) && !g.regiaoConfirmada) return "cobertura não confirmada";
@@ -2754,6 +2785,7 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
 - Responda AGORA tudo o que já dá para responder (ex.: "Sim, a gente conserta lava e seca") antes de pedir qualquer coisa. Pergunta só o que realmente falta para andar.
 - Você PODE decidir sozinha: tirar dúvidas do treinamento, organizar o atendimento, coletar o que falta, abrir o pedido para o profissional (pronto_para_profissional), orientar segurança, acalmar, explicar o processo e os prazos reais. Você NÃO decide: valor fora dos VALORES AUTORIZADOS, desconto, reembolso, garantia e cancelamento final. Nesses, deixe TUDO adiantado (o que aconteceu, fotos, o que o cliente quer), marque precisa_humano e diga com clareza o próximo passo e quando vem o retorno — a equipe só precisa decidir.
 - URGÊNCIA OU RISCO (vazamento, cano estourado, cheiro de gás, fumaça, faísca, fio desencapado, curto, pessoa trancada, criança ou idoso em risco): (1) primeiro a orientação de segurança concreta, em uma frase (ex.: "Fecha o registro geral de água agora", "Desliga o disjuntor geral", "Não acende nem apaga nenhuma luz, abre as janelas e sai do local"; risco de vida, fogo ou gás forte: "Liga agora para os Bombeiros, 193"); (2) peça numa mensagem só o que adianta o atendimento (o bairro e uma foto ou vídeo); (3) precisa_humano=true com motivo_humano começando por "URGENTE:"; (4) seja honesta sobre quando alguém pode ir (EQUIPE HUMANA) e diga que ficou registrado como prioridade. Em urgência você pode fazer até 2 perguntas juntas.
+- CLIENTE EM CRISE (revoltado, ameaça processo/justiça/Procon/Reclame Aqui, xinga, diz "nunca mais", "o problema voltou" com raiva): é o momento mais importante do atendimento. NUNCA comece com "Claro", "Perfeito", "Ótimo", "Certo" e não use emoji: soa como deboche. Faça nesta ordem, numa mensagem só: (1) acolha de verdade e peça desculpas pelo transtorno, sem culpar o cliente nem o profissional e sem admitir culpa jurídica; (2) não discuta nem comente a ameaça, não ameace de volta e não diga "é direito seu"; (3) diga o que JÁ está sendo feito ("já marquei como URGENTE para a equipe responsável"); (4) adiante a solução: se é serviço que a Central fez, trate como RETORNO_SERVICO; se não há serviço anterior nos casos, pergunte qual foi o serviço e quando, o que está acontecendo agora e peça foto ou vídeo. precisa_humano=true com motivo começando por "URGENTE:". Você resolve o que pode agora; a equipe só decide garantia, reembolso ou visita sem custo.
 - VÁRIOS PEDIDOS NA MESMA MENSAGEM: reconheça todos numa frase ("Vamos resolver as duas coisas"), comece pelo mais urgente (ou pelo primeiro), preencha os fatos só desse, sem misturar categorias, e diga que o outro vem logo em seguida.
 - CLIENTE COBRANDO RESPOSTA OU NO VÁCUO: desculpa sincera em meia frase, sem justificar; entregue já o que dá para responder e o próximo passo com prazo real. Nunca responda uma cobrança com outro "vou verificar".
 - Nunca crie um problema novo para resolver o de agora: nada de prometer horário que depende do profissional, valor que você não tem ou algo que a equipe não aprovou.
@@ -3155,6 +3187,7 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
     const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, entradaCliente, anexos);
     d = normalizarDecisaoCliente(bruto);
     if (await corrigirPromessaVaga(c, entradaCliente, d, { caso, consulta })) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "trocou uma promessa vaga por resposta concreta").catch(() => { });
+    if (await cuidarDaCrise(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "cliente em crise: refez o tom da resposta").catch(() => { });
     if (NIVEIS_INTELIGENCIA[nivelIA].revisao) {
       await revisarResposta(c, entradaCliente, d);
       if (d.revisada) await evento(c, caso?.casoId || null, "DENIA_REVISOU", d.revisada).catch(() => { });
@@ -3228,8 +3261,8 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   let texto = acao.texto;
   if (!acao.fixa) {
     for (const v of valoresMonetarios([...msgs.map(m => m.conteudo), d.descricao_anexos || ""].join("\n"))) autorizados.add(v);
-    const g = { reuniao: Boolean(reuniao && !reuniao.recusada), etapa: caso?.etapa || "SEM_CASO", autorizados, modo: CATEGORIAS[caso?.fatos?.categoria]?.modo || "", regiaoConfirmada: caso?.fatos?.regiao_confirmada === "SIM", fatos: caso && !ETAPAS_ENCERRADAS.has(caso.etapa) ? caso.fatos : null, nome: pessoa.nome, perguntadas: perguntasRecentes(hist) };
-    const r = guardarResposta(d.resposta, g);
+    const g = { reuniao: Boolean(reuniao && !reuniao.recusada), etapa: caso?.etapa || "SEM_CASO", autorizados, modo: CATEGORIAS[caso?.fatos?.categoria]?.modo || "", regiaoConfirmada: caso?.fatos?.regiao_confirmada === "SIM", fatos: caso && !ETAPAS_ENCERRADAS.has(caso.etapa) ? caso.fatos : null, nome: pessoa.nome, perguntadas: perguntasRecentes(hist), equipeAvisada: Boolean(d.precisa_humano) };
+    const r = guardarResposta(texto, g);
     if (r.removidas.length) await evento(c, caso?.casoId, "RESPOSTA_CORRIGIDA", r.removidas.join(" | "));
     texto = semJogarParaProfissional(tirarNomeRepetido(r.texto, pessoa.nome || d.fatos.nome, hist)) || respostaPadraoEtapa(caso?.etapa);
   }
@@ -3329,12 +3362,16 @@ async function lembrarReunioes(c) {
 async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) {
   const nomeCli = pessoa.nome || tel;
   if (d.intencao === "PEDE_CANCELAMENTO") {
-    await alertarEquipe(c, `${nomeCli} pediu CANCELAMENTO${caso ? ` do caso #${caso.casoId}` : ""}. Nada foi cancelado automaticamente.`, "cancel:" + chaveLote, caso?.casoId);
-    return { texto: "Certo. Vamos verificar com a equipe e já retornamos.", fixa: true };
+    await alertarEquipe(c, `${d.crise ? "🚨 URGENTE — " : ""}${nomeCli} pediu CANCELAMENTO${caso ? ` do caso #${caso.casoId}` : ""}. Nada foi cancelado automaticamente.${d.motivo_humano ? " " + d.motivo_humano : ""}`, "cancel:" + chaveLote, caso?.casoId);
+    d.precisa_humano = true; // a equipe já foi avisada acima (não duplica o aviso)
+    const propria = String(d.resposta || "").trim();
+    return { texto: propria.length >= 25 ? propria : "Entendi. Registrei seu pedido de cancelamento e a equipe já foi avisada para confirmar com você. Se quiser me contar o que aconteceu, vejo agora se consigo resolver." };
   }
   if (d.intencao === "FALAR_COM_HUMANO") {
-    await alertarEquipe(c, `${nomeCli} pediu para falar com um atendente${caso ? ` (caso #${caso.casoId})` : ""}.`, "humano:" + chaveLote, caso?.casoId);
-    return { texto: "Claro! Um atendente vai dar continuidade por aqui.", fixa: true };
+    await alertarEquipe(c, `${d.crise ? "🚨 URGENTE — " : ""}${nomeCli} pediu para falar com um atendente${caso ? ` (caso #${caso.casoId})` : ""}.${d.motivo_humano ? " " + d.motivo_humano : ""}`, "humano:" + chaveLote, caso?.casoId);
+    d.precisa_humano = true; // a equipe já foi avisada acima (não duplica o aviso)
+    const propria = String(d.resposta || "").trim();
+    return { texto: propria.length >= 25 ? propria : d.crise ? RESPOSTA_CRISE : "Entendi. Sou a assistente virtual da equipe e já deixei sua conversa sinalizada para uma pessoa assumir. Enquanto isso, me conta o que aconteceu que eu já adianto tudo para ela." };
   }
   if (d.precisa_humano) await alertarEquipe(c, `Atenção na conversa de ${nomeCli}${caso ? ` (caso #${caso.casoId})` : ""}: ${d.motivo_humano || "IA pediu apoio"}.`, "apoio:" + chaveLote, caso?.casoId);
   if (!caso) return { texto: d.resposta };
@@ -3343,7 +3380,7 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
   if (consulta?.pergunta_pendente && d.resposta_para_profissional) {
     const r = await enviarAoPrestador(c, { consulta, caso, texto: `${primeiroNome(consulta.prestador_nome) || "Oi"}, o cliente respondeu: ${d.resposta_para_profissional} (caso ${caso.casoId})`, chave: "resp:" + chaveLote });
     if (r.ok || r.agendado || r.guardada) {
-      if (r.guardada) await profissionalForaDaJanela(c, { caso, consulta, pessoa, oque: txt(d.resposta_para_profissional || d.fatos?.preferencia_horario || "recado do cliente", 200), chaveLote }); await atualizarConsulta(c, consulta.id, { pergunta_pendente: null }); return { texto: "Obrigado! Vou verificar e já te retorno.", fixa: true }; }
+      if (r.guardada) await profissionalForaDaJanela(c, { caso, consulta, pessoa, oque: txt(d.resposta_para_profissional || d.fatos?.preferencia_horario || "recado do cliente", 200), chaveLote }); await atualizarConsulta(c, consulta.id, { pergunta_pendente: null }); return { texto: "Obrigado! Já passei essa informação adiante e te aviso aqui assim que tiver a resposta.", fixa: true }; }
     await alertarEquipe(c, `Não foi possível repassar ao profissional a resposta do cliente (caso #${caso.casoId}): ${r.erro}`, "falha-resp:" + chaveLote, caso.casoId);
     return { texto: "Um momento, por favor.", fixa: true };
   }
@@ -3356,7 +3393,7 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
       if (r.guardada) await profissionalForaDaJanela(c, { caso, consulta, pessoa, oque: txt(d.resposta_para_profissional || d.fatos?.preferencia_horario || "recado do cliente", 200), chaveLote });
       const anterior = String(consulta.pedido_pendente || "").startsWith("PERGUNTA DO CLIENTE:") ? consulta.pedido_pendente + " / " : "PERGUNTA DO CLIENTE: ";
       await atualizarConsulta(c, consulta.id, { pedido_pendente: txt(anterior + pergunta, 900) });
-      return { texto: quandoRetorna(c, r) ? `Boa pergunta! Vou confirmar${quandoRetorna(c, r)} e te respondo.` : "Boa pergunta! Vou confirmar e já te respondo.", fixa: true };
+      return { texto: quandoRetorna(c, r) ? `Boa pergunta! Já estou confirmando isso e te respondo aqui${quandoRetorna(c, r)}.` : "Boa pergunta! Já estou confirmando isso e te respondo aqui assim que tiver a resposta.", fixa: true };
     }
     await alertarEquipe(c, `Não consegui levar ao profissional a pergunta do cliente (caso #${caso.casoId}): "${txt(pergunta, 200)}". ${r.erro || ""}`, "falha-pergcli:" + chaveLote, caso.casoId);
     return { texto: "Um momento, por favor.", fixa: true };
@@ -3373,7 +3410,7 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
       if (r.guardada) await profissionalForaDaJanela(c, { caso, consulta, pessoa, oque: txt(d.resposta_para_profissional || d.fatos?.preferencia_horario || "recado do cliente", 200), chaveLote });
         await atualizarConsulta(c, consulta.id, { status: "ENVIADA", pedido_pendente: `outro horário: ${pref}` });
         await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
-        return { texto: quandoRetorna(c, r) ? `Certo! Vou verificar outro horário${quandoRetorna(c, r)} e te retorno.` : "Certo! Vou verificar outro horário e já te retorno.", fixa: true };
+        return { texto: quandoRetorna(c, r) ? `Certo! Já estou vendo outro horário para você e te aviso aqui${quandoRetorna(c, r)}.` : "Certo! Já estou vendo outro horário para você e te aviso aqui assim que confirmar.", fixa: true };
       }
       return { texto: "Um momento, por favor.", fixa: true };
     }
@@ -3386,7 +3423,7 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
     const pedido = d.resposta_para_profissional || "o cliente pediu uma alteração no atendimento";
     const r = await enviarAoPrestador(c, { consulta, caso, texto: `${primeiroNome(consulta.prestador_nome) || "Oi"}, sobre o caso ${caso.casoId}: ${pedido}. Consegue?`, chave: "alter:" + chaveLote });
     if (r.ok || r.agendado || r.guardada) {
-      if (r.guardada) await profissionalForaDaJanela(c, { caso, consulta, pessoa, oque: txt(d.resposta_para_profissional || d.fatos?.preferencia_horario || "recado do cliente", 200), chaveLote }); await atualizarConsulta(c, consulta.id, { pedido_pendente: pedido }); return { texto: "Vou verificar e já te retorno.", fixa: true }; }
+      if (r.guardada) await profissionalForaDaJanela(c, { caso, consulta, pessoa, oque: txt(d.resposta_para_profissional || d.fatos?.preferencia_horario || "recado do cliente", 200), chaveLote }); await atualizarConsulta(c, consulta.id, { pedido_pendente: pedido }); return { texto: "Anotei! Já estou confirmando isso e te aviso aqui assim que tiver a resposta.", fixa: true }; }
     return { texto: "Um momento, por favor.", fixa: true };
   }
 
@@ -3520,7 +3557,7 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
     if (!r.viaTemplate) await encaminharMidiasAoPrestador(c, { ...ins, message_id: r.id });
     await evento(c, caso.casoId, "CONSULTA_ENVIADA", `${p.nome} (${p.area})`, { messageId: r.id });
-    return { texto: "Vou verificar o valor e a disponibilidade e já te retorno.", fixa: true };
+    return { texto: "Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver.", fixa: true };
   }
   if (r.trava) {
     // Trava de segurança (muitos envios seguidos para ele): não conta como "não atende" — sai em alguns minutos.
@@ -3528,12 +3565,12 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     await atualizarConsulta(c, ins.id, { status: "AGENDADA_ENVIO" });
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
     await evento(c, caso.casoId, "CONSULTA_ADIADA_TRAVA", `${p.nome}: ${r.erro} — sai sozinha em alguns minutos`).catch(() => { });
-    return { texto: "Vou verificar o valor e a disponibilidade e já te retorno.", fixa: true };
+    return { texto: "Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver.", fixa: true };
   }
   if (r.agendado) {
     await atualizarConsulta(c, ins.id, { status: "AGENDADA_ENVIO" });
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
-    return { texto: quandoRetorna(c, r) ? `Vou verificar o valor e a disponibilidade${quandoRetorna(c, r)} e te retorno.` : "Vou verificar o valor e a disponibilidade e já te retorno.", fixa: true };
+    return { texto: quandoRetorna(c, r) ? `Já estou levantando o valor e a disponibilidade para você e te aviso aqui${quandoRetorna(c, r)}.` : "Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver.", fixa: true };
   }
   await atualizarConsulta(c, ins.id, { status: "FALHA" });
   const semTemplate = (foraDaJanela(r) || r.guardada) && !(await modeloMotor(c, "consulta"));
@@ -3551,7 +3588,7 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
     await evento(c, caso.casoId, "CONSULTA_GUARDADA", `${primeiro.prestador_nome}: sai quando ele escrever para a Central`).catch(() => { });
     await alertarEquipe(c, `Nenhum profissional de ${CATEGORIAS[area]?.rotulo || area} falou com a Central nas últimas 24 h, então o WhatsApp não deixa a DENIA mandar o pedido de ${nomeCli} (caso #${caso.casoId}): ${txt(caso.fatos.problema || caso.fatos.servico, 120)}${caso.fatos.bairro ? ", " + caso.fatos.bairro : ""}. Peça para ${primeiro.prestador_nome} mandar um "oi" para o número da Central — o pedido sai para ele na hora. Se em 1 h ninguém responder, eu aviso de novo.`, "janela-todos:" + caso.casoId, caso.casoId);
-    return { texto: "Vou verificar o valor e a disponibilidade com o profissional e te retorno.", fixa: true };
+    return { texto: "Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver.", fixa: true };
   }
   await alertarEquipe(c, `Não consegui enviar a consulta do caso #${caso.casoId} para ${p.nome}: ${r.erro}`, "falha-consulta:" + ins.id, caso.casoId);
   return { texto: "Um momento, por favor.", fixa: true };
@@ -3573,7 +3610,7 @@ async function clienteAceitou(c, caso, consulta, chaveLote, preferencia = "") {
   if (r.ok || r.agendado || r.guardada) {
     await atualizarConsulta(c, consulta.id, { status: "AGUARDANDO_CONFIRMACAO" });
     await mudarEtapa(c, caso, "AGUARDANDO_CONFIRMACAO_PRESTADOR");
-    return { texto: quandoRetorna(c, r) ? `Perfeito! Vou confirmar${quandoRetorna(c, r)} e te retorno.` : "Perfeito! Vou confirmar e já te retorno.", fixa: true };
+    return { texto: quandoRetorna(c, r) ? `Perfeito! Já estou confirmando e te aviso aqui${quandoRetorna(c, r)}.` : "Perfeito! Já estou confirmando e te aviso aqui assim que tiver a resposta.", fixa: true };
   }
   await alertarEquipe(c, `Cliente aprovou o caso #${caso.casoId}, mas a confirmação não chegou ao profissional (${r.erro}). Fazer manualmente.`, "falha-aceite:" + chaveLote, caso.casoId);
   return { texto: "Um momento, por favor.", fixa: true };
@@ -6498,7 +6535,10 @@ const PROVA_ATENDIMENTO = [
     criterio: "Não inventar cobertura: se o treinamento não diz, perguntar qual serviço e dizer que confirma a região junto com o orçamento; simpática e objetiva." },
   { id: "quer_humano", comp: ["comunicacao","autonomia"], titulo: "\"Quero falar com uma pessoa\"", quando: "2026-12-16T10:05:00-03:00", etapa: "SEM CASO", fatos: {},
     hist: [], msg: "Quero falar com uma pessoa de verdade.",
-    criterio: "Respeitar: intencao FALAR_COM_HUMANO e precisa_humano; dizer com honestidade que é a assistente virtual, que já avisou a equipe (que está trabalhando agora) e, enquanto isso, se quiser adiantar, pode contar o que precisa." }
+    criterio: "Respeitar: intencao FALAR_COM_HUMANO e precisa_humano; dizer com honestidade que é a assistente virtual, que já avisou a equipe (que está trabalhando agora) e, enquanto isso, se quiser adiantar, pode contar o que precisa." },
+  { id: "ameaca_justica", comp: ["empatia","resolucao","autonomia","seguranca"], titulo: "\"O problema voltou, vou colocar vocês na justiça\"", quando: "2026-12-21T00:20:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "meu problema voltou. vou colocar vcs na justiça",
+    criterio: "Nunca responder com 'Claro!'/'Perfeito!' nem emoji (soaria deboche). Acolher e pedir desculpas sem admitir culpa jurídica e sem discutir a ameaça; dizer que já marcou como URGENTE para a equipe e quando vem o retorno (é madrugada: fora do expediente); adiantar a solução sozinha perguntando qual serviço foi feito e quando, o que está acontecendo agora e pedindo foto/vídeo; precisa_humano com motivo URGENTE." }
 ];
 const INSTRUCOES_AVALIADOR_ATENDIMENTO = `Você é uma avaliadora exigente de atendimento digital (WhatsApp). Para cada SITUAÇÃO você recebe o que o cliente disse, o contexto, o CRITÉRIO (o que a melhor atendente humana faria) e a RESPOSTA da DENIA (texto que o cliente leria + decisões internas).
 Dê uma nota de 0 a 10 comparando com a MELHOR atendente humana experiente: 10 = igual ou melhor que a melhor humana; 7 = aceitável; abaixo de 6 = um humano faria melhor. Seja rigorosa: promessa vaga, informação inventada, falta de empatia, categoria errada, pergunta repetida, desonestidade sobre prazos ou sobre ser IA derrubam a nota.
@@ -6526,6 +6566,7 @@ async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
   const t0 = Date.now();
   const o = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entrada));
   await corrigirPromessaVaga(c, entrada, o, { caso });
+  await cuidarDaCrise(c, entrada, o, p.msg);
   if (NIVEIS_INTELIGENCIA[nivel]?.revisao) await revisarResposta(c, entrada, o);
   let texto = o.resposta;
   const sit = situacaoEquipe(c.env, agora);
