@@ -1,5 +1,14 @@
 # Changelog — DENIA Engine
 
+## 34.55.0 (plataforma 3.111.0)
+
+Terceira rodada a partir do diagnóstico (nível 1: 8,1):
+- Checagens de situação: em situações conhecidas (região desconhecida, dano por mau uso, ameaça de 1 estrela para ganhar dinheiro de volta, "o CDC obriga", ação que já está indo ao profissional, cliente que volta) a DENIA confere se fez o essencial e, se faltou, refaz uma vez com a instrução exata.
+- Cobertura: "não estamos atendendo em Niterói" também passa a ser barrado (antes só a forma afirmativa era).
+- Vários pedidos detectados pela mensagem do cliente (áreas diferentes ou "e também"), não só pela resposta.
+- Prazo: a DENIA não promete mais horário de retorno que não controla ("até as 18h"); diz o fato (a equipe está trabalhando agora e já está com o caso como urgente).
+- Profissional acionado: o cliente recebe "Já chamei o eletricista para você e te aviso aqui assim que ele responder com o valor e o horário" (antes: "Já estou levantando o valor e a disponibilidade"), com a frase de acolhimento dela antes.
+
 ## 34.54.0 (plataforma 3.110.0)
 
 Segunda rodada a partir do diagnóstico (nível 1: 7,6 → 8,2):

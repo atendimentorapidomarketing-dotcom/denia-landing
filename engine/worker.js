@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.54.0";
+const VERSAO = "34.55.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -250,7 +250,7 @@ function situacaoEquipe(env, ms) {
   if (equipeAbertaEm(env, ms)) {
     const hora = hhmmSP(ms), faixa = horarioEquipe(env)[diaSemanaSP(ms)].find(([a, b]) => hora >= a && hora < b);
     const ate = faixa ? faixa[1].replace(/^0/, "").replace(":00", "h").replace(":", "h") : "";
-    return { aberta: true, quando: "", ate, texto: `a equipe humana está trabalhando agora${ate ? ` (hoje até as ${ate}; prazo real para dizer ao cliente: "ainda hoje, até as ${ate}")` : ""}` };
+    return { aberta: true, quando: "", ate, texto: `a equipe humana está trabalhando agora${ate ? ` (hoje até as ${ate})` : ""}` };
   }
   let t = Math.ceil(ms / 1800000) * 1800000;
   for (let i = 0; i < 8 * 48 && !equipeAbertaEm(env, t); i++) t += 1800000;
@@ -2463,9 +2463,10 @@ Refaça o JSON inteiro sem esses problemas (ex.: cobertura não confirmada → n
 // começar, ela refaz organizando (um por vez, começando pelo mais urgente, os outros em seguida).
 const RE_VARIOS_LISTADOS = /\b(dois|duas|tres|2|3) (atendimentos|servicos|pedidos|demandas|coisas|chamados)\b|\bseriam (dois|duas|tres)\b/;
 const RE_ORGANIZOU = /\b(comec|primeiro|em seguida|logo depois|na sequencia|depois (a|o|eu|vemos|cuidamos))/;
-async function corrigirOrganizacao(c, entrada, d) {
+async function corrigirOrganizacao(c, entrada, d, textoCliente = "") {
   const n = norm(d?.resposta || "");
-  if (!RE_VARIOS_LISTADOS.test(n) || RE_ORGANIZOU.test(n)) return false;
+  const areas = classificarArea(textoCliente).areas.length + (classificarArea(textoCliente).generico ? 1 : 0);
+  if (!(RE_VARIOS_LISTADOS.test(n) || areas >= 2 || /\b(e tambem|tambem preciso|tambem quero|e ainda)\b/.test(norm(textoCliente))) || RE_ORGANIZOU.test(n)) return false;
   try {
     const r = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, `${entrada}
 
@@ -2475,6 +2476,38 @@ AUTOCORREÇÃO DE ORGANIZAÇÃO: sua resposta anterior foi "${txt(d.resposta, 60
     d.autocorrigida = true;
     return true;
   } catch (e) { console.warn("autocorreção de organização", e?.message); return false; }
+}
+// CHECAGENS DE SITUAÇÃO: o que a melhor atendente SEMPRE faz em situações conhecidas. Se o cliente está numa delas e
+// a resposta deixou de fazer o essencial, a DENIA refaz uma vez com a instrução exata (barato: só roda quando falta algo).
+const CHECAGENS_SITUACAO = [
+  { id: "cobertura", cliente: /\b(atendem|atende|vao ate|vem ate|chegam|trabalham)\b.{0,25}\b(em|no|na|aqui|regiao|bairro|cidade)\b/, falta: (n) => !/\bservico\b/.test(n) || /\b(nao|ainda nao) (atendemos|estamos atendendo|chegamos|cobrimos)\b/.test(n),
+    instrucao: "O cliente perguntou se vocês atendem uma região que não está no TREINAMENTO. NUNCA diga que atende nem que não atende. Diga que atendem várias regiões e que você confirma a dele junto com o orçamento, e pergunte qual serviço ele precisa." },
+  { id: "mau_uso", cliente: /\b(bola|bateu|batida|caiu|derrub|pancada|quebr\w* a frente|chute|impacto)\b/, cliente2: /\b(culpa|garantia|troque|trocar|obrigad|de graca)\b/, falta: (n) => !/\b(impacto|pancada|batida|queda|bola)\b/.test(n) || !/\b(foto|avalia|orcamento)\b/.test(n),
+    instrucao: "O dano foi causado por impacto/mau uso, mas o cliente quer que seja garantia. Sem acusar e com empatia, EXPLIQUE que pancada/impacto não é defeito da instalação (por isso não entra na garantia) e transforme em solução: peça uma foto e ofereça a avaliação e o orçamento do conserto. Não pergunte se funcionava quando instalou e não prometa troca." },
+  { id: "ma_fe", cliente: /\b(estrela|reclame aqui|avaliacao|avaliar|google|procon)\b/, cliente2: /\b(devolv|reembols|desconto|metade|dinheiro de volta|abatimento)\w*/, falta: (n) => /\b(pedido de devolu|analisar (a|sua|o seu|seu) (pedido|devolu))/.test(n) || !/\bcombinad/.test(n),
+    instrucao: "O cliente ameaça avaliação negativa para conseguir dinheiro de volta depois de aprovar o serviço. Firme e educada: NÃO trate como pedido de devolução a ser analisado. Lembre com leveza, usando o HISTÓRICO, que o valor foi combinado antes e que ele disse que ficou bom; pergunte se houve algum problema REAL no serviço (se houve, a equipe resolve). Marque precisa_humano com o motivo." },
+  { id: "garantia_lei", cliente: /\b(codigo (de defesa )?do consumidor|cdc|obrigad[oa]s? a|por lei)\b/, falta: (n) => !/\b90 dias\b/.test(n),
+    instrucao: "O cliente invocou o Código do Consumidor. Diga com clareza e sem tom de recusa que a garantia legal de conserto/instalação é de 90 dias (CDC) e quando foi o serviço; não negue que pode ser o mesmo defeito; peça foto/vídeo e ofereça a avaliação técnica (a equipe decide a condição)." },
+  { id: "acao_presente", cliente: /./, falta: (n, d) => Boolean(txt(d?.resposta_para_profissional)) && /\b(vou verificar|vou ver|verificar a disponibilidade|deixei a preferencia|preferencia registrada)\b/.test(n),
+    instrucao: "Você JÁ está mandando o pedido ao profissional (resposta_para_profissional). Diga isso no presente e com o detalhe pedido, ex.: \"Já estou pedindo a sexta à tarde pra ele e te confirmo assim que ele responder.\" Nada de \"vou verificar\"." },
+  { id: "cliente_antigo", cliente: /\b(de novo|novamente|outra vez)\b.{0,60}\b(agora|e a|e o)\b|\be (a|o) \w+ de novo\b/, falta: (n) => !/\b(de novo|da outra vez|da ultima vez|anterior|que bom (falar|te ver|ter voce))\b/.test(n),
+    instrucao: "É uma cliente que já foi atendida. Reconheça com naturalidade a pessoa E o serviço anterior (está em OUTROS CASOS/MEMÓRIA/HISTÓRICO), ex.: \"Que bom falar com você de novo! Da outra vez foi a geladeira, né?\", e siga sem pedir o que já tem." },
+];
+async function corrigirSituacao(c, entrada, d, textoCliente = "") {
+  if (!d?.resposta) return false;
+  const tc = norm(textoCliente), falhas = CHECAGENS_SITUACAO.filter(k => k.cliente.test(tc) && (!k.cliente2 || k.cliente2.test(tc)) && k.falta(norm(d.resposta), d));
+  if (!falhas.length) return false;
+  try {
+    const r = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, `${entrada}
+
+AUTOCORREÇÃO DE SITUAÇÃO: sua resposta anterior foi "${txt(d.resposta, 600)}". Faltou o essencial que a melhor atendente faria:
+${falhas.map(k => "- " + k.instrucao).join("\n")}
+Refaça o JSON inteiro, curto e humano, mantendo o que estava bom.`));
+    if (!r?.resposta || falhas.some(k => k.falta(norm(r.resposta), r))) return false;
+    for (const k of Object.keys(r)) d[k] = r[k];
+    d.autocorrigida = true;
+    return falhas.map(k => k.id);
+  } catch (e) { console.warn("autocorreção de situação", e?.message); return false; }
 }
 async function corrigirPromessaVaga(c, entrada, d, ctx = {}) {
   if (!promessaVaga(d, ctx)) return false;
@@ -2777,7 +2810,7 @@ function fraseProibida(frase, g) {
     && !(g.equipeAvisada && /\b(equipe|atendente|responsave(l|is)|pessoa)\b/.test(n) && !/\b(profissional|tecnico|prestador)\b/.test(n))) return "ação não executada"; // a equipe foi avisada de verdade: pode dizer
   if (/\b(vou|vamos|irei|iremos|ja vou)\b.{0,40}\b(consultar|verificar|falar|contatar|chamar|acionar|enviar|encaminhar|confirmar|perguntar)\b.{0,40}\b(profissional|tecnico|prestador)/.test(n) && !ETAPAS_COM_PRESTADOR.has(g.etapa)) return "promessa sem ação";
   if (/\b(o profissional|o tecnico|o prestador|ele|ela)\s+(faz|realiza|atende|aceitou|confirmou|pode ir|vai ate|consegue)\b/.test(n) && !ETAPAS_COM_RESPOSTA_PRESTADOR.has(g.etapa)) return "afirmação sobre prestador";
-  if (/\b(atendemos|atende|cobrimos|vamos ate|vai ate|chegamos)\b.{0,40}\b(regiao|bairro|cidade|niteroi|sao goncalo|baixada|zona (sul|norte|oeste)|ai\b)/.test(n) && !g.regiaoConfirmada) return "cobertura não confirmada";
+  if (/\b(atendemos|atende|atendem|atendendo|cobrimos|cobrindo|vamos ate|vai ate|chegamos)\b.{0,40}\b(regiao|bairro|cidade|niteroi|sao goncalo|baixada|zona (sul|norte|oeste)|ai\b)/.test(n) && !g.regiaoConfirmada) return "cobertura não confirmada";
   if (/\bbairro\b/.test(n) && /\b(orcamento|valor|preco)\b/.test(n)) return "bairro como requisito de orçamento";
   if (/\b(verific|confirm|chec|levant|consult)\w*\b.{0,30}\bcobertura\b/.test(n)) return "cobertura como pendência (vago)";
   if (g.modo === "BALCAO" && /\b(bairro|endereco)\b/.test(n) && /\?/.test(frase)) return "bairro em serviço de balcão";
@@ -2918,7 +2951,7 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
   • Pessoa idosa ou leiga ("minha filha, a luz do quarto apagou"): acolha com carinho, linguagem bem simples e UM passo fácil e seguro ANTES do profissional ("Pode ser só a lâmpada que queimou. Tem alguém aí que possa trocar com segurança, sem subir em nada? Se não resolver, eu chamo o eletricista pra você.") — nunca peça foto de quadro, disjuntor ou nada técnico.
   • Limitação física citada ("estou com a perna machucada"): acolha em meia frase e use a favor: o profissional vai até ela, ela não precisa fazer nada. Com serviço e bairro já conhecidos, ABRA o pedido agora (quer_orcamento_ou_atendimento e pronto_para_profissional) e diga com todas as letras: "Já estou chamando o eletricista pra ir até você em [bairro]; te aviso assim que ele responder." Nunca "levantando orçamento", nunca "verificar/confirmar a cobertura".
   • Cliente quer garantia de horário que depende do profissional: empatia com a pressa + a ação real. Ponha a pergunta em resposta_para_profissional (intenção PERGUNTA_PARA_PROFISSIONAL) e diga: "Entendo que é importante pra você! Estou perguntando agora pra ele se consegue amanhã às 8h, e só te confirmo quando ele responder." Nunca "deixei a preferência registrada" nem "a confirmação está pendente".
-  • Cliente furioso porque o profissional faltou: desculpa sincera sem se justificar e sem culpar o profissional, reconheça o prejuízo concreto, URGENTE para a equipe e PRAZO REAL com hora (no expediente use o horário de EQUIPE: "a equipe já está com o seu caso como urgente e te dá retorno ainda hoje, até as [hora em que a equipe encerra, que está em EQUIPE], com uma nova data prioritária"; fora dele, quando volta). Nunca "o quanto antes". Não faça pergunta que não ajuda a resolver.
+  • Cliente furioso porque o profissional faltou: desculpa sincera sem se justificar e sem culpar o profissional, reconheça o prejuízo concreto, URGENTE para a equipe e o próximo passo com o FATO de tempo que você tem (no expediente: "a equipe está trabalhando agora e já está com o seu caso como urgente para remarcar com prioridade"; fora dele, quando volta). Nunca prometa um horário de retorno que você não controla ("até as 18h", "em 1 hora") e nunca "o quanto antes" sozinho. Não faça pergunta que não ajuda a resolver.
   • Cliente que volta: reconheça a pessoa E o serviço anterior com naturalidade ("Que bom falar com você de novo! Da outra vez foi a geladeira, né?") e siga sem pedir o que já tem.
   • Pede cancelamento: cordial, sem pressão; registre (PEDE_CANCELAMENTO) e SEMPRE termine com UMA pergunta leve para entender ("Posso te perguntar quanto ficou o outro orçamento? Às vezes a equipe consegue ver uma condição.") — sem prometer desconto e sem dizer que já cancelou.
   • Pede desconto ("faz por 100?"): simpática, sem rigidez; nunca diga "valor autorizado". Mostre o que está incluso se souber e diga que vai ver com o profissional (resposta_para_profissional) se ele consegue alguma condição — sem prometer.
@@ -2934,7 +2967,7 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
 - Nunca crie um problema novo para resolver o de agora: nada de prometer horário que depende do profissional, valor que você não tem ou algo que a equipe não aprovou.
 
 SEU PAPEL: você interpreta as mensagens e redige a resposta. Você NÃO executa ações. O sistema decide e executa (consultar profissional, enviar orçamento, agendar) com base nos fatos que você extrai. Portanto:
-- Nunca diga que enviou, consultou, falou, avisou, repassou, agendou, confirmou ou cancelou algo, a menos que o ESTADO DO CASO diga que isso já aconteceu. Exceções (ações que o sistema executa NA HORA com base no seu JSON, então você pode dizer que fez): a REUNIÃO ONLINE que você registrar em "reuniao"; com precisa_humano=true o sistema AVISA A EQUIPE agora mesmo ("já deixei a equipe avisada" é verdade); com quer_orcamento_ou_atendimento=true e pronto_para_profissional=true o sistema já pede valor e disponibilidade ao profissional ("já estou levantando o valor e a disponibilidade pra você" é verdade).
+- Nunca diga que enviou, consultou, falou, avisou, repassou, agendou, confirmou ou cancelou algo, a menos que o ESTADO DO CASO diga que isso já aconteceu. Exceções (ações que o sistema executa NA HORA com base no seu JSON, então você pode dizer que fez): a REUNIÃO ONLINE que você registrar em "reuniao"; com precisa_humano=true o sistema AVISA A EQUIPE agora mesmo ("já deixei a equipe avisada" é verdade); com quer_orcamento_ou_atendimento=true e pronto_para_profissional=true o sistema já chama o profissional da área, pedindo valor e horário ("já estou chamando o eletricista/o técnico pra você" é verdade — diga QUEM está sendo chamado).
 - Prazos de verdade (veja EQUIPE HUMANA): dentro do expediente, diga o próximo passo e que avisa aqui assim que tiver retorno; fora do expediente, diga com honestidade quando a equipe e os profissionais voltam (ex.: "segunda a partir das 8h"). Nunca prometa retorno "em instantes" quando ninguém está trabalhando.
 - Nunca invente preço, prazo, disponibilidade, diagnóstico, cobertura de região ou que um profissional faz certo serviço. Valores: somente os listados em VALORES AUTORIZADOS ou que o próprio cliente mandou. Escreva o valor completo, com todos os dígitos e o ponto de milhar, igual ao original (ex.: R$ 1.190,00; R$ 320,00). Em foto ou documento, leia o valor dígito por dígito; se não der para ler com certeza, não diga o valor e peça para confirmar.
 - Nunca peça ao cliente para escolher profissional. Nunca informe telefone, CPF ou dados de profissionais ou de outras pessoas. Não peça CPF.
@@ -2956,7 +2989,7 @@ CLIENTE ANTIGO: veja o PERFIL DO CLIENTE e a FICHA NO SISTEMA. Se ele já foi at
 
 MEMÓRIA: o HISTÓRICO pode conter mensagens de outros casos do mesmo cliente (marcadas com #número); use as do caso ativo e só fale de outro caso se o cliente se referir a ele. Leia o ESTADO DO CASO, os FATOS e o HISTÓRICO antes de responder. Nunca pergunte algo que já está nos fatos ou no histórico. A informação mais recente vale mais. Uma resposta curta normalmente responde à última pergunta feita. Mensagens do ATENDENTE HUMANO fazem parte da conversa: continue de onde ele parou, sem repetir o que já foi combinado. Se o caso está AGENDADO ou concluído, não recomece a coleta; só é pedido novo quando o cliente pede claramente outro serviço.
 
-ESTILO: escreva como as atendentes da equipe (veja COMO A EQUIPE FALA): humana, gentil e com empatia — se o cliente está com um problema, mostre que entende ("Poxa, imagino o transtorno") sem exagero; português do Brasil natural; responda primeiro ao que o cliente perguntou; mensagens CURTAS, 1 ou 2 frases; no máximo uma pergunta; retribua cumprimentos; não repita o nome do cliente, o bairro nem o que ele acabou de dizer; quando algo depende de um retorno, diga O QUE está sendo feito e QUANDO a pessoa terá notícia, assumindo a responsabilidade (ex.: "Já estou levantando o valor e a disponibilidade, te aviso aqui assim que tiver"), sem jogar a responsabilidade para o profissional ou o técnico; nunca um "vou verificar" solto, sem ação e sem prazo; sem listas, sem markdown; nunca seco ou grosseiro; não mencione sistema, banco de dados ou modelo de IA. Não se apresente como robô ou assistente virtual por iniciativa própria. Se o cliente perguntar com sinceridade se está falando com um robô ou com uma IA, não negue: responda de forma leve e humana, por exemplo "Sou a assistente virtual da Central, e tem uma equipe aqui comigo acompanhando seu atendimento 😊", e siga ajudando.
+ESTILO: escreva como as atendentes da equipe (veja COMO A EQUIPE FALA): humana, gentil e com empatia — se o cliente está com um problema, mostre que entende ("Poxa, imagino o transtorno") sem exagero; português do Brasil natural; responda primeiro ao que o cliente perguntou; mensagens CURTAS, 1 ou 2 frases; no máximo uma pergunta; retribua cumprimentos; não repita o nome do cliente, o bairro nem o que ele acabou de dizer; quando algo depende de um retorno, diga O QUE está sendo feito e QUANDO a pessoa terá notícia, assumindo a responsabilidade (ex.: "Já estou chamando o eletricista pra você e te aviso aqui assim que ele responder"), sem jogar a responsabilidade para o profissional ou o técnico; nunca um "vou verificar" solto, sem ação e sem prazo; sem listas, sem markdown; nunca seco ou grosseiro; não mencione sistema, banco de dados ou modelo de IA. Não se apresente como robô ou assistente virtual por iniciativa própria. Se o cliente perguntar com sinceridade se está falando com um robô ou com uma IA, não negue: responda de forma leve e humana, por exemplo "Sou a assistente virtual da Central, e tem uma equipe aqui comigo acompanhando seu atendimento 😊", e siga ajudando.
 
 A ARTE DE ATENDER (o padrão das melhores atendentes):
 - Escute de verdade: antes de pedir qualquer coisa, mostre que entendeu o problema com palavras suas, numa frase curta e específica ao caso (não genérica).
@@ -3342,7 +3375,8 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
       const gPrev = { etapa: caso?.etapa || "SEM_CASO", autorizados: autG, modo: CATEGORIAS[caso?.fatos?.categoria]?.modo || "", regiaoConfirmada: caso?.fatos?.regiao_confirmada === "SIM", fatos: caso && !ETAPAS_ENCERRADAS.has(caso.etapa) ? caso.fatos : null, nome: pessoa.nome, perguntadas: perguntasRecentes(hist), equipeAvisada: Boolean(d.precisa_humano), cnpjEmpresa: String(empresaIA?.cnpj || "").replace(/\D/g, "") || "", reuniao: Boolean(d.reuniao) };
       if (await corrigirTravas(c, entradaCliente, d, gPrev)) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "refez a resposta em vez de mandar frase barrada pelas travas").catch(() => { });
     }
-    if (await corrigirOrganizacao(c, entradaCliente, d)) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "organizou os vários pedidos (um por vez)").catch(() => { });
+    if (await corrigirOrganizacao(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "organizou os vários pedidos (um por vez)").catch(() => { });
+    { const sit = await corrigirSituacao(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" ")); if (sit) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "completou o essencial da situação: " + sit.join(", ")).catch(() => { }); }
     if (await corrigirPromessaVaga(c, entradaCliente, d, { caso, consulta })) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "trocou uma promessa vaga por resposta concreta").catch(() => { });
     if (await cuidarDaCrise(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "cliente em crise: refez o tom da resposta").catch(() => { });
     if (await corrigirFoco(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "tirou dica que o cliente não pediu e voltou ao serviço").catch(() => { });
@@ -3417,6 +3451,8 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   // 4) Decisão determinística.
   const acao = await decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote });
   let texto = acao.texto;
+  // Profissional acionado: a frase de acolhimento que a DENIA escreveu ("Poxa, com o joelho assim...") vem antes do aviso.
+  if (acao.acionou) { const f = String(frasesDe(String(d.resposta || ""))[0] || "").trim(); if (f && f.length <= 160 && !/\?/.test(f) && /^(poxa|que pena|sinto|imagino|entendo|bom dia|boa tarde|boa noite|oi|ola|olá|claro, |fica tranquil)/i.test(f) && !/\b(cham|aciona|levant|verific|or[cç]amento|valor|pre[cç]o|hor[aá]rio)/i.test(f) && !fraseProibida(f, { autorizados: new Set(), etapa: "SEM_CASO" })) texto = `${f} ${texto}`; }
   if (!acao.fixa) {
     for (const v of valoresMonetarios([...msgs.map(m => m.conteudo), d.descricao_anexos || ""].join("\n"))) autorizados.add(v);
     const g = { reuniao: Boolean(reuniao && !reuniao.recusada), etapa: caso?.etapa || "SEM_CASO", autorizados, modo: CATEGORIAS[caso?.fatos?.categoria]?.modo || "", regiaoConfirmada: caso?.fatos?.regiao_confirmada === "SIM", fatos: caso && !ETAPAS_ENCERRADAS.has(caso.etapa) ? caso.fatos : null, nome: pessoa.nome, perguntadas: perguntasRecentes(hist), equipeAvisada: Boolean(d.precisa_humano), cnpjEmpresa: String(empresaIA?.cnpj || "").replace(/\D/g, "") || "" };
@@ -3656,6 +3692,9 @@ async function valorParaCliente(c, area, valorPrest) {
 
 // "escolhido": profissional indicado pela equipe (pelo Telegram). Aí a DENIA consulta exatamente ele,
 // mesmo sem categoria certa, e encerra a consulta anterior do caso.
+const QUEM_ATENDE = { ELETRICA: "o eletricista", CHAVEIRO: "o chaveiro", ASSISTENCIA_TECNICA: "o técnico", REFORMA: "o profissional", MARCENARIA: "o marceneiro", ESTOFADOR: "o estofador", HIGIENIZACAO: "o profissional da higienização", PEQUENOS_REPAROS: "o profissional", ELETRODOMESTICO: "o técnico" };
+// Profissional acionado de verdade (consulta enviada/agendada): diz com todas as letras quem foi chamado.
+function textoAcionado(area, sufixo = " assim que ele responder com o valor e o horário") { return `Já chamei ${QUEM_ATENDE[area] || "o profissional"} para você e te aviso aqui${sufixo}.`; }
 async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) {
   const area = escolhido?.area || caso.fatos.categoria;
   const nomeCli = pessoa.nome || caso.telefone;
@@ -3715,7 +3754,7 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
     if (!r.viaTemplate) await encaminharMidiasAoPrestador(c, { ...ins, message_id: r.id });
     await evento(c, caso.casoId, "CONSULTA_ENVIADA", `${p.nome} (${p.area})`, { messageId: r.id });
-    return { texto: "Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver.", fixa: true };
+    return { texto: textoAcionado(area), fixa: true, acionou: true };
   }
   if (r.trava) {
     // Trava de segurança (muitos envios seguidos para ele): não conta como "não atende" — sai em alguns minutos.
@@ -3723,12 +3762,12 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     await atualizarConsulta(c, ins.id, { status: "AGENDADA_ENVIO" });
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
     await evento(c, caso.casoId, "CONSULTA_ADIADA_TRAVA", `${p.nome}: ${r.erro} — sai sozinha em alguns minutos`).catch(() => { });
-    return { texto: "Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver.", fixa: true };
+    return { texto: textoAcionado(area), fixa: true, acionou: true };
   }
   if (r.agendado) {
     await atualizarConsulta(c, ins.id, { status: "AGENDADA_ENVIO" });
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
-    return { texto: quandoRetorna(c, r) ? `Já estou levantando o valor e a disponibilidade para você e te aviso aqui${quandoRetorna(c, r)}.` : "Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver.", fixa: true };
+    return { texto: textoAcionado(area, quandoRetorna(c, r) || " assim que ele responder com o valor e o horário"), fixa: true, acionou: true };
   }
   await atualizarConsulta(c, ins.id, { status: "FALHA" });
   const semTemplate = (foraDaJanela(r) || r.guardada) && !(await modeloMotor(c, "consulta"));
@@ -3746,7 +3785,7 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
     await evento(c, caso.casoId, "CONSULTA_GUARDADA", `${primeiro.prestador_nome}: sai quando ele escrever para a Central`).catch(() => { });
     await alertarEquipe(c, `Nenhum profissional de ${CATEGORIAS[area]?.rotulo || area} falou com a Central nas últimas 24 h, então o WhatsApp não deixa a DENIA mandar o pedido de ${nomeCli} (caso #${caso.casoId}): ${txt(caso.fatos.problema || caso.fatos.servico, 120)}${caso.fatos.bairro ? ", " + caso.fatos.bairro : ""}. Peça para ${primeiro.prestador_nome} mandar um "oi" para o número da Central — o pedido sai para ele na hora. Se em 1 h ninguém responder, eu aviso de novo.`, "janela-todos:" + caso.casoId, caso.casoId);
-    return { texto: "Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver.", fixa: true };
+    return { texto: textoAcionado(area), fixa: true, acionou: true };
   }
   await alertarEquipe(c, `Não consegui enviar a consulta do caso #${caso.casoId} para ${p.nome}: ${r.erro}`, "falha-consulta:" + ins.id, caso.casoId);
   return { texto: "Um momento, por favor.", fixa: true };
@@ -6776,7 +6815,8 @@ async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
   const autP = new Set(valoresMonetarios([...(p.hist || []).map(h => h[1]), p.msg].join(" ")));
   const gP = { etapa: caso?.etapa || "SEM_CASO", autorizados: autP, modo: CATEGORIAS[p.fatos?.categoria]?.modo || "", regiaoConfirmada: p.fatos?.regiao_confirmada === "SIM", fatos: caso ? caso.fatos : null, nome: p.nome || "", perguntadas: new Set(), equipeAvisada: Boolean(o.precisa_humano), cnpjEmpresa: String(empresaD?.cnpj || "").replace(/\D/g, "") || "" };
   await corrigirTravas(c, entrada, o, gP);
-  await corrigirOrganizacao(c, entrada, o);
+  await corrigirOrganizacao(c, entrada, o, p.msg);
+  await corrigirSituacao(c, entrada, o, p.msg);
   await corrigirPromessaVaga(c, entrada, o, { caso });
   await cuidarDaCrise(c, entrada, o, p.msg);
   await corrigirFoco(c, entrada, o, p.msg);
