@@ -38,6 +38,15 @@
   }
 
   aplicar();
+
+  // Visual da plataforma: "executivo" (padrão, limpo e sóbrio) ou "neural" (o futurista, com campo neural e brilhos).
+  var CHAVE_VISUAL = "denia_visual";
+  function visualSalvo() { try { return localStorage.getItem(CHAVE_VISUAL) === "neural" ? "neural" : "executivo"; } catch (e) { return "executivo"; } }
+  document.documentElement.setAttribute("data-visual", visualSalvo());
+  window.DENIA_VISUAL = {
+    atual: visualSalvo,
+    escolher: function (v) { try { localStorage.setItem(CHAVE_VISUAL, v === "neural" ? "neural" : "executivo"); } catch (e) { /* vale até recarregar */ } location.reload(); }
+  };
   if (mq) { if (mq.addEventListener) mq.addEventListener("change", aplicar); else if (mq.addListener) mq.addListener(aplicar); }
   document.addEventListener("click", function (e) {
     var b = e.target && e.target.closest ? e.target.closest("[data-trocar-tema]") : null;

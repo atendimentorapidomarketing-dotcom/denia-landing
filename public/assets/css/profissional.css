@@ -1,0 +1,135 @@
+/* DENIA Executivo — visual padrão da plataforma (carrega por último).
+   Ideia: software de empresa séria. Uma cor de marca só, superfícies brancas (ou grafite no escuro), bordas finas,
+   tipografia Inter em tudo, nada de brilho, partículas, cantos de HUD ou letras de terminal. O visual "Neural"
+   continua disponível para quem escolher (data-visual="neural"). */
+
+:root[data-visual="executivo"] {
+  --marca: #2563eb; --marca-forte: #1d4ed8; --marca-suave: rgba(37, 99, 235, 0.08); --marca-texto: #ffffff;
+  --gradiente: linear-gradient(0deg, var(--marca), var(--marca));
+  --raio: 8px; --raio-g: 12px;
+  --sombra: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --fundo-brilho-1: transparent; --fundo-brilho-2: transparent; --fundo-brilho-3: transparent; --grade: transparent;
+  --cor-secao: var(--texto-3); --grupo-1: var(--texto-3); --grupo-2: var(--texto-3); --grupo-3: var(--texto-3); --grupo-4: var(--texto-3); --grupo-5: var(--texto-3); --grupo-6: var(--texto-3); --grupo-7: var(--texto-3);
+}
+:root[data-visual="executivo"][data-tema="claro"] {
+  --bg: #f6f7f9; --bg-2: #ffffff; --painel: #ffffff; --painel-forte: #f8fafc;
+  --borda: #e5e7eb; --borda-forte: #d1d5db; --texto: #0f172a; --texto-2: #475569; --texto-3: #64748b;
+}
+:root[data-visual="executivo"]:not([data-tema="claro"]) {
+  --marca: #3b82f6; --marca-forte: #60a5fa; --marca-suave: rgba(59, 130, 246, 0.14);
+  --bg: #0b0f17; --bg-2: #0f141e; --painel: #121826; --painel-forte: #161d2c; --superficie: #121826;
+  --borda: rgba(255, 255, 255, 0.08); --borda-forte: rgba(255, 255, 255, 0.14);
+  --texto: #e5e7eb; --texto-2: #a7b0c0; --texto-3: #7c8799;
+  --sombra: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+/* Fundo liso, sem grade nem aurora */
+:root[data-visual="executivo"] body::before { background: var(--bg); }
+:root[data-visual="executivo"] body::after { display: none; }
+:root[data-visual="executivo"] #campo-neural { display: none; }
+:root[data-visual="executivo"] .linha-pensamento { height: 2px; box-shadow: none; background: linear-gradient(90deg, transparent, var(--marca) 30%, var(--marca) 70%, transparent); background-size: 40% 100%; background-repeat: no-repeat; }
+
+/* Tipografia: Inter em tudo, títulos firmes e discretos */
+:root[data-visual="executivo"] body { font-feature-settings: "cv11", "ss01"; }
+:root[data-visual="executivo"] h1, :root[data-visual="executivo"] h2, :root[data-visual="executivo"] h3,
+:root[data-visual="executivo"] .metrica strong, :root[data-visual="executivo"] .lateral-marca span { font-family: var(--fonte); }
+:root[data-visual="executivo"] .pagina-cabeca h2 { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }
+:root[data-visual="executivo"] .cartao h3 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+:root[data-visual="executivo"] .barra-topo h1 { font-size: 15px; font-weight: 500; color: var(--texto-2); }
+:root[data-visual="executivo"] .barra-topo h1 strong, :root[data-visual="executivo"] .barra-topo h1 b { color: var(--texto); font-weight: 600; }
+:root[data-visual="executivo"] .lateral-marca span { background: none; color: var(--texto); -webkit-background-clip: border-box; background-clip: border-box; animation: none; font-weight: 700; letter-spacing: 0.08em; }
+:root[data-visual="executivo"] .lateral-marca img { filter: none; }
+:root[data-visual="executivo"] .texto-gradiente, :root[data-visual="executivo"] .gradiente-texto { background: none; color: var(--marca); }
+
+/* Rótulos: frase normal, sem caixa-alta espaçada nem fonte de terminal */
+:root[data-visual="executivo"] .metrica span,
+:root[data-visual="executivo"] th,
+:root[data-visual="executivo"] .empresa-rotulo,
+:root[data-visual="executivo"] .lateral-rodape { font-family: var(--fonte); text-transform: none; letter-spacing: 0; }
+:root[data-visual="executivo"] .metrica span { font-size: 13px; font-weight: 500; color: var(--texto-3); }
+:root[data-visual="executivo"] .metrica strong { font-size: 28px; font-weight: 650; letter-spacing: -0.02em; }
+:root[data-visual="executivo"] .metrica strong::after { display: none; }
+:root[data-visual="executivo"] th { font-size: 12.5px; font-weight: 600; color: var(--texto-3); background: var(--painel-forte); }
+:root[data-visual="executivo"] .empresa-rotulo { font-size: 11.5px; }
+
+/* Cartões: superfície sólida, borda fina, sombra mínima, sem cantos de HUD, brilho ou inclinação */
+:root[data-visual="executivo"] .vidro,
+:root[data-visual="executivo"] .cartao,
+:root[data-visual="executivo"] .metrica,
+:root[data-visual="executivo"] .tabela-caixa { background: var(--painel); border: 1px solid var(--borda); box-shadow: var(--sombra); backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-visual="executivo"] .cartao, :root[data-visual="executivo"] .tabela-caixa { border-radius: var(--raio-g); }
+:root[data-visual="executivo"] .metrica { border-radius: var(--raio-g); padding: 18px 20px; transform: none !important; }
+:root[data-visual="executivo"] .cartao.vidro::before, :root[data-visual="executivo"] .metrica::before,
+:root[data-visual="executivo"] .boas-vindas::before, :root[data-visual="executivo"] .tabela-caixa::before,
+:root[data-visual="executivo"] .cartao.vidro::after, :root[data-visual="executivo"] .metrica::after,
+:root[data-visual="executivo"] .boas-vindas::after { display: none; }
+:root[data-visual="executivo"] .boas-vindas { transform: none !important; }
+:root[data-visual="executivo"] .conteudo > * { animation: aparecer-exec .2s ease both; animation-delay: 0s; }
+@keyframes aparecer-exec { from { opacity: 0; } to { opacity: 1; } }
+:root[data-visual="executivo"] tbody tr:hover { background: var(--painel-forte); }
+
+/* Botões: um primário de cor sólida; o resto neutro e leve */
+:root[data-visual="executivo"] .btn { min-height: 38px; padding: 0 16px; border-radius: var(--raio); font-size: 14px; font-weight: 550; box-shadow: none; }
+:root[data-visual="executivo"] .btn-pequeno { min-height: 32px; padding: 0 12px; font-size: 13px; border-radius: 7px; }
+:root[data-visual="executivo"] .btn-primario { background: var(--marca); color: var(--marca-texto); border-color: var(--marca); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12); }
+:root[data-visual="executivo"] .btn-primario:hover { background: var(--marca-forte); border-color: var(--marca-forte); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12); }
+:root[data-visual="executivo"] .btn-primario::after { display: none; }
+:root[data-visual="executivo"] .btn-secundario { background: var(--painel); border-color: var(--borda-forte); color: var(--texto); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05); }
+:root[data-visual="executivo"] .btn-secundario:hover { background: var(--painel-forte); border-color: var(--borda-forte); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05); }
+:root[data-visual="executivo"] .btn:focus-visible { outline: 2px solid var(--marca); outline-offset: 2px; }
+:root[data-visual="executivo"] .ia-acoes .btn { background: var(--marca-suave); border-color: transparent; color: var(--marca); }
+:root[data-visual="executivo"] .btn-voz { background: var(--painel); color: var(--texto); border: 1px solid var(--borda-forte); box-shadow: none; }
+:root[data-visual="executivo"] .btn-voz svg { color: var(--marca); }
+:root[data-visual="executivo"] .btn-voz.ativo { background: var(--marca); color: #fff; border-color: var(--marca); }
+:root[data-visual="executivo"] .btn-voz.ativo svg { color: #fff; }
+
+/* Campos */
+:root[data-visual="executivo"] .entrada { border-radius: var(--raio); background: var(--painel); border-color: var(--borda-forte); }
+:root[data-visual="executivo"] .entrada:focus { border-color: var(--marca); box-shadow: 0 0 0 3px var(--marca-suave); outline: none; }
+
+/* Menu lateral: limpo, seções em cinza, item ativo com fundo suave e barra da marca */
+:root[data-visual="executivo"] .lateral { background: var(--painel); border-right: 1px solid var(--borda); backdrop-filter: none; }
+:root[data-visual="executivo"] .lateral-grupo { color: var(--texto-3); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; font-family: var(--fonte); margin: 18px 12px 4px; }
+:root[data-visual="executivo"] .lateral-grupo::before, :root[data-visual="executivo"] .lateral-grupo::after { display: none; }
+:root[data-visual="executivo"] .lateral-nav a { border-radius: 7px; color: var(--texto-2); font-weight: 500; }
+:root[data-visual="executivo"] .lateral-nav a svg, :root[data-visual="executivo"] .lateral-nav a[style*="--cor-grupo"] svg { color: var(--texto-3); filter: none; opacity: 1; }
+:root[data-visual="executivo"] .lateral-nav a:hover, :root[data-visual="executivo"] .lateral-nav a[style*="--cor-grupo"]:hover { background: var(--painel-forte); color: var(--texto); }
+:root[data-visual="executivo"] .lateral-nav a.ativo, :root[data-visual="executivo"] .lateral-nav a.ativo[style*="--cor-grupo"] { background: var(--marca-suave); color: var(--marca); box-shadow: none; }
+:root[data-visual="executivo"] .lateral-nav a.ativo svg { color: var(--marca); }
+:root[data-visual="executivo"] .lateral-nav a.ativo::after { display: none; }
+:root[data-visual="executivo"] .lateral-nav a.ativo::before, :root[data-visual="executivo"] .lateral-nav a.ativo[style*="--cor-grupo"]::before { background: var(--marca); box-shadow: none; }
+:root[data-visual="executivo"] .empresa-avatar { background: var(--marca); color: #fff; border-radius: 8px; }
+:root[data-visual="executivo"] .lateral-rodape .ponto { box-shadow: none; animation: none; }
+:root[data-visual="executivo"] .pulso-vital { display: none; }
+
+/* Barra do topo */
+:root[data-visual="executivo"] .barra-topo { background: rgba(var(--fundo), 0.85); border-bottom: 1px solid var(--borda); box-shadow: none; }
+:root[data-visual="executivo"] .voltar-tela { border-radius: 7px; }
+
+/* Selos e destaques sem gradiente */
+:root[data-visual="executivo"] .em-breve-selo { background: var(--marca); }
+:root[data-visual="executivo"] .intel-centro strong { background: none; color: var(--marca); -webkit-background-clip: border-box; background-clip: border-box; font-family: var(--fonte); }
+
+/* Escolha do visual (Minha conta) */
+.visual-escolha { display: flex; gap: 10px; flex-wrap: wrap; }
+.visual-escolha label { display: flex; gap: 8px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--borda-forte); border-radius: 10px; cursor: pointer; max-width: 320px; }
+.visual-escolha label:has(input:checked) { border-color: var(--marca, var(--azul)); box-shadow: inset 0 0 0 1px var(--marca, var(--azul)); }
+.visual-escolha small { display: block; color: var(--texto-3); }
+
+/* Meses e dias: só a primeira letra maiúscula ("Dezembro de 2026", não "Dezembro De 2026") */
+.fin-mes strong, .ag-titulo, .ag-mini-topo strong, .ag-col-dia { text-transform: none; }
+.fin-mes strong, .ag-titulo, .ag-mini-topo strong { display: inline-block; }
+.fin-mes strong::first-letter, .ag-titulo::first-letter, .ag-mini-topo strong::first-letter, .ag-col-dia::first-letter { text-transform: uppercase; }
+
+/* Topo sem apertar: selo numa linha só; em telas médias o nome sai e o botão de voz vira só o ícone */
+:root[data-visual="executivo"] .barra-topo-direita { gap: 8px; }
+:root[data-visual="executivo"] #status-engine { white-space: nowrap; }
+@media (max-width: 1440px) {
+  :root[data-visual="executivo"] .barra-topo .usuario { display: none; }
+}
+@media (max-width: 1320px) {
+  :root[data-visual="executivo"] .btn-voz span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  :root[data-visual="executivo"] .btn-voz { padding: 0 11px; }
+  :root[data-visual="executivo"] .btn-voz.ativo span { position: static; width: auto; height: auto; clip: auto; }
+}
+:root[data-visual="executivo"] .btn-voz svg { width: 18px; height: 18px; flex: 0 0 18px; }
