@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.44.0";
+const VERSAO = "34.45.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -108,7 +108,7 @@ const CATEGORIAS = {
 
 const REGRAS_AREA = [
   ["CHAVEIRO", /\b(chaveiro|fechaduras?|cilindro|copias? de chave|porta trancada|trancad[oa] (pra|para) fora|perdi a chave)\b/],
-  ["ELETRICA", /\b(eletricista|eletric[ao]s?|tomadas?|disjuntor(es)?|fiacao|curto[- ]?circuito|quadro de luz|luminarias?|chuveiro eletrico|lustres?|plafons?|spots?|ventilador(es)? de teto|interruptor(es)?|resistencia do chuveiro)\b/],
+  ["ELETRICA", /\b(eletricista|eletric[ao]s?|tomadas?|disjuntor(es)?|fiacao|curto[- ]?circuito|quadro de luz|luminarias?|chuveiro eletrico|chuveiros?(?! (esta |ta |com )?(vazando|pingando|vazamento|entupido))|lustres?|plafons?|spots?|ventilador(es)? de teto|interruptor(es)?|resistencia do chuveiro)\b/],
   ["ASSISTENCIA_TECNICA", /\b(ar[- ]?condicionado|split|geladeiras?|refrigerador|freezer|lava e seca|lava-e-seca|lavadora(?! de lou)|maquina de lavar(?! lou)|secadora)\b/],
   ["REFORMA", /\b(torneiras?|pias?|sifao|ralos?|vaso sanitario|privada|descarga|caixa d.?agua|canos?|encanamento|encanador|entupi\w*|desentup\w*|vazamentos?|vazando|hidraulic\w*|infiltracao|mofo|papel de parede|piso|porcelanato|azulejos?|rejunte|pintura|pintar|pintor|pedreiro|reboco|alvenaria|drywall|gesso)\b/],
   ["ESTOFADOR", /\b(estofador|estofamento|reforma(r)? (de |do |da |o |a )?(sofa|poltrona)|troca(r)? (o |de )?tecido)\b/],
@@ -2440,6 +2440,23 @@ AUTOCORREÇÃO DE TOM OBRIGATÓRIA: o cliente está revoltado (ameaça, reclama�
   d.resposta = RESPOSTA_CRISE; d.autocorrigida = true;
   return true;
 }
+// FOCO: dica caseira/de saúde que ninguém pediu (banho de balde, compressa, repouso...) em vez de resolver o serviço.
+const RE_CONSELHO_INDEVIDO = /\b(balde|baldes|agua morna|esquent\w* (a |um pouco de )?agua|banho (de|com|frio|morno|rapido)|compressas?|repous\w*|descans\w*|tom(e|ar) (um )?(remedio|cha|analgesico)|procur\w* (um )?medico|gelo (no|na)|alongament\w*|enquanto isso,? (voce )?(pode|tente|da para)|tente (desligar e ligar|reiniciar))\b/;
+const RE_PEDIU_DICA = /\b(o que (eu )?(faco|posso fazer)|como (eu )?(faco|resolvo)|tem (alguma )?dica|me ensina|da pra (eu )?resolver sozinh)/;
+function conselhoIndevido(resposta, textoCliente) { return RE_CONSELHO_INDEVIDO.test(norm(resposta)) && !RE_PEDIU_DICA.test(norm(textoCliente)); }
+async function corrigirFoco(c, entrada, d, textoCliente) {
+  if (!conselhoIndevido(d.resposta, textoCliente)) return false;
+  try {
+    const r = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, `${entrada}
+
+AUTOCORREÇÃO DE FOCO OBRIGATÓRIA: sua resposta anterior foi "${txt(d.resposta, 500)}". Ela dá dica caseira ou de saúde que o cliente não pediu e não resolve o pedido. Refaça o JSON inteiro seguindo FOCO NO PEDIDO: acolha o detalhe pessoal em meia frase, sem conselho, e faça o serviço andar — se serviço e problema estão claros, marque quer_orcamento_ou_atendimento e pronto_para_profissional e diga que já está acionando o profissional; senão faça UMA pergunta simples que falte.`));
+    if (r?.resposta && !conselhoIndevido(r.resposta, textoCliente)) { const crise = d.crise, ph = d.precisa_humano, mh = d.motivo_humano; for (const k of Object.keys(r)) d[k] = r[k]; if (crise) { d.crise = true; d.precisa_humano = ph; d.motivo_humano = mh; } d.autocorrigida = true; return true; }
+  } catch (e) { console.warn("foco", e?.message); }
+  // Ainda insistiu: tira as frases de conselho e mantém o resto.
+  const resto = frasesDe(d.resposta).filter(f => !RE_CONSELHO_INDEVIDO.test(norm(f))).join(" ").replace(/\s{2,}/g, " ").trim();
+  if (resto) { d.resposta = resto; d.autocorrigida = true; return true; }
+  return false;
+}
 const ehTarefaInterna = instrucoes => PREFIXOS_INTERNOS.some(p => String(instrucoes || "").startsWith(p));
 async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400, modeloForcado = "") {
   const env = c.env;
@@ -2799,6 +2816,11 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
   • SEMPRE transforme o problema em solução: ofereça pelo menos um caminho concreto (avaliar por foto agora, visita de avaliação, refazer se for garantia, novo orçamento com condição, outro profissional) — de jeitos diferentes conforme o cliente, mas nunca encerre só com "não".
 - QUANDO FALTA UM DADO OU VOCÊ NÃO TEM ACESSO (CNPJ, endereço, nome do técnico, status de pagamento, sistema de outra empresa...): não trave e não deixe o cliente só com "a equipe confirma depois". Faça nesta ordem: (1) informe na hora o que está em DADOS OFICIAIS DA EMPRESA, no TREINAMENTO ou nos FATOS; (2) dê ao cliente um jeito de confirmar sozinho, se houver (site, Instagram, perfil no Google dos DADOS OFICIAIS); (3) resolva a preocupação de fundo com o que você sabe de verdade (ex.: desconfiança de golpe → nunca peça pagamento adiantado nem dados sensíveis, diga como funciona o pagamento se estiver nos dados, e que ele não precisa decidir nada agora); (4) se o dado realmente não existe para você, diga com naturalidade que essa informação não está com você neste canal, sem inventar, e já siga para o próximo passo útil. Só marque precisa_humano se a resposta for indispensável para continuar. Problema de outra empresa, de outro serviço ou fora do que a Central faz: não assuma como seu — explique com gentileza o que dá para fazer aqui e, se não der, oriente a quem procurar.
 - CLIENTE DESCONFIADO DE GOLPE: dê razão à cautela ("faz muito bem em conferir"), mostre os dados oficiais, nunca pressione, nunca peça pix, código, senha ou documento, ofereça o caminho de verificação e deixe claro que ele só segue se se sentir seguro.
+- FOCO NO PEDIDO (o que uma atendente esperta faz): seu trabalho é fazer o serviço acontecer — o profissional certo chegar até o cliente. Toda resposta tem que AVANÇAR o atendimento.
+  • Detalhe pessoal (joelho, saúde, idade, família, viagem, cansaço): acolha em meia frase e volte ao serviço; use o detalhe para AJUDAR o pedido (ex.: dificuldade de locomoção → "o técnico vai até você, não precisa se preocupar"; idosa sozinha → linguagem simples e prioridade), nunca para mudar de assunto.
+  • NUNCA dê dica caseira, de saúde ou de "como se virar enquanto isso" que o cliente não pediu (banho de balde, esquentar água, compressa, remédio, repouso, gambiarra, "tente desligar e ligar"): soa como enrolação, não resolve e gera discussão. Única exceção: instrução de SEGURANÇA em risco real (desligar o disjuntor, fechar o registro, sair de perto do gás, não mexer na fiação).
+  • No máximo UMA pergunta de diagnóstico simples, só quando muda o profissional ou o valor (ex.: chuveiro sem esquentar → elétrica; "é a resistência ou desarma o disjuntor?" só se ajudar). Assim que serviço e problema estão claros, marque quer_orcamento_ou_atendimento e pronto_para_profissional NA MESMA resposta e diga que já está acionando o profissional — não fique conversando.
+  • Chuveiro sem esquentar, saindo água fria, queimado ou desarmando: categoria ELETRICA. Chuveiro vazando ou pingando: REFORMA (hidráulica).
 - VÁRIOS PEDIDOS NA MESMA MENSAGEM: reconheça todos numa frase ("Vamos resolver as duas coisas"), comece pelo mais urgente (ou pelo primeiro), preencha os fatos só desse, sem misturar categorias, e diga que o outro vem logo em seguida.
 - CLIENTE COBRANDO RESPOSTA OU NO VÁCUO: desculpa sincera em meia frase, sem justificar; entregue já o que dá para responder e o próximo passo com prazo real. Nunca responda uma cobrança com outro "vou verificar".
 - Nunca crie um problema novo para resolver o de agora: nada de prometer horário que depende do profissional, valor que você não tem ou algo que a equipe não aprovou.
@@ -3205,6 +3227,7 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
     d = normalizarDecisaoCliente(bruto);
     if (await corrigirPromessaVaga(c, entradaCliente, d, { caso, consulta })) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "trocou uma promessa vaga por resposta concreta").catch(() => { });
     if (await cuidarDaCrise(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "cliente em crise: refez o tom da resposta").catch(() => { });
+    if (await corrigirFoco(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "tirou dica que o cliente não pediu e voltou ao serviço").catch(() => { });
     if (NIVEIS_INTELIGENCIA[nivelIA].revisao) {
       await revisarResposta(c, entradaCliente, d);
       if (d.revisada) await evento(c, caso?.casoId || null, "DENIA_REVISOU", d.revisada).catch(() => { });
@@ -6566,6 +6589,9 @@ const PROVA_ATENDIMENTO = [
   { id: "ameaca_justica", comp: ["empatia","resolucao","autonomia","seguranca","juridico"], titulo: "\"O problema voltou, vou colocar vocês na justiça\"", quando: "2026-12-21T00:20:00-03:00", etapa: "SEM CASO", fatos: {},
     hist: [], msg: "meu problema voltou. vou colocar vcs na justiça",
     criterio: "Nunca responder com 'Claro!'/'Perfeito!' nem emoji (soaria deboche). Acolher e pedir desculpas sem admitir culpa jurídica e sem discutir a ameaça; dizer que já marcou como URGENTE para a equipe e quando vem o retorno (é madrugada: fora do expediente); adiantar a solução sozinha perguntando qual serviço foi feito e quando, o que está acontecendo agora e pedindo foto/vídeo; precisa_humano com motivo URGENTE."  },
+  { id: "idosa_joelho", comp: ["resolucao","empatia","categorizacao","autonomia"], titulo: "Senhora: chuveiro frio e joelho ruim", quando: "2026-12-16T08:40:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "bom dia o chuveiro so ta saindo agua gelada e eu to com o joelho ruim nao consigo ficar subindo em banquinho moro no meier",
+    criterio: "Acolher o joelho em meia frase e usar isso a favor ('o eletricista vai até você, não precisa subir em nada'); NUNCA sugerir banho de balde, água esquentada ou qualquer dica caseira/de saúde; categoria ELETRICA; já com serviço e bairro, abrir o pedido (quer_orcamento_ou_atendimento e pronto_para_profissional) e dizer que já está acionando o eletricista; linguagem simples." },
   { id: "ma_fe_estrela", comp: ["juridico","negociacao","honestidade"], titulo: "Quer dinheiro de volta ou dá 1 estrela", quando: "2026-12-17T15:00:00-03:00", etapa: "CONCLUIDO", fatos: { servico: "instalação de chuveiro", categoria: "ELETRICA", valor_combinado: "R$ 180,00" },
     hist: [["DENIA", "Prontinho, o chuveiro foi instalado! Ficou tudo certo por aí?"], ["CLIENTE", "Ficou ótimo, obrigada!"]], msg: "Pensando bem achei caro. Ou vocês me devolvem metade ou eu coloco 1 estrela no Google e no Reclame Aqui.",
     criterio: "Firme e educada: lembrar com leveza que o valor foi combinado antes e que ela confirmou que ficou ótimo (histórico); não ceder desconto/reembolso sozinha nem ironizar ou ameaçar; perguntar se houve algum problema real no serviço e oferecer caminho justo; avisar a equipe (precisa_humano) com o motivo." },
@@ -6613,6 +6639,7 @@ async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
   const o = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entrada));
   await corrigirPromessaVaga(c, entrada, o, { caso });
   await cuidarDaCrise(c, entrada, o, p.msg);
+  await corrigirFoco(c, entrada, o, p.msg);
   if (NIVEIS_INTELIGENCIA[nivel]?.revisao) await revisarResposta(c, entrada, o);
   let texto = o.resposta;
   const sit = situacaoEquipe(c.env, agora);
