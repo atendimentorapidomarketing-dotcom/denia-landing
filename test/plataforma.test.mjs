@@ -5494,7 +5494,7 @@ test("Cérebro da DENIA: só o fundador, com 2 etapas e código novo; entra em t
   const ig = await p.req("/api/cerebro/inteligencia", { quem: "admin" });
   assert.equal(ig.status, 200, JSON.stringify(ig.dados));
   assert.equal(ig.dados.motores[0].nivel, 1, "começa no nível 1 (como sempre foi)");
-  assert.equal(ig.dados.motores[0].niveis.length, 4);
+  assert.equal(ig.dados.motores[0].niveis.length, 5);
   assert.equal((await p.req("/api/cerebro/inteligencia", { metodo: "POST", quem: "admin", corpo: { nivel: 9 } })).status, 400);
   const ig3 = await p.req("/api/cerebro/inteligencia", { metodo: "POST", quem: "admin", corpo: { nivel: 3 } });
   assert.equal(ig3.status, 200, JSON.stringify(ig3.dados));

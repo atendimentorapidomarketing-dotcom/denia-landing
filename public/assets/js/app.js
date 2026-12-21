@@ -2016,14 +2016,14 @@
       const RAC = { low: "Curto", medium: "Médio", high: "Profundo" };
       const seg = v => v == null ? "—" : (v / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 1 }) + " s";
       // Mostrador em arco: 4 faixas (1 a 4), ponteiro no nível atual. Clique numa faixa para mudar.
-      const cx = 160, cy = 160, R = 120, ang = i => Math.PI + (i / 4) * Math.PI;
+      const NN = m0.niveis.length || 4, cx = 160, cy = 160, R = 120, ang = i => Math.PI + (i / NN) * Math.PI;
       const ponto = (a, raio) => [cx + raio * Math.cos(a), cy + raio * Math.sin(a)];
-      const svg = sv("svg", { viewBox: "0 0 320 190", class: "intel-arco", role: "img", "aria-label": `Nível ${atual} de 4: ${info.nome}` });
+      const svg = sv("svg", { viewBox: "0 0 320 190", class: "intel-arco", role: "img", "aria-label": `Nível ${atual} de ${NN}: ${info.nome}` });
       const defs = sv("defs"), gr = sv("linearGradient", { id: "intel-grad", x1: "0", x2: "1", y1: "0", y2: "0" });
       [["0", "#22d3ee"], ["0.5", "#818cf8"], ["1", "#f472b6"]].forEach(([o, c]) => gr.appendChild(sv("stop", { offset: o, "stop-color": c })));
       defs.appendChild(gr); svg.appendChild(defs);
       for (let t = 0; t <= 40; t++) { const a = Math.PI + (t / 40) * Math.PI, [x1, y1] = ponto(a, R + 14), [x2, y2] = ponto(a, R + (t % 10 ? 19 : 25)); svg.appendChild(sv("line", { x1, y1, x2, y2, class: "intel-risco" })); }
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < NN; i++) {
         const a1 = ang(i) + 0.03, a2 = ang(i + 1) - 0.03, [x1, y1] = ponto(a1, R), [x2, y2] = ponto(a2, R);
         const faixa = sv("path", { d: `M${x1} ${y1} A${R} ${R} 0 0 1 ${x2} ${y2}`, class: "intel-faixa" + (i < atual ? " ligada" : ""), tabindex: "0", role: "button", "aria-label": `Nível ${i + 1}: ${m0.niveis[i].nome}` });
         faixa.addEventListener("click", () => mudar(i + 1)); faixa.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); mudar(i + 1); } });
@@ -2032,7 +2032,7 @@
       }
       // A CSP do site bloqueia style= por atributo: o giro do ponteiro vai pelo CSSOM, animando do nível anterior.
       const ponteiro = sv("g", { class: "intel-ponteiro" });
-      const anguloDe = n => -90 + ((n - 0.5) / 4) * 180;
+      const anguloDe = n => -90 + ((n - 0.5) / NN) * 180;
       ponteiro.style.transform = `rotate(${anguloDe(caixa._nivelAnterior || atual)}deg)`;
       requestAnimationFrame(() => requestAnimationFrame(() => { ponteiro.style.transform = `rotate(${anguloDe(atual)}deg)`; }));
       caixa._nivelAnterior = atual;
@@ -2040,7 +2040,7 @@
       svg.appendChild(ponteiro);
       let ocupado = false;
       async function mudar(n) {
-        if (ocupado || n === atual || n < 1 || n > 4) return;
+        if (ocupado || n === atual || n < 1 || n > NN) return;
         ocupado = true; caixa.classList.add("intel-mudando");
         try { await api("/api/cerebro/inteligencia", { metodo: "POST", corpo: { nivel: n } }); aviso(`Inteligência ajustada para o nível ${n} (${m0.niveis[n - 1].nome}). Já vale na próxima resposta.`, "ok"); }
         catch (e) { aviso(e.message, "erro"); }
@@ -2049,11 +2049,11 @@
       const dado = (rotulo, valor, dica) => h("div", { class: "intel-dado", title: dica || "" }, h("span", { text: rotulo }), h("strong", { text: valor }));
       const caiuRecente = m0.caiu && Date.now() - m0.caiu.em < 24 * 3600e3;
       const linhas = m0.niveis.map(n => h("tr", { class: n.nivel === atual ? "atual" : "" },
-        h("td", { text: `${n.nivel} · ${n.nome}` }), h("td", { text: RAC[n.esforco] || n.esforco }), h("td", { text: n.revisao ? "Sim" : "Não" }),
+        h("td", { text: `${n.nivel} · ${n.nome}` }), h("td", { text: RAC[n.esforco] || n.esforco }), h("td", { text: n.deliberar ? "Estrategista" : n.revisao ? "Sim" : "Não" }),
         h("td", { text: n.custo }), h("td", { text: n.respostas ? `${seg(n.tempo_medio_ms)} (${n.respostas})` : "—" }), h("td", { text: n.prova ? `${n.prova.nota}/10` : "—" })));
       caixa.replaceChildren(h("section", { class: "cartao vidro intel" },
         h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Medidor de inteligência" }), h("span", { class: "selo", text: m0.modelo || "" })),
-        h("p", { class: "sub", text: "Gire para cima e ela pensa mais antes de responder ao cliente (de verdade: muda o esforço de raciocínio do modelo e, no nível 4, toda resposta passa por uma revisora sênior antes de sair). Mais nível = mais qualidade, mais tempo e mais custo de IA." }),
+        h("p", { class: "sub", text: "Gire para cima e ela pensa mais antes de responder ao cliente (de verdade: muda o esforço de raciocínio do modelo; no nível 4, toda resposta passa por uma revisora sênior antes de sair; no nível 5, ela pensa em 3 saídas diferentes, dá nota a cada uma e envia a melhor). Mais nível = mais qualidade, mais tempo e mais custo de IA." }),
         h("div", { class: "intel-corpo" },
           h("div", { class: "intel-mostrador" }, svg,
             h("div", { class: "intel-centro" }, h("strong", { text: String(atual) }), h("span", { text: info.nome })),
@@ -2064,6 +2064,7 @@
             h("p", { style: "margin:0 0 8px" }, h("strong", { text: info.descricao })),
             dado("Raciocínio", RAC[info.esforco] || info.esforco, "Esforço de raciocínio enviado ao modelo em cada resposta"),
             dado("Revisora sênior", info.revisao ? "Ligada" : "Desligada", "Segunda IA que confere e corrige a resposta antes de ir ao cliente"),
+            dado("Estrategista", info.deliberar ? "3 saídas, envia a melhor" : "Desligada", "Pensa em 3 respostas diferentes, dá nota a cada uma pelo curso de atendimento e envia a melhor"),
             dado("Tempo limite", seg(info.tempo), "Se passar disso, ela responde no modo rápido para o cliente não ficar esperando"),
             dado("Custo de IA", info.custo, "Estimativa em relação ao nível 1"),
             dado("Tempo real medido", info.respostas ? `${seg(info.tempo_medio_ms)} em ${info.respostas} respostas` : "ainda sem medições", "Média real das últimas respostas neste nível"),
@@ -2208,6 +2209,7 @@
             h("p", {}, h("strong", { text: "Intenção: " }), d.intencao || "-", h("strong", { text: " · Etapa: " }), r.caso ? r.caso.etapa : "sem caso"),
             d.precisa_humano ? h("p", {}, h("strong", { text: "Motivo para a equipe: " }), d.motivo_humano || "-") : null,
             d.revisada ? h("p", {}, h("strong", { text: "Revisora: " }), d.revisada) : null,
+            d.deliberacao ? h("p", {}, h("strong", { text: "Estrategista: " }), `pensou em ${d.deliberacao.candidatas} saídas (notas ${(d.deliberacao.notas || []).join(" / ")}), escolheu a ${d.deliberacao.escolhida + 1}${d.deliberacao.melhorada ? " e melhorou" : ""} — ${d.deliberacao.motivo || ""}`) : null,
             h("p", { class: "sub", text: r.equipe }),
             outras.map(x => h("p", { class: "lab-saida" }, h("strong", { text: `Mandaria para ${x.para} (${x.canal}): ` }), x.texto))));
         } catch (e) { pensando.remove(); chat.appendChild(bolha("sistema", "Erro: " + e.message)); }
@@ -2291,6 +2293,21 @@
           try { await api("/api/cerebro/lab/empresa", { metodo: "POST", corpo: c2 }); aviso("Dados oficiais salvos. A DENIA já usa no próximo atendimento.", "ok"); abaEmpresa(corpo); } catch (e) { aviso(e.message, "erro"); }
         }, "btn-primario")));
     }
+    function blocoHumanos(hu, recarregar) {
+      const u = hu.ultimo;
+      const btn = botao(hu.estudando ? "Estudando os atendimentos…" : "Estudar os atendimentos humanos (últimos 30 dias)", async (_e, b) => {
+        b.disabled = true; b.textContent = "Estudando… (1 a 3 min)";
+        try {
+          await api("/api/cerebro/lab/treino", { metodo: "POST", corpo: { estudar_humanos: true } });
+          for (let i = 0; i < 40; i++) { await new Promise(ok => setTimeout(ok, 6000)); const n = await api("/api/cerebro/lab/treino").catch(() => null); if (n && !n.humanos?.estudando) { const x = n.humanos?.ultimo; aviso(x && !x.vazio ? `Estudou ${x.conversas || 0} conversas: ${x.exemplos_novos || 0} exemplos e ${x.licoes_novas || 0} lições novas.` : "Não havia atendimentos humanos para estudar nesse período.", "ok"); return recarregar(); } }
+        } catch (e) { aviso(e.message, "erro"); b.disabled = false; }
+      }, "btn-secundario");
+      if (hu.estudando) btn.disabled = true;
+      return h("div", { class: "lab-humanos" },
+        h("h4", { style: "margin:12px 0 6px", text: "Aprender com as atendentes humanas" }),
+        h("p", { class: "sub", text: `Ela estuda as conversas em que uma atendente respondeu (e as em que a atendente assumiu depois dela) e guarda como exemplo o jeito de atender. Hoje ela tem ${hu.exemplos || 0} exemplos reais, usados em todo atendimento e na prova. O estudo automático roda toda noite.${u ? ` Último estudo: ${new Date(u.em).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}${u.vazio ? " (sem conversas novas)" : ` — ${u.conversas || 0} conversas, ${u.exemplos_novos || 0} exemplos novos`}.` : ""}` }),
+        h("div", { class: "acoes" }, btn));
+    }
     function listaCorrecoes() {
       const caixa = h("div", {}, h("h4", { style: "margin:12px 0 6px", text: "Correções que você ensinou" }), carregando());
       api("/api/cerebro/lab/corrigir").then(r => {
@@ -2322,9 +2339,11 @@
         h("p", { class: "sub", text: "Como ela treina de verdade: faz a prova, uma treinadora estuda cada erro (e os da arena) e escreve lições gerais; ela refaz a prova com as lições e SÓ fica com elas se a nota subir. As lições entram em todo atendimento real. Cada rodada custa cerca de duas provas de IA." }),
         evolucaoProvas(r.provas || []),
         h("div", { class: "acoes" }, b1, b3, h("label", { class: "lembrar" }, auto, " Autoaprimoramento toda segunda de madrugada (1 rodada + arena)")),
+        blocoHumanos(r.humanos || {}, () => abaTreino(corpo)),
         listaCorrecoes(),
         h("h4", { style: "margin:12px 0 6px", text: `Lições do treino automático (${r.licoes.length})` }),
         r.licoes.length ? h("ol", { class: "lab-licoes" }, r.licoes.map((l, i) => h("li", {}, h("span", { text: l.texto }), h("button", { type: "button", class: "lab-x", title: "Remover esta lição", "aria-label": "Remover lição", text: "✕", onclick: async () => { if (!(await modal({ titulo: "Remover lição?", conteudo: h("p", { text: l.texto }), confirmar: "Remover", perigo: true }))) return; await api("/api/cerebro/lab/treino", { metodo: "POST", corpo: { remover: i } }).catch(e => aviso(e.message, "erro")); abaTreino(corpo); } })))) : h("p", { class: "sub", text: "Ainda nenhuma lição validada." }),
+        (r.curso || []).length ? h("details", { class: "lab-bastidor" }, h("summary", { text: "Curso de atendimento que ela segue (nota de cada saída no nível 5)" }), r.curso.map(m => h("p", {}, h("strong", { text: m.modulo + ": " }), m.regras.join(" ")))) : null,
         (r.treinos || []).length ? h("details", { class: "lab-bastidor" }, h("summary", { text: "Histórico dos treinos" }), [...r.treinos].reverse().map(t => h("p", {}, h("strong", { text: `${new Date(t.em).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}: ${t.inicial} → ${t.final}` }), " · ", (t.passos || []).slice(1).map(p => `${p.etapa}: ${p.erro ? "erro" : p.aceita ? `aceita (${p.antes} → ${p.nota})` : `descartada${p.nota != null ? ` (${p.nota})` : ""}${p.motivo ? " — " + p.motivo : ""}`}`).join(" · ")))) : null);
     }
     function evolucaoProvas(provas) {

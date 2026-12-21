@@ -2762,7 +2762,7 @@ test("Prova de atendimento: situações difíceis passam pelo mesmo cérebro, co
 test("Medidor de inteligência: muda de verdade o raciocínio da IA; no nível máximo a revisora sênior corrige a resposta antes de sair", async () => {
   const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
   const g0 = await (await api(a, "/platform/intelligence")).json();
-  assert.equal(g0.nivel, 1); assert.equal(g0.niveis.length, 4);
+  assert.equal(g0.nivel, 1); assert.equal(g0.niveis.length, 5);
   a.llmCliente = () => decisao({ resposta: "Olá! Como posso ajudar?" });
   await a.cliente(CLI, "Oi");
   assert.equal(a.llm.filter(x => x.papel === "cliente").at(-1).esforco, "low", "nível 1: raciocínio baixo");
@@ -2982,4 +2982,26 @@ test("Corrigir a DENIA: a fundadora ensina o certo numa simulação e ela passa 
   assert.equal(l.correcoes.length, 1);
   const rem = await (await api(a, "/platform/corrections", { method: "POST", body: JSON.stringify({ remover: l.correcoes[0].id }) })).json();
   assert.equal(rem.correcoes.length, 0);
+});
+
+test("Nível 5 Estrategista: pensa em 3 saídas ao mesmo tempo, dá nota a cada uma e envia a melhor (ou a melhorada)", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  assert.equal((await api(a, "/platform/intelligence", { method: "POST", body: JSON.stringify({ nivel: 5 }) })).status, 200);
+  const vistas = [];
+  a.llmCliente = (e) => { vistas.push(e); return decisao({ resposta: /resolva o máximo possível AGORA/.test(e) ? "Já estou chamando o eletricista para o Méier." : /20 anos de experiência/.test(e) ? "Poxa, sinto muito! Já estou chamando o eletricista." : "Entendi. Qual o bairro?" }); };
+  let viu = "";
+  a.llmEstrategista = (e) => { viu = e; return { notas: [6, 8, 9.5], escolhida: 2, motivo: "acolhe e resolve", melhorada: "" }; };
+  await a.cliente(CLI, "o chuveiro queimou, moro no Méier");
+  assert.equal(vistas.length, 3, "três saídas pensadas");
+  assert.match(viu, /\[0\][\s\S]*\[1\][\s\S]*\[2\]/, "a estrategista vê as três");
+  assert.match(viu, /Resolver: Cada resposta faz o serviço andar|RESPOSTAS CANDIDATAS/);
+  assert.equal(a.ultimoPara(CLI), "Poxa, sinto muito! Já estou chamando o eletricista.");
+  // Nenhuma chega a 9: vai a versão melhorada.
+  a.llmEstrategista = () => ({ notas: [6, 7, 8], escolhida: 1, motivo: "a melhor das três", melhorada: "Poxa, que chato ficar sem banho quente! Já estou acionando o eletricista para o Méier." });
+  await a.cliente(CLI, "e é urgente viu");
+  assert.equal(a.ultimoPara(CLI), "Poxa, que chato ficar sem banho quente! Já estou acionando o eletricista para o Méier.");
+  const g = await (await api(a, "/platform/self-training")).json();
+  assert.ok(g.curso.length >= 5, "o curso aparece no laboratório"); assert.equal(typeof g.humanos.exemplos, "number");
+  const ni = await (await api(a, "/platform/intelligence")).json();
+  assert.equal(ni.niveis.length, 5); assert.equal(ni.nivel, 5);
 });
