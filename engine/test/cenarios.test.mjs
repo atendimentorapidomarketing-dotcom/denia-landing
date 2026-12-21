@@ -2875,6 +2875,25 @@ test("Área de teste: a DENIA age como agiria com o cliente (fluxo completo, hor
   assert.equal(limpo.limpo, true);
 });
 
+test("Cliente não entendeu nem depois da explicação: ela explica de novo em áudio, mesmo no modo só texto (e dá para desligar)", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  assert.equal((await (await api(a, "/platform/client-audio")).json()).nao_entendeu, true, "ligado por padrão");
+  a.llmCliente = () => decisao({ resposta: "A visita serve para o técnico olhar de perto e dizer o valor certinho.", quer_orcamento_ou_atendimento: false });
+  await a.cliente(CLI, "Por que precisa de visita?");
+  assert.equal(a.para(CLI).at(-1).type, "text");
+  a.llmCliente = () => decisao({ resposta: "É assim: ele vai até sua casa, olha o problema e só então fala quanto fica.", quer_orcamento_ou_atendimento: false });
+  await a.cliente(CLI, "Não entendi");
+  assert.equal(a.para(CLI).at(-1).type, "text", "a primeira dúvida é explicada por escrito");
+  a.llmCliente = () => decisao({ resposta: "Pensa num médico: ele examina primeiro e depois diz o tratamento. Aqui é igual, sem compromisso.", quer_orcamento_ou_atendimento: false });
+  await a.cliente(CLI, "como assim? continuo sem entender");
+  assert.equal(a.para(CLI).at(-1).type, "audio", "não entendeu de novo: vai em áudio");
+  // Desligado: continua por escrito.
+  await api(a, "/platform/client-audio", { method: "POST", body: JSON.stringify({ nao_entendeu: false }) });
+  a.llmCliente = () => decisao({ resposta: "Sem problema, te explico de outro jeito: é só uma olhada antes do preço.", quer_orcamento_ou_atendimento: false });
+  await a.cliente(CLI, "não entendi ainda");
+  assert.equal(a.para(CLI).at(-1).type, "text");
+});
+
 test("Áudio para clientes: no modo espelho, cliente manda áudio e recebe áudio; valores vão por escrito; falha vira texto", async () => {
   const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
   const cfg = await (await api(a, "/platform/client-audio")).json();

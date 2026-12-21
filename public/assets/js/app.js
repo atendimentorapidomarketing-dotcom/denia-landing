@@ -2400,10 +2400,12 @@
       const modo = h("select", { class: "entrada" }, [["nunca", "Nunca (só texto)"], ["espelho", "Espelho: cliente mandou áudio, ela responde em áudio"], ["sempre", "Sempre em áudio"]].map(([v, n]) => h("option", { value: v, selected: v === r.modo, text: n })));
       const voz = h("select", { class: "entrada" }, r.vozes.map(v => h("option", { value: v, selected: v === r.voz, text: v })));
       const estilo = h("textarea", { class: "entrada", rows: "2", maxlength: "400", placeholder: "Ex.: carioca, calorosa, fala sorrindo e sem pressa.", value: r.estilo || "" });
+      const naoEntendeu = h("input", { type: "checkbox", checked: r.nao_entendeu !== false });
       corpo.replaceChildren(
         h("p", { class: "sub", text: "Com o modo espelho, quando o cliente manda áudio no WhatsApp, a DENIA responde em áudio com voz natural. Valores, links, e-mails, números longos e pix vão sempre por escrito (o cliente precisa guardar). Se o áudio falhar por qualquer motivo, a mesma resposta sai por escrito. Custo: alguns centavos por áudio (voz da OpenAI)." }),
-        h("div", { class: "formulario" }, campo("Quando responder em áudio", modo), campo("Voz", voz), campo("Jeito de falar (opcional)", estilo)),
-        h("div", { class: "acoes" }, botao("Salvar", async () => { try { await api("/api/cerebro/lab/audio", { metodo: "POST", corpo: { modo: modo.value, voz: voz.value, estilo: estilo.value } }); aviso("Áudio para clientes salvo.", "ok"); } catch (e) { aviso(e.message, "erro"); } }, "btn-primario")));
+        h("div", { class: "formulario" }, campo("Quando responder em áudio", modo), campo("Voz", voz), campo("Jeito de falar (opcional)", estilo),
+          h("label", { class: "check-linha" }, naoEntendeu, h("span", { text: "Quando o cliente não entender nem depois da explicação, explicar de novo em áudio (vale mesmo no modo só texto)" }))),
+        h("div", { class: "acoes" }, botao("Salvar", async () => { try { await api("/api/cerebro/lab/audio", { metodo: "POST", corpo: { modo: modo.value, voz: voz.value, estilo: estilo.value, nao_entendeu: naoEntendeu.checked } }); aviso("Áudio para clientes salvo.", "ok"); } catch (e) { aviso(e.message, "erro"); } }, "btn-primario")));
     }
     function montarConsciencia() {
       const VALORES = { verdade: "Verdade", bondade: "Bondade", limites: "Limites", discricao: "Discrição", fe: "Fé", calma: "Calma", identidade: "Não se passa por humana" };
