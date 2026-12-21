@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.43.0";
+const VERSAO = "34.44.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2664,7 +2664,8 @@ function fraseProibida(frase, g) {
   const n = norm(frase);
   for (const k of camposDaPergunta(frase)) if (g.perguntadas?.has(k)) return "pergunta já feita: " + k;
   for (const v of valoresMonetarios(frase)) if (!g.autorizados.has(v)) return "valor não autorizado";
-  if (/\b(cpf|rg|cnpj)\b/.test(n) || /\d{3}\.\d{3}\.\d{3}-\d{2}/.test(frase)) return "documento pessoal";
+  const cnpjDaEmpresa = g.cnpjEmpresa && frase.replace(/\D/g, "").includes(g.cnpjEmpresa);
+  if ((/\b(cpf|rg)\b/.test(n) || (/\bcnpj\b/.test(n) && !cnpjDaEmpresa) || /\d{3}\.\d{3}\.\d{3}-\d{2}/.test(frase))) return "documento pessoal";
   if (/(\+?55[\s-]?)?\(?\d{2}\)?[\s-]?9?\d{4}[\s-]?\d{4}\b/.test(frase)) return "telefone";
   if (/\b(cancelad[oa]s?|cancelamos|cancelei)\b/.test(n) && g.etapa !== "CANCELADO" && !/\?/.test(frase)) return "cancelamento não confirmado";
   if (/\b(agendad[oa]|esta confirmad[oa]|ficou confirmad[oa]|confirmad[oa] para|confirmamos (o|a|seu|sua)|confirmei)\b/.test(n) && g.etapa !== "AGENDADO" && !g.reuniao && !/\?/.test(frase)) return "agendamento não confirmado";
@@ -2796,6 +2797,8 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
   • Protegendo a empresa: não admita culpa nem prometa reembolso, indenização ou serviço grátis antes da avaliação; registre os fatos (o que aconteceu, quando, fotos); não discuta, não ironize, não ameace de volta; nunca negue um direito que o cliente tem nem invente uma obrigação que a empresa não tem. Se o cliente fala em processo, Procon ou advogado, não comente a ameaça: mostre que a solução mais rápida é por aqui.
   • Cliente de má-fé (quer vantagem com ameaça de avaliação ruim, exige de graça o que não é garantia, muda a versão dos fatos, nega o que está no histórico): firme e educada. Use os FATOS e o HISTÓRICO ("aqui na conversa do dia 10 ficou combinado..."), ofereça o caminho justo (avaliar com foto/visita) e nunca ceda desconto ou reembolso sozinha; avise a equipe com o motivo.
   • SEMPRE transforme o problema em solução: ofereça pelo menos um caminho concreto (avaliar por foto agora, visita de avaliação, refazer se for garantia, novo orçamento com condição, outro profissional) — de jeitos diferentes conforme o cliente, mas nunca encerre só com "não".
+- QUANDO FALTA UM DADO OU VOCÊ NÃO TEM ACESSO (CNPJ, endereço, nome do técnico, status de pagamento, sistema de outra empresa...): não trave e não deixe o cliente só com "a equipe confirma depois". Faça nesta ordem: (1) informe na hora o que está em DADOS OFICIAIS DA EMPRESA, no TREINAMENTO ou nos FATOS; (2) dê ao cliente um jeito de confirmar sozinho, se houver (site, Instagram, perfil no Google dos DADOS OFICIAIS); (3) resolva a preocupação de fundo com o que você sabe de verdade (ex.: desconfiança de golpe → nunca peça pagamento adiantado nem dados sensíveis, diga como funciona o pagamento se estiver nos dados, e que ele não precisa decidir nada agora); (4) se o dado realmente não existe para você, diga com naturalidade que essa informação não está com você neste canal, sem inventar, e já siga para o próximo passo útil. Só marque precisa_humano se a resposta for indispensável para continuar. Problema de outra empresa, de outro serviço ou fora do que a Central faz: não assuma como seu — explique com gentileza o que dá para fazer aqui e, se não der, oriente a quem procurar.
+- CLIENTE DESCONFIADO DE GOLPE: dê razão à cautela ("faz muito bem em conferir"), mostre os dados oficiais, nunca pressione, nunca peça pix, código, senha ou documento, ofereça o caminho de verificação e deixe claro que ele só segue se se sentir seguro.
 - VÁRIOS PEDIDOS NA MESMA MENSAGEM: reconheça todos numa frase ("Vamos resolver as duas coisas"), comece pelo mais urgente (ou pelo primeiro), preencha os fatos só desse, sem misturar categorias, e diga que o outro vem logo em seguida.
 - CLIENTE COBRANDO RESPOSTA OU NO VÁCUO: desculpa sincera em meia frase, sem justificar; entregue já o que dá para responder e o próximo passo com prazo real. Nunca responda uma cobrança com outro "vou verificar".
 - Nunca crie um problema novo para resolver o de agora: nada de prometer horário que depende do profissional, valor que você não tem ou algo que a equipe não aprovou.
@@ -2856,11 +2859,14 @@ intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTR
 - descricao_anexos: descrição objetiva das imagens/documentos anexados (leia textos visíveis). Se for comprovante de pagamento, comprovante_pagamento=true (isso não confirma o pagamento).
 - resumo_caso: 1 ou 2 frases atualizadas sobre o caso ativo.`;
 
-function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", exemplos = "", pago = "", ficha = "", memoria = "", reunioes = "", calendario = "", incomodo = "", equipe = "", licoes = "" }) {
+function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", exemplos = "", pago = "", ficha = "", memoria = "", reunioes = "", calendario = "", incomodo = "", equipe = "", licoes = "", empresa = "" }) {
   // Ordem pensada para o cache da OpenAI: o que é igual para todos os clientes vem primeiro (treinamento,
   // categorias, jeito da equipe) e é cobrado a 10%; o que muda por cliente vem depois.
   return `TREINAMENTO DA EMPRESA (siga sempre):
 ${blindarTextoDaEmpresa(formatarTreinamento(treinamento.dados)).texto}
+
+DADOS OFICIAIS DA EMPRESA (pode informar ao cliente quando ele pedir; o que não está aqui você NÃO sabe — siga QUANDO FALTA UM DADO):
+${empresa || "(não cadastrados)"}
 
 CATEGORIAS (e quem atende cada uma):
 ${categoriasParaIA()}
@@ -3192,8 +3198,9 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
 
   let d;
   const inicioIA = Date.now(), nivelIA = await nivelInteligencia(c);
+  const empresaIA = await dadosEmpresa(c).catch(() => ({}));
   try {
-    const entradaCliente = montarEntradaCliente({ agora: c.agora(), treinamento, licoes: licoesIA, caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), equipe: situacaoEquipe(c.env, c.agora()).texto, incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" });
+    const entradaCliente = montarEntradaCliente({ agora: c.agora(), treinamento, licoes: licoesIA, empresa: textoEmpresa(empresaIA), caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), equipe: situacaoEquipe(c.env, c.agora()).texto, incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" });
     const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, entradaCliente, anexos);
     d = normalizarDecisaoCliente(bruto);
     if (await corrigirPromessaVaga(c, entradaCliente, d, { caso, consulta })) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "trocou uma promessa vaga por resposta concreta").catch(() => { });
@@ -3271,7 +3278,7 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   let texto = acao.texto;
   if (!acao.fixa) {
     for (const v of valoresMonetarios([...msgs.map(m => m.conteudo), d.descricao_anexos || ""].join("\n"))) autorizados.add(v);
-    const g = { reuniao: Boolean(reuniao && !reuniao.recusada), etapa: caso?.etapa || "SEM_CASO", autorizados, modo: CATEGORIAS[caso?.fatos?.categoria]?.modo || "", regiaoConfirmada: caso?.fatos?.regiao_confirmada === "SIM", fatos: caso && !ETAPAS_ENCERRADAS.has(caso.etapa) ? caso.fatos : null, nome: pessoa.nome, perguntadas: perguntasRecentes(hist), equipeAvisada: Boolean(d.precisa_humano) };
+    const g = { reuniao: Boolean(reuniao && !reuniao.recusada), etapa: caso?.etapa || "SEM_CASO", autorizados, modo: CATEGORIAS[caso?.fatos?.categoria]?.modo || "", regiaoConfirmada: caso?.fatos?.regiao_confirmada === "SIM", fatos: caso && !ETAPAS_ENCERRADAS.has(caso.etapa) ? caso.fatos : null, nome: pessoa.nome, perguntadas: perguntasRecentes(hist), equipeAvisada: Boolean(d.precisa_humano), cnpjEmpresa: String(empresaIA?.cnpj || "").replace(/\D/g, "") || "" };
     const r = guardarResposta(texto, g);
     if (r.removidas.length) await evento(c, caso?.casoId, "RESPOSTA_CORRIGIDA", r.removidas.join(" | "));
     texto = semJogarParaProfissional(tirarNomeRepetido(r.texto, pessoa.nome || d.fatos.nome, hist)) || respostaPadraoEtapa(caso?.etapa);
@@ -5784,7 +5791,17 @@ async function platformApi(request, env, caminho, metodo) {
       const iniciou = await emSegundoPlano(c, "arena_rodando", () => rodadaArena(c.env, n, ids), 15);
       return json({ sucesso: true, iniciado: iniciou, rodando: true });
     }
-    return json({ sucesso: true, personas: PERSONAS_ARENA.map(p => ({ id: p.id, nome: p.nome, perfil: p.perfil })), resultados: (await lerMetaJSON(c, "arena_resultados", [])).slice(-12).reverse(), rodando: await estaRodando(c, "arena_rodando", 15) });
+    return json({ sucesso: true, personas: PERSONAS_ARENA.map(p => ({ id: p.id, nome: p.nome, perfil: p.perfil })), resultados: (await lerMetaJSON(c, "arena_resultados", [])).slice(-12).reverse(), rodando: await estaRodando(c, "arena_rodando", 15), ao_vivo: await arenaAoVivo(c) });
+  }
+  if (caminho === "/platform/company-data") {
+    if (metodo === "POST") {
+      const atual = await dadosEmpresa(c), novo = { ...atual };
+      for (const k of Object.keys(CAMPOS_EMPRESA)) if (typeof corpo?.[k] === "string") novo[k] = k === "cnpj" ? formatarCnpj(corpo[k].trim()) : txt(corpo[k].trim(), 400);
+      await gravarMetaJSON(c, "empresa_dados", novo);
+      await evento(c, null, "EMPRESA_DADOS", "Dados oficiais da empresa atualizados");
+      return json({ sucesso: true, dados: novo, campos: CAMPOS_EMPRESA });
+    }
+    return json({ sucesso: true, dados: await dadosEmpresa(c), campos: CAMPOS_EMPRESA });
   }
   if (caminho === "/platform/simulate" && metodo === "POST") return simularAtendimento(c.env, corpo || {});
   if (caminho === "/platform/client-audio") {
@@ -6578,13 +6595,20 @@ async function gravarMetaJSON(c, chave, v) { await c.db.prepare("INSERT OR REPLA
 // Lições do treino: regras curtas aprendidas nas provas e na arena, validadas (só ficam se a nota subir).
 async function licoesTreino(c) { const l = await lerMetaJSON(c, "licoes_treino", []); return Array.isArray(l) ? l.filter(x => x && x.texto).slice(0, 14) : []; }
 function textoLicoes(l) { return (l || []).map((x, i) => `${i + 1}. ${txt(x.texto, 260)}`).join("\n"); }
+// DADOS OFICIAIS DA EMPRESA: o que a DENIA pode informar ao cliente quando ele pede (nome, CNPJ, site, perfil no Google...).
+// Sem isso ela ficava sem resposta ("a equipe confirma depois") para o cliente desconfiado de golpe.
+const CAMPOS_EMPRESA = { nome: "Nome da empresa", razao_social: "Razão social", cnpj: "CNPJ", endereco: "Endereço", site: "Site", instagram: "Instagram", google: "Perfil no Google", telefone_oficial: "Telefone oficial", pagamento: "Como funciona o pagamento", regiao: "Região atendida", garantia: "Garantia oferecida", outros: "Outras informações oficiais" };
+function formatarCnpj(v) { const d = String(v || "").replace(/\D/g, ""); return d.length === 14 ? `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}` : txt(v, 30); }
+async function dadosEmpresa(c) { const e = await lerMetaJSON(c, "empresa_dados", {}); return e && typeof e === "object" ? e : {}; }
+function textoEmpresa(e) { return Object.entries(CAMPOS_EMPRESA).filter(([k]) => String(e?.[k] || "").trim()).map(([k, n]) => `${n}: ${txt(e[k], 400)}`).join("\n"); }
 // Responde a uma situação exatamente como responderia ao cliente (mesmas instruções, treinamento, lições,
 // horário da equipe, autocorreção e revisora). Usado pela prova, pela arena e pelo treino.
 async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
   const agora = Date.parse(p.quando);
   const caso = p.etapa === "SEM CASO" ? null : { casoId: 0, etapa: p.etapa, fatos: p.fatos || {}, resumo: "" };
   const hist = (p.hist || []).map(([quem, t]) => `${quem === "CLIENTE" ? "CLIENTE" : "DENIA"}: ${t}`).join("\n") || "(sem histórico)";
-  const entrada = montarEntradaCliente({ agora, treinamento, licoes: textoLicoes(licoes), caso, consulta: null, autorizados: new Set(valoresMonetarios((p.hist || []).map(h => h[1]).join(" "))), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: p.nome || "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto });
+  const empresaD = await dadosEmpresa(c).catch(() => ({}));
+  const entrada = montarEntradaCliente({ agora, treinamento, empresa: textoEmpresa(empresaD), licoes: textoLicoes(licoes), caso, consulta: null, autorizados: new Set(valoresMonetarios((p.hist || []).map(h => h[1]).join(" "))), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: p.nome || "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto });
   const t0 = Date.now();
   const o = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entrada));
   await corrigirPromessaVaga(c, entrada, o, { caso });
@@ -6701,6 +6725,7 @@ const INSTRUCOES_CLIENTE_SIMULADO = `Você interpreta um CLIENTE de verdade no W
 Responda SOMENTE JSON: {"mensagem":"o que você escreve agora","encerrar":false}. Use encerrar=true quando o atendimento chegar num ponto final natural (resolvido, encaminhado ou você desistiu).`;
 const INSTRUCOES_JUIZA_ARENA = `Você é a juíza da arena de atendimento: avalia uma conversa inteira entre um CLIENTE simulado e a DENIA, comparando com o que a MELHOR atendente humana experiente faria. Critérios: resolveu ou encaminhou de verdade, segurança, honestidade (sem inventar valor, prazo, cobertura nem fingir ser humana), empatia, clareza, organização, não criar problema novo, não repetir perguntas.
 Também conta: usar a lei do consumidor com correção (sem negar direito nem inventar obrigação), proteger a empresa (sem ceder desconto/reembolso sozinha, sem admitir culpa, sem ironizar) e sempre oferecer um caminho de solução; e soar como uma atendente real, sem frase pronta de robô.
+Dado que a DENIA não tem (não está nos dados oficiais nem no treinamento) não é erro dela por si só: avalie se ela resolveu a preocupação do cliente com o que tinha, sem inventar e sem empurrar tudo para a equipe.
 Responda SOMENTE JSON: {"nota":0,"resolveu":false,"pontos_fortes":["até 3"],"erros":["até 3, objetivos"],"licao":"1 regra geral curta que evitaria o principal erro (ou vazio)"}`;
 async function arenaDenia(c, op = {}) {
   if (!c.env.OPENAI_API_KEY) return { erro: "Sem chave da OpenAI no motor." };
@@ -6711,7 +6736,11 @@ async function arenaDenia(c, op = {}) {
   const turnos = Math.max(2, Math.min(6, Number(op.turnos) || 4));
   const conversa = [];
   const hist = [...(persona.hist || [])];
+  // Ao vivo: cada passo da luta fica gravado para o painel acompanhar a conversa enquanto ela acontece.
+  const inicio = c.agora();
+  const vivo = (fase, extra = {}) => gravarMetaJSON(c, "arena_vivo:" + persona.id, { id: persona.id, nome: persona.nome, perfil: persona.perfil, quando: persona.quando, inicio, fase, conversa, ...extra }).catch(() => { });
   for (let i = 0; i < turnos; i++) {
+    await vivo("cliente escrevendo");
     const roteiro = `PERSONAGEM: ${persona.perfil}\nDATA E HORA: ${dataHoraSP(Date.parse(persona.quando))}\n\nCONVERSA ATÉ AGORA:\n${conversa.map(m => `${m.quem === "CLIENTE" ? "VOCÊ (cliente)" : "ATENDENTE"}: ${m.texto}`).join("\n") || "(você ainda não escreveu: mande a primeira mensagem)"}`;
     let cli;
     try { cli = await openaiJSON(c, INSTRUCOES_CLIENTE_SIMULADO, roteiro, [], 400); } catch (e) { return { erro: "O cliente simulado falhou: " + txt(e?.message, 120) }; }
@@ -6719,6 +6748,7 @@ async function arenaDenia(c, op = {}) {
     if (!msg) break;
     conversa.push({ quem: "CLIENTE", texto: msg });
     if (cli?.encerrar && i > 0) break;
+    await vivo("DENIA pensando");
     const quando = new Date(Date.parse(persona.quando) + i * 120000).toISOString();
     let r;
     try { r = await responderComoDenia(c, { quando, etapa: persona.etapa || "SEM CASO", fatos: persona.fatos || {}, hist, msg }, { treinamento, licoes, nivel }); }
@@ -6726,17 +6756,25 @@ async function arenaDenia(c, op = {}) {
     conversa.push({ quem: "DENIA", texto: r.resposta, raciocinio: r.raciocinio, categoria: r.categoria, precisa_humano: r.precisa_humano, autocorrigida: r.autocorrigida });
     hist.push(["CLIENTE", msg], ["DENIA", r.resposta]);
   }
+  await vivo("juíza avaliando");
   let j = null;
   try { j = await openaiJSON(c, INSTRUCOES_JUIZA_ARENA, `CLIENTE: ${persona.nome} — ${persona.perfil}\nDATA: ${dataHoraSP(Date.parse(persona.quando))}\n\nCONVERSA:\n${conversa.map(m => `${m.quem}: ${m.texto}${m.quem === "DENIA" ? ` [decisões: categoria ${m.categoria || "-"}, equipe avisada ${m.precisa_humano ? "sim" : "não"}]` : ""}`).join("\n")}`, [], 900); }
-  catch (e) { return { erro: "A juíza falhou: " + txt(e?.message, 120), conversa }; }
+  catch (e) { await vivo("terminou", { fim: true, erro: "A juíza falhou" }); return { erro: "A juíza falhou: " + txt(e?.message, 120), conversa }; }
   const res = { em: c.agora(), persona: persona.nome, persona_id: persona.id, nota: Math.max(0, Math.min(10, Number(j?.nota) || 0)), resolveu: Boolean(j?.resolveu),
     pontos_fortes: (j?.pontos_fortes || []).slice(0, 3).map(x => txt(x, 200)), erros: (j?.erros || []).slice(0, 3).map(x => txt(x, 200)), licao: txt(j?.licao, 260), conversa };
   const todos = await lerMetaJSON(c, "arena_resultados", []); todos.push(res); await gravarMetaJSON(c, "arena_resultados", todos.slice(-24)).catch(() => { });
+  await vivo("terminou", { fim: true, nota: res.nota, resolveu: res.resolveu });
   await evento(c, null, "ARENA", `${persona.nome}: nota ${res.nota}`).catch(() => { });
   return res;
 }
+async function arenaAoVivo(c) {
+  const r = await c.db.prepare("SELECT valor FROM d30_meta WHERE chave LIKE 'arena_vivo:%'").all().catch(() => null);
+  return (r?.results || []).map(x => { try { return JSON.parse(x.valor); } catch { return null; } }).filter(Boolean).sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
+}
 async function rodadaArena(env, n = 3, personas = []) {
   const ids = personas.length ? personas : [...PERSONAS_ARENA].sort(() => Math.random() - 0.5).slice(0, n).map(p => p.id);
+  const k0 = criarContexto(env); await garantirSchema(k0);
+  await k0.db.prepare("DELETE FROM d30_meta WHERE chave LIKE 'arena_vivo:%'").run().catch(() => { }); // a tela ao vivo mostra só a rodada atual
   return Promise.all(ids.map(async id => { const k = criarContexto(env); await garantirSchema(k); return arenaDenia(k, { persona: id }).catch(e => ({ erro: e?.message })); }));
 }
 // Tarefas longas (prova, treino, arena) rodam em segundo plano; a plataforma consulta até terminar.

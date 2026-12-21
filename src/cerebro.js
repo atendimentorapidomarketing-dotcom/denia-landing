@@ -483,8 +483,8 @@ export async function rotasCerebro(request, env, sessao, caminho, k) {
   }
   // Laboratório da DENIA (só a fundadora): treino com lições validadas, arena de clientes simulados,
   // área de teste (simulação do atendimento real) e áudio para clientes. Tudo no motor da Central.
-  const LAB = { treino: "self-training", arena: "arena", simular: "simulate", audio: "client-audio" };
-  if ((m = caminho.match(/^\/api\/cerebro\/lab\/(treino|arena|simular|audio)$/))) {
+  const LAB = { treino: "self-training", arena: "arena", simular: "simulate", audio: "client-audio", empresa: "company-data" };
+  if ((m = caminho.match(/^\/api\/cerebro\/lab\/(treino|arena|simular|audio|empresa)$/))) {
     if (!deps?.conexaoDa || !deps?.chamarEngine) return json({ erro: "Sem motor de atendimento." }, 503);
     const motores = await motoresDistintos(env, deps.conexaoDa);
     if (!motores.length) return json({ erro: "Nenhuma empresa com a IA de atendimento conectada." }, 404);
@@ -494,7 +494,7 @@ export async function rotasCerebro(request, env, sessao, caminho, k) {
     if (metodo === "POST") { const lido = await lerCorpo(request, 8000); if (lido.erro) return lido.erro; corpo = lido.corpo || {}; }
     const r = await deps.chamarEngine(mt.con, metodo === "POST" ? "POST" : "GET", LAB[acao], corpo, null, { timeoutMs: acao === "simular" ? 110000 : 25000 }).catch(e => ({ status: 502, dados: { erro: "O motor não respondeu: " + String(e?.message || e).slice(0, 120) } }));
     if (metodo === "POST" && acao !== "simular" && r.status === 200) {
-      const det = acao === "treino" ? (Number.isInteger(corpo.remover) ? "lição removida" : typeof corpo.autotreino === "boolean" ? `autoaprimoramento ${corpo.autotreino ? "ligado" : "desligado"}` : `treino iniciado (${Number(corpo.rodadas) || 1} rodada)`) : acao === "arena" ? "rodada da arena iniciada" : `áudio para clientes: ${corpo.modo || "-"}`;
+      const det = acao === "treino" ? (Number.isInteger(corpo.remover) ? "lição removida" : typeof corpo.autotreino === "boolean" ? `autoaprimoramento ${corpo.autotreino ? "ligado" : "desligado"}` : `treino iniciado (${Number(corpo.rodadas) || 1} rodada)`) : acao === "arena" ? "rodada da arena iniciada" : acao === "empresa" ? "dados oficiais da empresa atualizados" : `áudio para clientes: ${corpo.modo || "-"}`;
       await auditar(env, request, sessao, null, "CEREBRO_LAB", det);
     }
     return json({ empresa: mt.empresa, ...(r.dados || {}), ...(r.status === 200 ? {} : { erro: r.dados?.erro || "Motor indisponível." }) }, r.status === 200 ? 200 : (r.status >= 400 ? r.status : 502));

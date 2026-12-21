@@ -2124,11 +2124,11 @@
     }
     // LABORATÓRIO DA DENIA: área de teste, arena, treino e áudio para clientes.
     async function montarLaboratorio(caixa) {
-      const abas = [["teste", "Área de teste"], ["arena", "Arena"], ["treino", "Treino"], ["audio", "Áudio"]];
+      const abas = [["teste", "Área de teste"], ["arena", "Arena"], ["treino", "Treino"], ["empresa", "Empresa"], ["audio", "Áudio"]];
       let atual = "teste";
       const corpo = h("div", { class: "lab-corpo" });
       const botoesAba = abas.map(([id, nome]) => h("button", { type: "button", class: "lab-aba" + (id === atual ? " ativa" : ""), text: nome, onclick: () => { atual = id; botoesAba.forEach((b, i) => b.classList.toggle("ativa", abas[i][0] === id)); desenhar(); } }));
-      const desenhar = () => { corpo.replaceChildren(carregando()); ({ teste: abaTeste, arena: abaArena, treino: abaTreino, audio: abaAudio })[atual](corpo); };
+      const desenhar = () => { corpo.replaceChildren(carregando()); ({ teste: abaTeste, arena: abaArena, treino: abaTreino, empresa: abaEmpresa, audio: abaAudio })[atual](corpo); };
       caixa.replaceChildren(h("section", { class: "cartao vidro lab" },
         h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Laboratório da DENIA" }), h("span", { class: "selo", text: "treino contínuo" })),
         h("p", { class: "sub", text: "Teste situações como se fosse um cliente, coloque a DENIA contra clientes difíceis simulados por IA, veja o treino que ela faz sozinha e ligue as respostas em áudio. Nada daqui chega aos clientes de verdade (menos o ajuste de áudio, que vale no WhatsApp)." }),
@@ -2191,23 +2191,65 @@
         b.disabled = true; b.textContent = "Lutando… (1 a 2 min)";
         try {
           await api("/api/cerebro/lab/arena", { metodo: "POST", corpo: { personas: [...escolhidas], quantas: escolhidas.size || 3 } });
-          for (let i = 0; i < 40; i++) { await new Promise(ok => setTimeout(ok, 6000)); if (!corpo.isConnected) return; const n = await api("/api/cerebro/lab/arena").catch(() => null); if (n && !n.rodando) { aviso("Rodada da arena concluída.", "ok"); return abaArena(corpo); } }
-          aviso("A arena está demorando. Volte em alguns minutos.", "erro");
+          aoVivo.replaceChildren(h("p", { class: "sub", text: "Começando a rodada…" }));
+          if (await acompanharArena(aoVivo)) { aviso("Rodada da arena concluída.", "ok"); return abaArena(corpo); }
+          if (corpo.isConnected) aviso("A arena está demorando. Volte em alguns minutos.", "erro");
         } catch (e) { aviso(e.message, "erro"); b.disabled = false; b.textContent = "Iniciar rodada"; }
       }, "btn-primario");
       if (r.rodando) iniciar.disabled = true;
+      const aoVivo = h("div", { class: "lab-vivo-grade" });
+      if ((r.ao_vivo || []).length) desenharAoVivo(aoVivo, r.ao_vivo, r.rodando);
+      if (r.rodando) acompanharArena(aoVivo).then(fim => { if (fim && corpo.isConnected) abaArena(corpo); });
       const verConversa = x => modal({ titulo: `Arena — ${x.persona} (nota ${x.nota})`, soInformar: true, confirmar: "Fechar", conteudo: h("div", { class: "lab-chat lab-chat-modal" }, x.conversa.map(m => h("div", { class: "lab-msg lab-" + (m.quem === "CLIENTE" ? "cliente" : "denia") }, h("span", { text: m.texto }), m.raciocinio ? h("small", { text: "pensou: " + m.raciocinio }) : null))) });
       const media = r.resultados.length ? Math.round(r.resultados.reduce((a, x) => a + x.nota, 0) / r.resultados.length * 10) / 10 : null;
       corpo.replaceChildren(
         h("p", { class: "sub", text: "Uma IA faz o papel de clientes difíceis e conversa com o cérebro REAL da DENIA, em vários turnos. Uma juíza compara com a melhor atendente humana. Os erros da arena alimentam o treino. Escolha até 3 (ou deixe em branco para sortear)." }),
         h("div", { class: "lab-presets" }, chips),
         h("div", { class: "acoes" }, iniciar, media != null ? h("span", { class: "selo", text: `média das últimas: ${media}/10` }) : null),
+        aoVivo,
         r.resultados.length ? h("div", { class: "lab-arena-lista" }, r.resultados.map(x => h("div", { class: "lab-arena-item" },
           h("strong", { class: "lab-arena-nota", style: `color:${corN(x.nota)}`, text: String(x.nota) }),
           h("div", { style: "flex:1;min-width:0" }, h("strong", { text: x.persona }), h("span", { class: "sub", text: ` · ${x.resolveu ? "resolveu" : "não resolveu"} · ${new Date(x.em).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` }),
             (x.erros || []).length ? h("p", { class: "sub", style: "margin:4px 0 0", text: "Erros: " + x.erros.join("; ") }) : null,
             (x.pontos_fortes || []).length ? h("p", { class: "sub", style: "margin:2px 0 0", text: "Bom: " + x.pontos_fortes.join("; ") }) : null),
           botao("Ver conversa", () => verConversa(x), "btn-secundario btn-pequeno")))) : h("p", { class: "sub", text: "Nenhuma luta ainda." }));
+    }
+    // Arena ao vivo: a conversa aparece enquanto acontece (atualiza a cada 2,5 s).
+    function desenharAoVivo(caixa, lutas, rodando) {
+      caixa.replaceChildren(...lutas.map(l => {
+        const chat = h("div", { class: "lab-chat lab-chat-vivo" }, (l.conversa || []).map(m => h("div", { class: "lab-msg lab-" + (m.quem === "CLIENTE" ? "cliente" : "denia") }, h("span", { text: m.texto }),
+          m.quem === "DENIA" && (m.raciocinio || m.categoria || m.precisa_humano || m.autocorrigida) ? h("small", { text: [m.raciocinio ? "pensou: " + m.raciocinio : "", m.categoria ? "categoria " + m.categoria : "", m.precisa_humano ? "avisou a equipe" : "", m.autocorrigida ? "se autocorrigiu" : ""].filter(Boolean).join(" · ") }) : null)),
+          !l.fim && rodando ? h("div", { class: "lab-msg lab-sistema lab-digitando", text: l.fase === "DENIA pensando" ? "DENIA está pensando…" : l.fase === "juíza avaliando" ? "Juíza avaliando a conversa…" : "Cliente digitando…" }) : null);
+        requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; });
+        return h("div", { class: "lab-vivo" },
+          h("div", { class: "lab-vivo-cabeca" }, h("span", { class: "lab-vivo-ponto" + (l.fim || !rodando ? " fim" : "") }), h("strong", { text: l.nome }),
+            h("span", { class: "sub", text: l.fim ? (l.nota != null ? ` · nota ${l.nota}${l.resolveu ? " · resolveu" : ""}` : " · terminou") : rodando ? " · ao vivo" : " · interrompida" })),
+          h("p", { class: "sub lab-vivo-perfil", text: l.perfil }), chat);
+      }));
+    }
+    async function acompanharArena(caixa) {
+      for (let i = 0; i < 160; i++) {
+        await new Promise(ok => setTimeout(ok, 2500));
+        if (!caixa.isConnected) return false;
+        const n = await api("/api/cerebro/lab/arena").catch(() => null);
+        if (!n) continue;
+        if ((n.ao_vivo || []).length) desenharAoVivo(caixa, n.ao_vivo, n.rodando);
+        if (!n.rodando && i > 0) return true;
+      }
+      return false;
+    }
+    async function abaEmpresa(corpo) {
+      let r;
+      try { r = await api("/api/cerebro/lab/empresa"); } catch (e) { corpo.replaceChildren(h("p", { class: "nota nota-alerta", text: e.message })); return; }
+      const ex = { nome: "Ex.: Central de Atendimento Rápido", cnpj: "00.000.000/0000-00", site: "https://…", instagram: "@…", google: "Link do perfil no Google", pagamento: "Ex.: nada é pago adiantado; o pagamento é feito depois do serviço, por pix ou cartão", regiao: "Ex.: Rio de Janeiro, zonas Sul, Norte e Oeste", garantia: "Ex.: 90 dias em serviços de instalação" };
+      const campos = Object.entries(r.campos || {}).map(([k, nome]) => { const el = h(["pagamento", "regiao", "garantia", "outros", "endereco"].includes(k) ? "textarea" : "input", { class: "entrada", maxlength: "400", placeholder: ex[k] || "", value: (r.dados || {})[k] || "", ...(["pagamento", "regiao", "garantia", "outros", "endereco"].includes(k) ? { rows: "2" } : { type: "text" }) }); el.dataset.campo = k; return [nome, el]; });
+      corpo.replaceChildren(
+        h("p", { class: "sub", text: "O que a DENIA pode informar ao cliente quando ele pede (por exemplo, quem desconfia de golpe e pede CNPJ ou site). O que não estiver aqui ela não inventa: resolve a preocupação com o que tem." }),
+        h("div", { class: "formulario" }, campos.map(([nome, el]) => campo(nome, el))),
+        h("div", { class: "acoes" }, botao("Salvar dados oficiais", async () => {
+          const c2 = {}; for (const [, el] of campos) c2[el.dataset.campo] = el.value;
+          try { await api("/api/cerebro/lab/empresa", { metodo: "POST", corpo: c2 }); aviso("Dados oficiais salvos. A DENIA já usa no próximo atendimento.", "ok"); abaEmpresa(corpo); } catch (e) { aviso(e.message, "erro"); }
+        }, "btn-primario")));
     }
     async function abaTreino(corpo) {
       let r;
