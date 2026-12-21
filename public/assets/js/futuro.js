@@ -240,6 +240,8 @@
     linha = document.createElement("div");
     linha.className = "linha-pensamento"; linha.setAttribute("aria-hidden", "true");
     document.body.appendChild(linha);
+    // No visual executivo (padrão) a interface fica sóbria: sem campo neural, pulso, inclinação ou decodificação.
+    if (raiz.getAttribute("data-visual") === "executivo") { olhar(); return; }
     raiz.classList.add("denia-neural");
     campoNeural();
     pulsoVital();

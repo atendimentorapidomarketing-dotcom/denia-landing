@@ -482,7 +482,8 @@
     sel.disabled = lista.length < 2;
     const av = $("empresa-avatar");
     av.textContent = estado.org ? iniciais(estado.org.nome) : "—";
-    av.style.background = estado.org && estado.org.cor ? `linear-gradient(135deg, ${estado.org.cor}, #8b5cf6)` : "";
+    const exec = document.documentElement.getAttribute("data-visual") === "executivo";
+    av.style.background = estado.org && estado.org.cor ? (exec ? estado.org.cor : `linear-gradient(135deg, ${estado.org.cor}, #8b5cf6)`) : "";
     document.querySelectorAll("#lateral-nav a[data-minimo]").forEach(a => a.classList.toggle("oculto", !pode(a.dataset.minimo)));
     document.querySelectorAll("#lateral-nav a[data-varias]").forEach(a => { if ((estado.eu.organizacoes || []).filter(o => ["OWNER", "ADMIN"].includes(o.papel)).length < 2) a.classList.add("oculto"); });
     document.querySelectorAll("#lateral-nav a[data-super], #lateral-nav p[data-super]").forEach(a => a.classList.toggle("oculto", !estado.eu.usuario.super_admin));
@@ -630,7 +631,7 @@
   // ----- Luz azul que acompanha o mouse (e o dedo no celular), como no site; os cartões acendem onde o ponteiro passa.
   function iniciarLuz() {
     const luz = $("luz-app");
-    if (!luz || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+    if (!luz || document.documentElement.getAttribute("data-visual") === "executivo" || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) { luz?.remove(); return; }
     let x = innerWidth / 2, y = innerHeight / 3, lx = x, ly = y, rodando = false, apagar = null;
     const passo = () => {
       lx += (x - lx) * 0.18; ly += (y - ly) * 0.18;
@@ -3267,6 +3268,9 @@
     const seletorIdioma = window.denia_seletor_idioma ? window.denia_seletor_idioma() : null;
     const perfil = h("section", { class: "cartao vidro formulario" }, h("h3", { style: "margin:0", text: "Perfil" }), campo("Seu nome", nome),
       seletorIdioma ? h("div", { class: "campo" }, h("label", { text: "Idioma / Language" }), seletorIdioma) : null,
+      window.DENIA_VISUAL ? h("div", { class: "campo" }, h("label", { text: "Visual da plataforma" }),
+        h("div", { class: "visual-escolha", role: "radiogroup" }, [["executivo", "Executivo", "Limpo e sóbrio, como um sistema de empresa (recomendado)."], ["neural", "Neural", "Futurista: campo neural ao fundo, brilhos e cartões holográficos."]].map(([v, n, d]) =>
+          h("label", {}, h("input", { type: "radio", name: "visual", value: v, checked: window.DENIA_VISUAL.atual() === v, onchange: () => window.DENIA_VISUAL.escolher(v) }), h("span", {}, h("strong", { text: n }), h("small", { text: d })))))) : null,
       h("div", { class: "acoes" }, botao("Salvar nome", async () => {
         try { await api("/api/conta", { metodo: "POST", corpo: { acao: "perfil", nome: nome.value } }); u.nome = nome.value.trim(); $("usuario").textContent = u.nome || u.email; aviso("Nome atualizado.", "ok"); }
         catch (e) { aviso(e.message, "erro"); }

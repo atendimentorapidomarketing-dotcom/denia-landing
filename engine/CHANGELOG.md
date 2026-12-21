@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.117.0 (motor 34.60.0)
+
+- Visual **Executivo** como padrão: uma cor de marca só, superfícies lisas, bordas finas, Inter em tudo, rótulos em frase normal (sem caixa-alta de terminal), botões sólidos e discretos, menu lateral limpo, sem partículas, cantos de HUD, brilhos ou inclinação. O visual futurista continua disponível como **Neural** em Conta e segurança → Visual da plataforma.
+- Topo sem apertar em telas médias (nome some antes de cortar; botão de voz vira ícone).
+- Meses com só a primeira letra maiúscula ("Dezembro de 2026").
+
 ## 34.60.0 (plataforma 3.116.0)
 
 - Cliente que não entendeu nem depois da explicação: a DENIA explica de novo, com outras palavras e um exemplo do dia a dia, **em áudio** (mesmo no modo só texto). Valores, links e números longos continuam por escrito; se o áudio falhar, vai por escrito. Liga/desliga em Cérebro → Laboratório → Áudio (ligado por padrão).
