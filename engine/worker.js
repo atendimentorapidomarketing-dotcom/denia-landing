@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.48.0";
+const VERSAO = "34.49.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2371,13 +2371,13 @@ const CURSO_DENIA = [
   { modulo: "Lei e proteção da empresa", regras: ["Usar o CDC com correção: sem negar direito, sem inventar obrigação.", "Não admitir culpa nem prometer reembolso/desconto antes da avaliação.", "Com má-fé: firme, educada, usando fatos e histórico, sempre com um caminho justo."] },
   { modulo: "Comunicação", regras: ["Curta e natural como WhatsApp de uma atendente experiente; completa nas situações delicadas.", "No máximo a pergunta necessária; nunca repetir o que já foi respondido.", "Linguagem simples para quem tem dificuldade."] }
 ];
-const INSTRUCOES_ESTRATEGISTA = `Você é a estrategista da DENIA (atendimento por WhatsApp de uma central de serviços para casa). Você recebe o contexto completo da conversa e 2 ou 3 RESPOSTAS CANDIDATAS que a DENIA pensou para a mesma mensagem do cliente. Dê uma nota de 0 a 10 a cada candidata, comparando com a melhor atendente humana e seguindo o CURSO abaixo; depois escolha a melhor. Se nenhuma chegar a 9, escreva em "melhorada" a resposta ideal (mesmo estilo de WhatsApp, sem inventar nada que não esteja no contexto e sem mudar as decisões da candidata escolhida); senão deixe "melhorada" vazio.
+const INSTRUCOES_ESTRATEGISTA = `Você é a estrategista da DENIA (atendimento por WhatsApp de uma central de serviços para casa). Você recebe o contexto completo da conversa e 2 ou 3 RESPOSTAS CANDIDATAS que a DENIA pensou para a mesma mensagem do cliente. Dê uma nota de 0 a 10 a cada candidata, comparando com a melhor atendente humana e seguindo o CURSO abaixo; depois escolha a melhor. Seja rigorosa como a avaliadora da prova: promessa vaga, informação inventada, falta de empatia, categoria errada, pergunta repetida, dica não pedida, desonestidade sobre prazos derrubam a nota; a que faz o serviço andar com segurança e soa como uma atendente experiente vence. Se nenhuma chegar a 7, escreva em "melhorada" a resposta ideal (mesmo estilo de WhatsApp, sem inventar nada que não esteja no contexto e sem mudar as decisões da candidata escolhida); senão deixe "melhorada" vazio.
 CURSO:
 ${CURSO_DENIA.map(m => `- ${m.modulo}: ${m.regras.join(" ")}`).join("\n")}
 Responda SOMENTE JSON: {"notas":[0,0,0],"escolhida":0,"motivo":"1 frase: por que essa é a melhor","melhorada":""}`;
 const ESTRATEGIAS = [
   "",
-  "ESTRATÉGIA DESTA VERSÃO: resolva o máximo possível AGORA — se o serviço já está claro, acione o profissional ou a equipe nesta resposta e diga o próximo passo concreto.",
+  "",
   "ESTRATÉGIA DESTA VERSÃO: responda como a melhor atendente humana com 20 anos de experiência: primeiro a emoção e o risco do cliente, depois a solução mais segura para o cliente e para a empresa, sem perder o tom leve de WhatsApp."
 ];
 // Nível Estrategista: pensa em 3 saídas ao mesmo tempo, dá nota a cada uma e fica com a melhor.
@@ -2393,7 +2393,7 @@ async function deliberar(c, entrada, anexos = []) {
     const notas = Array.isArray(j?.notas) ? j.notas.map(n => Math.max(0, Math.min(10, Number(n) || 0))) : [];
     d.deliberacao = { candidatas: cands.length, notas, escolhida: i, motivo: txt(j?.motivo, 240) };
     const melhor = txt(j?.melhorada, 900);
-    if (melhor && (notas[i] ?? 10) < 9) { d.resposta = melhor; d.deliberacao.melhorada = true; }
+    if (melhor && (notas[i] ?? 10) < 7) { d.resposta = melhor; d.deliberacao.melhorada = true; } // só reescreve quando todas são ruins
     return d;
   } catch (e) { console.warn("estrategista", e?.message); return cands[0]; }
 }
@@ -2519,7 +2519,7 @@ async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400,
     // Mesma chave para o mesmo tipo de tarefa: as chamadas caem no mesmo cache (o começo repetido sai a 10%).
     prompt_cache_key: "denia-" + hashTexto(String(instrucoes).slice(0, 200)) };
   // Quem fala com o cliente/profissional (e a revisora) pensa no nível escolhido no medidor de inteligência.
-  const pensa = !interna && !modeloForcado && (PERSONAS_COM_NUCLEO.has(instrucoesBase) || instrucoesBase === INSTRUCOES_REVISORA);
+  const pensa = !interna && !modeloForcado && (PERSONAS_COM_NUCLEO.has(instrucoesBase) || instrucoesBase === INSTRUCOES_REVISORA || instrucoesBase === INSTRUCOES_ESTRATEGISTA);
   const nivel = pensa ? NIVEIS_INTELIGENCIA[await nivelInteligencia(c)] : null;
   if (/^(gpt-5|o\d)/i.test(corpo.model)) corpo.reasoning = { effort: nivel ? nivel.esforco : interna && /^gpt-5(-mini|-nano)?$/i.test(corpo.model) ? "minimal" : "low" };
   if (nivel && nivel.esforco !== "low") corpo.max_output_tokens = Math.max(corpo.max_output_tokens || 0, nivel.esforco === "high" ? 6000 : 4000); // o raciocínio também gasta tokens
@@ -2532,6 +2532,7 @@ async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400,
     // Pensou demais (tempo esgotado) num nível alto: responde no nível ágil para o cliente não esperar.
     if (!nivel || nivel.esforco === "low") throw e;
     console.warn("Nível de inteligência alto demorou; respondendo no nível ágil:", e?.message);
+    c.caiuNivel = (c.caiuNivel || 0) + 1;
     await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('ia_nivel_caiu',?)").bind(JSON.stringify({ em: c.agora(), nivel: nivel.nome })).run().catch(() => { });
     corpo.reasoning = { effort: "low" }; tempo = 18000;
     ({ r, bruto } = await chamar(corpo));
@@ -6709,17 +6710,26 @@ async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
   const categoria = o.fatos?.categoria ? definirCategoria({ ...(p.fatos || {}), ...o.fatos }, o.fatos.categoria, o.confianca) || "(equipe decide)" : "";
   return { resposta: texto, deliberacao: o.deliberacao || null, raciocinio: o.raciocinio, intencao: o.intencao, precisa_humano: o.precisa_humano, motivo_humano: o.motivo_humano, categoria, autocorrigida: Boolean(o.autocorrigida), revisada: o.revisada || "", ms: Date.now() - t0 };
 }
+async function emLotes(lista, n, fn) {
+  const out = new Array(lista.length); let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, lista.length) }, async () => { while (i < lista.length) { const k = i++; out[k] = await fn(lista[k], k); } }));
+  return out;
+}
 async function provaAtendimento(c, op = {}) {
+  c.caiuNivel = 0;
   if (!c.env.OPENAI_API_KEY) return { erro: "Sem chave da OpenAI no motor." };
   const treinamento = await carregarTreinamento(c);
   await carregarPrestadores(c).catch(() => { });
   const licoes = op.licoes || await licoesTreino(c);
   const nivelProva = await nivelInteligencia(c);
   const situacoes = PROVA_ATENDIMENTO;
-  const respostas = await Promise.all(situacoes.map(async (p) => {
-    try { return { id: p.id, titulo: p.titulo, cliente: p.msg, comp: p.comp || [], ...(await responderComoDenia(c, p, { treinamento, licoes, nivel: nivelProva })) }; }
-    catch (e) { return { id: p.id, titulo: p.titulo, cliente: p.msg, comp: p.comp || [], resposta: "(falhou: " + txt(e?.message, 120) + ")" }; }
-  }));
+  // Poucas situações por vez: todas juntas (29 × até 4 chamadas) congestionavam a OpenAI, os níveis altos estouravam
+  // o tempo e caíam para o modo rápido — a prova media o congestionamento, não a inteligência.
+  const umaSituacao = async (p) => {
+    try { const r = await responderComoDenia(c, p, { treinamento, licoes, nivel: nivelProva }); return { id: p.id, titulo: p.titulo, cliente: p.msg, comp: p.comp || [], ...r }; }
+    catch (e) { return { id: p.id, titulo: p.titulo, cliente: p.msg, comp: p.comp || [], falhou: true, resposta: "(falhou: " + txt(e?.message, 120) + ")" }; }
+  };
+  const respostas = await emLotes(situacoes, NIVEIS_INTELIGENCIA[nivelProva]?.deliberar ? 3 : nivelProva >= 3 ? 4 : 6, umaSituacao);
   const bloco = (ini, fim) => situacoes.slice(ini, fim).map((p, j) => { const r = respostas[ini + j]; return `SITUAÇÃO ${p.id} — ${p.titulo} (${dataHoraSP(Date.parse(p.quando))}, etapa ${p.etapa})\nHistórico: ${p.hist.map(h => h.join(": ")).join(" | ") || "-"}\nCliente: ${p.msg}\nCRITÉRIO: ${p.criterio}\nRESPOSTA DA DENIA: ${r.resposta}\nDecisões internas: intenção ${r.intencao || "-"}, precisa_humano ${r.precisa_humano ? "sim" : "não"}${r.motivo_humano ? ` (${txt(r.motivo_humano, 120)})` : ""}, categoria ${r.categoria || "-"}, raciocínio: ${r.raciocinio || "-"}`; }).join("\n\n");
   // Avaliadora em duas metades, em paralelo: atenção total a cada situação.
   const metade = Math.ceil(situacoes.length / 2);
@@ -6736,7 +6746,7 @@ async function provaAtendimento(c, op = {}) {
   const competencias = Object.entries(COMPETENCIAS).map(([id, nome]) => { if (id === "naturalidade") return { id, nome, nota: turing ? turing.media : null, situacoes: hum.length };
     const xs = itens.filter(x => (x.comp || []).includes(id)); return { id, nome, nota: xs.length ? Math.round(xs.reduce((a, x) => a + x.nota, 0) / xs.length * 10) / 10 : null, situacoes: xs.length }; });
   const resultado = { em: c.agora(), nivel: nivelProva, nivel_nome: NIVEIS_INTELIGENCIA[nivelProva].nome, tempo_medio_ms: tempoMedio, nota: media, nivel_humano: nivelHumano(media),
-    aprovada: media >= 8.5 && itens.every(x => x.nota >= 6), situacoes: itens.length, licoes: licoes.length, competencias, turing,
+    aprovada: media >= 8.5 && itens.every(x => x.nota >= 6), situacoes: itens.length, licoes: licoes.length, competencias, turing, falhas: itens.filter(x => x.falhou).length, caiu_rapido: c.caiuNivel || 0,
     resumo: avs.map(av => txt(av?.resumo, 400)).filter(Boolean).join(" "), melhorar: avs.flatMap(av => Array.isArray(av?.melhorar) ? av.melhorar : []).slice(0, 4).map(x => txt(x, 300)), itens };
   if (op.salvar === false) return resultado;
   await gravarMetaJSON(c, "prova_atendimento", resultado).catch(() => { });
