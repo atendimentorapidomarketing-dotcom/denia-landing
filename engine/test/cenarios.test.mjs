@@ -3127,3 +3127,18 @@ test("Não segura o pedido: serviço claro e só faltando foto/marca, o profissi
   assert.ok(a.enviados.some(x => x.to !== CLI), "a mensagem saiu para o profissional");
   assert.match(a.ultimoPara(CLI), /^(Oi! )?Já chamei o técnico para você[\s\S]*marca e o modelo/);
 });
+
+test("Marcenaria, como combinado: o orçamento é pedido ao Marcos (só orçamento) mesmo com outro marceneiro antes na lista", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  const MARCOS = "5521988887777";
+  await (await api(a, "/platform/professionals", { method: "POST", body: JSON.stringify({ nome: "Marcos", telefone: "21 98888-7777", area: "MARCENARIA", so_orcamento: true }) })).json();
+  await a.cron();
+  a.DB.q("UPDATE d30_prestadores SET ordem=99 WHERE nome='Marcos'"); a.DB.q("UPDATE d30_prestadores SET ordem=0 WHERE id='MARC-JOAO'");
+  a.avancar(3600000); await a.cron();
+  a.llmCliente = () => decisao({ resposta: "Que legal!", intencao: "NOVO_PEDIDO", novo_pedido: true, quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, categoria_confianca: "ALTA",
+    fatos: { servico: "armário planejado para o quarto", problema: "fazer armário planejado", categoria: "MARCENARIA", bairro: "Tijuca" } });
+  await a.cliente(CLI, "Quero um orçamento de armário planejado pro quarto, moro na Tijuca");
+  const cons = a.DB.q("SELECT prestador_nome FROM d30_consultas");
+  assert.equal(cons[0]?.prestador_nome, "Marcos", JSON.stringify(cons));
+  assert.match(a.ultimoPara(CLI), /orçamento ao nosso marceneiro[\s\S]*equipe agenda/);
+});

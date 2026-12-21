@@ -1,5 +1,13 @@
 # Changelog — DENIA Engine
 
+## 34.58.0 (plataforma 3.114.0)
+
+Marcenaria como combinado:
+- O orçamento é pedido primeiro ao profissional "só orçamento" da área (o Marcos), mesmo que outro marceneiro esteja antes na lista.
+- Se ele estiver fora da janela de 24 h do WhatsApp, o pedido fica guardado para ele (e a equipe é avisada) em vez de ir para outro marceneiro.
+- A DENIA sabe que, para orçamento dessa área, deve abrir o pedido (pronto para o profissional) — antes a instrução falava só que "a equipe agenda" e ela podia mandar tudo para a equipe.
+- O cliente lê: "Já pedi o orçamento ao nosso marceneiro e te aviso aqui assim que ele passar o valor. Se precisar de visita, a nossa equipe agenda com você."
+
 ## 34.57.0 (plataforma 3.113.0)
 
 Pedidos aos profissionais:
