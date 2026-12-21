@@ -13172,6 +13172,30 @@ Botão só com texto = resposta.` })),
       return this.camera;
     },
     desligarCamera() { if (this.camera) this.camera.getTracks().forEach(t => t.stop()); this.camera = null; this.mostrarCamera(); },
+    // Compartilhar tela: a DENIA passa a ver a tela (planilha, site, painel) em vez da câmera, e comenta sobre ela.
+    tela: null,
+    async alternarTela() {
+      if (this.tela) return this.pararTela(true);
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { aviso("Este navegador não compartilha a tela. No celular, use o computador para isso.", "info"); return; }
+      try { this.tela = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5, width: { ideal: 1600 } }, audio: false }); }
+      catch { this.tela = null; return; }
+      const v = $("reuniao-tela"), cx = $("reuniao-tela-caixa");
+      if (v) { v.srcObject = this.tela; v.play().catch(() => { }); }
+      if (cx) cx.hidden = false;
+      const b = $("reuniao-btn-tela"); if (b) b.classList.add("ativo");
+      this.tela.getVideoTracks()[0]?.addEventListener("ended", () => this.pararTela(true));
+      setTimeout(() => { if (this.tela && aoVivo.ativo) { this.enviarQuadro(false); enviarAoVivo({ type: "response.create", response: { instructions: "A pessoa acabou de compartilhar a tela com você. Diga em uma frase curta o que está vendo e pergunte como pode ajudar com isso." } }); } }, 1200);
+      clearInterval(this.telaTimer);
+      this.telaTimer = setInterval(() => { if (this.tela && aoVivo.ativo && Date.now() - this.ultimoQuadro > 6000) this.enviarQuadro(false); }, 3000);
+    },
+    pararTela(avisar) {
+      clearInterval(this.telaTimer); this.telaTimer = null;
+      if (this.tela) this.tela.getTracks().forEach(t => t.stop());
+      const teve = Boolean(this.tela); this.tela = null;
+      const cx = $("reuniao-tela-caixa"); if (cx) cx.hidden = true;
+      const b = $("reuniao-btn-tela"); if (b) b.classList.remove("ativo");
+      if (teve && avisar && aoVivo.ativo) enviarAoVivo({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: "(Parei de compartilhar a tela.)" }] } });
+    },
     mostrarCamera() {
       const v = $("reuniao-eu"), aviso = $("reuniao-sem-camera");
       if (v) { v.srcObject = this.camera; v.hidden = !this.camera; if (this.camera) v.play().catch(() => { }); }
@@ -13179,14 +13203,14 @@ Botão só com texto = resposta.` })),
       const b = $("reuniao-btn-camera"); if (b) b.classList.toggle("desligado", !this.camera);
     },
     enviarQuadro(pedirResposta) {
-      const v = $("reuniao-eu");
-      if (!aoVivo.ativo && !aoVivo.dc || !this.camera || !v || !v.videoWidth) return false;
-      const larg = 512, alt = Math.round(larg * v.videoHeight / v.videoWidth);
+      const daTela = Boolean(this.tela), v = $(daTela ? "reuniao-tela" : "reuniao-eu");
+      if (!aoVivo.ativo && !aoVivo.dc || !(daTela || this.camera) || !v || !v.videoWidth) return false;
+      const larg = daTela ? 1024 : 512, alt = Math.round(larg * v.videoHeight / v.videoWidth);
       const c = document.createElement("canvas"); c.width = larg; c.height = alt;
       c.getContext("2d").drawImage(v, 0, 0, larg, alt);
       const url = c.toDataURL("image/jpeg", 0.6);
       this.ultimoQuadro = Date.now();
-      enviarAoVivo({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: pedirResposta ? "Imagem da câmera agora: estou mostrando isto para você." : "Imagem da câmera (contexto da reunião)." }, { type: "input_image", image_url: url }] } });
+      enviarAoVivo({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: daTela ? (pedirResposta ? "Minha tela agora: olhe isto comigo." : "Minha tela compartilhada (contexto da reunião).") : pedirResposta ? "Imagem da câmera agora: estou mostrando isto para você." : "Imagem da câmera (contexto da reunião)." }, { type: "input_image", image_url: url }] } });
       if (pedirResposta) enviarAoVivo({ type: "response.create" });
       return true;
     },
@@ -13235,7 +13259,7 @@ Botão só com texto = resposta.` })),
     encerrou() {
       clearInterval(this.relogio); this.relogio = null;
       clearInterval(this.legendaTimer); this.legendaTimer = null; this.legendaTexto = ""; this.legendaVista = 0;
-      this.desligarCamera(); this.fluxoDenia = null; this.legenda(""); this.estado("");
+      this.desligarCamera(); this.pararTela(false); this.fluxoDenia = null; this.legenda(""); this.estado("");
       if (this.rosto) { this.rosto.soltar(); this.rosto.modo("parada"); }
       this.desenhar();
     },
@@ -13303,19 +13327,19 @@ Botão só com texto = resposta.` })),
     const botao = (id, rotulo, icone, acao, classe) => { const b = h("button", { class: "reuniao-btn " + (classe || ""), id, type: "button", title: rotulo, "aria-label": rotulo, onclick: acao }); b.appendChild(svgDe(icone)); b.appendChild(h("span", { text: rotulo })); return b; };
     const ICONE_CAM = '<svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="m15.5 10.5 6-3.5v10l-6-3.5"/></svg>';
     const ICONE_MOSTRAR = '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const ICONE_TELA = '<svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8 21h8M12 17v4M12 13V8M9.5 10.5 12 8l2.5 2.5"/></svg>';
     const ICONE_SAIR = '<svg viewBox="0 0 24 24"><path d="M3 15c5-5 13-5 18 0l-2.5 2.5-3-1.5v-3a10 10 0 0 0-7 0v3l-3 1.5z"/></svg>';
     const comecar = async () => {
       if (aoVivo.ativo || aoVivo.conectando) return;
       if (!window.RTCPeerConnection || !navigator.mediaDevices) { aviso("Este navegador não faz chamadas de vídeo. Use o Chrome, Edge ou Safari atualizado.", "erro"); return; }
       // O áudio precisa ser liberado por um toque (regra dos navegadores).
       try { const ac = reuniao.audioCtx || (reuniao.audioCtx = new (window.AudioContext || window.webkitAudioContext)()); ac.resume(); } catch { /* sem áudio analisado */ }
-      reuniao.estado("Ligando a câmera…");
-      await reuniao.ligarCamera();
-      if (!reuniao.camera) aviso("Sem câmera liberada: a DENIA vai só ouvir você. Para ela te ver, permita a câmera no cadeado ao lado do endereço.", "info");
+      // Câmera e sessão abrem ao mesmo tempo: a reunião começa bem mais rápido.
       reuniao.estado("Entrando na reunião…");
+      const cam = reuniao.ligarCamera().then(c => { if (!c) aviso("Sem câmera liberada: a DENIA vai só ouvir você. Para ela te ver, permita a câmera no cadeado ao lado do endereço.", "info"); });
       const espera = alternarAoVivo({ video: true });
       reuniao.desenhar();
-      await espera;
+      await Promise.all([cam, espera]);
       if (aoVivo.ativo) { reuniao.comecou(); reuniao.estado(""); }
     };
     const palco = h("section", { class: "reuniao-palco", id: "reuniao-palco" },
@@ -13325,12 +13349,14 @@ Botão só com texto = resposta.` })),
       h("div", { class: "reuniao-tempo", id: "reuniao-tempo", text: "00:00" }),
       h("p", { class: "reuniao-estado", id: "reuniao-estado", hidden: true }),
       h("p", { class: "reuniao-legenda", id: "reuniao-legenda", hidden: true }),
+      h("div", { class: "reuniao-tela", id: "reuniao-tela-caixa", hidden: true }, h("video", { id: "reuniao-tela", autoplay: true, muted: true, playsinline: true }), h("span", { text: "Sua tela — a DENIA está vendo" })),
       h("div", { class: "reuniao-eu" }, h("video", { id: "reuniao-eu", autoplay: true, muted: true, playsinline: true, hidden: true }), h("div", { class: "reuniao-sem-camera", id: "reuniao-sem-camera", text: "Você" })),
       h("button", { class: "btn btn-primario reuniao-iniciar", id: "reuniao-iniciar", type: "button", onclick: comecar }, "Começar reunião"));
     const controles = h("div", { class: "reuniao-controles", id: "reuniao-controles", hidden: true },
       botao("reuniao-btn-mic", "Microfone", ICONE_MIC, () => { const tr = aoVivo.fluxo && aoVivo.fluxo.getAudioTracks()[0]; if (tr) { tr.enabled = !tr.enabled; reuniao.desenhar(); } }),
       botao("reuniao-btn-camera", "Câmera", ICONE_CAM, async () => { if (reuniao.camera) reuniao.desligarCamera(); else { await reuniao.ligarCamera(); if (!reuniao.camera) aviso("Permita a câmera no cadeado ao lado do endereço do site.", "erro"); } }),
-      botao("reuniao-btn-mostrar", "Mostrar para a DENIA", ICONE_MOSTRAR, () => { if (!reuniao.enviarQuadro(true)) aviso("Ligue a câmera para mostrar algo para a DENIA.", "info"); }),
+      botao("reuniao-btn-tela", "Compartilhar tela", ICONE_TELA, () => reuniao.alternarTela()),
+      botao("reuniao-btn-mostrar", "Mostrar para a DENIA", ICONE_MOSTRAR, () => { if (!reuniao.enviarQuadro(true)) aviso("Ligue a câmera ou compartilhe a tela para mostrar algo para a DENIA.", "info"); }),
       botao("reuniao-btn-sair", "Encerrar", ICONE_SAIR, () => pararAoVivo(), "perigo"));
     el.appendChild(palco);
     el.appendChild(controles);
@@ -13341,6 +13367,7 @@ Botão só com texto = resposta.` })),
         h("li", { text: "Converse normalmente, como numa chamada de vídeo. Pode interromper a DENIA quando quiser." }),
         h("li", { text: "Ela conhece a sua conta: pergunte sobre conversas, Google, posts, agenda, financeiro e o que mais quiser. Também pode agir por você (criar posts, marcar compromissos, responder avaliações)." }),
         h("li", { text: "Ela vê uma imagem pequena da sua câmera de vez em quando. Para mostrar algo de propósito, toque em \"Mostrar para a DENIA\"." }),
+        h("li", { text: "No computador, toque em \"Compartilhar tela\" para ela ver a sua tela (uma planilha, um site, o painel) e analisar junto com você." }),
         h("li", { text: "Reuniões de até 30 minutos. Custo aproximado: de US$ 1 a US$ 6 por reunião, na conta da OpenAI (aparece em Consumo e custos)." }),
         h("li", { text: "A DENIA é uma inteligência artificial e confirma isso se você perguntar." }))));
     if (reuniao.camera) reuniao.mostrarCamera();
