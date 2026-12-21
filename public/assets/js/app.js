@@ -2049,7 +2049,7 @@
       const dado = (rotulo, valor, dica) => h("div", { class: "intel-dado", title: dica || "" }, h("span", { text: rotulo }), h("strong", { text: valor }));
       const caiuRecente = m0.caiu && Date.now() - m0.caiu.em < 24 * 3600e3;
       const linhas = m0.niveis.map(n => h("tr", { class: n.nivel === atual ? "atual" : "" },
-        h("td", { text: `${n.nivel} · ${n.nome}` }), h("td", { text: RAC[n.esforco] || n.esforco }), h("td", { text: n.deliberar ? "Estrategista" : n.revisao ? "Sim" : "Não" }),
+        h("td", { text: `${n.nivel} · ${n.nome}` }), h("td", { text: RAC[n.esforco] || n.esforco }), h("td", { text: n.deliberar ? "Estrategista + revisora" : n.revisao === "leve" ? "Rápida" : n.revisao ? "Sim" : "Não" }),
         h("td", { text: n.custo }), h("td", { text: n.respostas ? `${seg(n.tempo_medio_ms)} (${n.respostas})` : "—" }), h("td", { text: n.prova ? `${n.prova.nota}/10` : "—" })));
       caixa.replaceChildren(h("section", { class: "cartao vidro intel" },
         h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Medidor de inteligência" }), h("span", { class: "selo", text: m0.modelo || "" })),
@@ -2063,7 +2063,7 @@
           h("div", { class: "intel-dados" },
             h("p", { style: "margin:0 0 8px" }, h("strong", { text: info.descricao })),
             dado("Raciocínio", RAC[info.esforco] || info.esforco, "Esforço de raciocínio enviado ao modelo em cada resposta"),
-            dado("Revisora sênior", info.revisao ? "Ligada" : "Desligada", "Segunda IA que confere e corrige a resposta antes de ir ao cliente"),
+            dado("Revisora sênior", info.revisao === "leve" ? "Rápida (barata)" : info.revisao ? "Ligada" : "Desligada", "Segunda IA que confere e corrige a resposta antes de ir ao cliente"),
             dado("Estrategista", info.deliberar ? "3 saídas, envia a melhor" : "Desligada", "Pensa em 3 respostas diferentes, dá nota a cada uma pelo curso de atendimento e envia a melhor"),
             dado("Tempo limite", seg(info.tempo), "Se passar disso, ela responde no modo rápido para o cliente não ficar esperando"),
             dado("Custo de IA", info.custo, "Estimativa em relação ao nível 1"),

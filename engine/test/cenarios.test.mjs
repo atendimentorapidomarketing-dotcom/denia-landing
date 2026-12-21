@@ -3009,3 +3009,18 @@ test("Nível 5 Estrategista: pensa em 3 saídas ao mesmo tempo, dá nota a cada 
   const ni = await (await api(a, "/platform/intelligence")).json();
   assert.equal(ni.niveis.length, 5); assert.equal(ni.nivel, 5);
 });
+
+test("Nível 2 (dia a dia) tem revisão rápida e barata; nível 5 é o último recurso com raciocínio profundo e revisora", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  assert.equal((await api(a, "/platform/intelligence", { method: "POST", body: JSON.stringify({ nivel: 2 }) })).status, 200);
+  a.llmCliente = () => decisao({ resposta: "Claro! Já te retorno." });
+  a.llmRevisora = () => ({ aprovada: false, motivo: "promessa vaga", resposta_final: "Sinto muito pelo transtorno. Já estou acionando o eletricista para o Méier." });
+  await a.cliente(CLI, "o chuveiro queimou, moro no Méier");
+  const rev = a.llm.filter(x => x.instrucoes?.startsWith("Você é a REVISORA"));
+  assert.ok(rev.length >= 1, "a revisora conferiu"); assert.equal(rev.at(-1).esforco, "low", "revisão rápida, barata");
+  assert.match(rev.at(-1).entrada, /REVISÃO RÁPIDA/);
+  assert.equal(a.ultimoPara(CLI), "Sinto muito pelo transtorno. Já estou acionando o eletricista para o Méier.");
+  const ni = await (await api(a, "/platform/intelligence")).json();
+  const n5 = ni.niveis.find(n => n.nivel === 5);
+  assert.equal(n5.esforco, "high"); assert.equal(n5.revisao, true); assert.ok(n5.deliberar);
+});
