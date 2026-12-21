@@ -5508,6 +5508,9 @@ test("Cérebro da DENIA: só o fundador, com 2 etapas e código novo; entra em t
   assert.deepEqual(lt.dados.licoes, []); assert.equal(lt.dados.autotreino, true);
   const la = await p.req("/api/cerebro/lab/arena", { quem: "admin" });
   assert.equal(la.status, 200); assert.ok(la.dados.personas.length >= 10);
+  const cor = await p.req("/api/cerebro/lab/corrigir", { metodo: "POST", quem: "admin", corpo: { cliente: "oi", errada: "x", certa: "Oi! Como posso te ajudar com sua casa hoje?", motivo: "seco demais" } });
+  assert.equal(cor.status, 200, JSON.stringify(cor.dados)); assert.ok(cor.dados.correcao.licao);
+  assert.ok(p.env.DB.q("SELECT detalhe FROM plt_auditoria WHERE acao='CEREBRO_LAB'").some(x => /correção ensinada/.test(x.detalhe)));
   const emp = await p.req("/api/cerebro/lab/empresa", { metodo: "POST", quem: "admin", corpo: { nome: "Central", cnpj: "12345678000190" } });
   assert.equal(emp.status, 200); assert.equal(emp.dados.dados.cnpj, "12.345.678/0001-90");
   const au = await p.req("/api/cerebro/lab/audio", { metodo: "POST", quem: "admin", corpo: { modo: "espelho", voz: "coral" } });

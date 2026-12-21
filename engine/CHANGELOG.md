@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## 34.46.0 (plataforma 3.102.0)
+- Corrigir a DENIA nas simulações: embaixo de cada resposta dela (Área de teste e conversa da Arena) há "✎ Corrigir". A fundadora escreve como ela deveria ter respondido e, se quiser, o porquê. Uma IA transforma isso numa regra geral curta, guardada com o exemplo (cliente, resposta errada, resposta certa).
+- As correções valem na hora: entram em todo atendimento real, na prova e na arena, acima das lições do treino automático, e o treino nunca as apaga nem escreve lição que as contradiga. Na Área de teste, "Testar de novo" refaz a mesma mensagem numa conversa nova para ver a resposta corrigida.
+- Treino → "Correções que você ensinou": lista com a regra e o exemplo, e botão para remover.
+
 ## 34.45.0 (plataforma 3.101.0)
 - Foco no pedido: toda resposta tem que fazer o serviço andar. Detalhe pessoal (joelho, saúde, idade) é acolhido em meia frase e usado a favor do pedido ("o eletricista vai até você"), nunca para mudar de assunto. Assim que serviço e problema estão claros, ela já abre o pedido para o profissional na mesma resposta.
 - Proibido dar dica caseira ou de saúde que o cliente não pediu (banho de balde, água morna, compressa, repouso, gambiarra). Só instrução de segurança em risco real. Trava automática: se a resposta trouxer esse tipo de dica, ela refaz; se insistir, as frases de conselho são tiradas. Quando o cliente pede dica ("o que eu faço enquanto isso?"), pode dar.
