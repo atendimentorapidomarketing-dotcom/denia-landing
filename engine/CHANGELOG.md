@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.53.0 (plataforma 3.109.0)
+
+Correções a partir do diagnóstico real da prova (nível 1, 7,6):
+- Nova seção "Como a melhor atendente e vendedora responde": modelos de padrão para região desconhecida, preço sem tabela, vários pedidos (escolher por onde começar), pessoa idosa ou leiga, limitação física (abrir o pedido já), horário que depende do profissional, cliente furioso, cliente que volta, cancelamento por preço, desconto, má-fé com ameaça de avaliação, dano por mau uso, cheiro de gás (fechar o registro) e postura de vendedora (valor real + próximo passo fácil).
+- Autocorreção das travas: quando uma frase seria barrada (ex.: "não atendemos em Niterói" = cobertura inventada), a DENIA vê o que foi barrado e por quê e refaz a resposta inteira, em vez de o cliente receber a mensagem cortada.
+- A prova e o simulador passam a aplicar o mesmo filtro do envio real: avaliam exatamente o que o cliente receberia.
+
 ## 34.52.0 (plataforma 3.108.0)
 
 - Treino "até a meta": repete prova → lições → prova por até 6 rodadas e para quando a nota chega a 8,5.

@@ -3054,3 +3054,14 @@ test("Treinar até a meta: repete as rodadas, aprende com as lições recusadas 
   assert.equal(n, 2, "parou ao chegar na meta");
   assert.match(r.treino.passos.at(-1).motivo, /meta 8.5/);
 });
+
+test("Travas viram autocorreção: em vez de cortar 'não atendemos em Niterói', ela refaz a resposta inteira sem inventar cobertura", async () => {
+  const a = await criarAmbiente();
+  let viu = "";
+  a.llmCliente = (e) => { if (/AUTOCORREÇÃO OBRIGATÓRIA[\s\S]*BLOQUEADAS/.test(e)) { viu = e; return decisao({ resposta: "Atendemos várias regiões e confirmo a sua junto com o orçamento! Qual serviço você precisa?" }); }
+    return decisao({ resposta: "No momento ainda não atendemos em Niterói, mas esperamos incluir essa região em breve." }); };
+  await a.cliente(CLI, "Vocês atendem em Niterói?");
+  assert.match(viu, /cobertura não confirmada/, "ela vê o que foi barrado e por quê");
+  assert.equal(a.ultimoPara(CLI), "Atendemos várias regiões e confirmo a sua junto com o orçamento! Qual serviço você precisa?");
+  assert.match(a.llm.filter(x => x.papel === "cliente").at(-1).instrucoes, /COMO A MELHOR ATENDENTE E VENDEDORA RESPONDE/, "os modelos da melhor atendente estão nas instruções");
+});
