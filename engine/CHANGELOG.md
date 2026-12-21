@@ -1,5 +1,14 @@
 # Changelog — DENIA Engine
 
+## 34.51.0 (plataforma 3.107.0)
+
+- Prova de atendimento com medição estável: cada situação é avaliada duas vezes, em blocos de até 6, com esforço fixo (igual em qualquer nível); a nota é a média das duas. Antes, uma única avaliação rápida de 15 situações por vez fazia a nota oscilar ±0,5 entre rodadas — por isso nível 1, 2 e 5 se alternavam sem padrão.
+- Situação sem nota é avaliada de novo e, se ainda faltar, fica fora da média (antes contava como zero).
+- A avaliadora julga o que o cliente lê e as decisões, não o raciocínio interno (que nos níveis altos é longo e confundia a nota).
+- A prova mostra a margem da nota e destaca situações em que as duas avaliações divergiram; a lista abre com as piores primeiro.
+- Régua de inteligência em porcentagem, linear: 50% = nota 9,5 (acima de qualquer atendente humana); de 50% a 100% (nível acadêmico) fica marcada como não medida por esta prova.
+- O treino só aceita uma lição quando a nota sobe numa medição estável (antes a oscilação aprovava lições ao acaso).
+
 ## 34.50.0 (plataforma 3.106.0)
 
 - Nível 2 (Atenta), o recomendado para o dia a dia: cada resposta passa por uma revisão rápida (a mesma revisora sênior, com raciocínio curto, ≈0,5x a mais), que só muda a resposta quando há erro claro nos 13 pontos de conferência.

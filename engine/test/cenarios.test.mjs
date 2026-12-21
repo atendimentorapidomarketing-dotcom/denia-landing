@@ -2755,6 +2755,10 @@ test("Prova de atendimento: situações difíceis passam pelo mesmo cérebro, co
   assert.ok(entradas.some(e => /sábado[\s\S]*FORA DO EXPEDIENTE/.test(e)), "a situação do sábado à noite roda no sábado à noite");
   assert.match(avaliado, /categoria PEQUENOS_REPAROS/, "o bom senso da categoria entra na avaliação");
   assert.equal(r.prova.itens.find(x => x.id === "robo").nota, 10);
+  assert.equal(r.prova.avaliadas, 2); assert.equal(r.prova.sem_nota, 27, "sem nota fica fora da média, não vira zero");
+  assert.equal(r.prova.nota, 9.5); assert.equal(r.prova.porcentagem, 50);
+  assert.doesNotMatch(avaliado, /raciocínio: pensei/, "a avaliadora julga o que o cliente lê, não o raciocínio interno");
+  assert.ok(a.llm.filter(x => x.instrucoes?.startsWith("Você é uma avaliadora")).every(x => x.esforco === "medium"), "avaliadora com esforço fixo");
   const g = await (await api(a, "/platform/attendance-exam")).json();
   assert.equal(g.prova.nota, r.prova.nota, "a última prova fica guardada");
 });
@@ -3023,4 +3027,17 @@ test("Nível 2 (dia a dia) tem revisão rápida e barata; nível 5 é o último 
   const ni = await (await api(a, "/platform/intelligence")).json();
   const n5 = ni.niveis.find(n => n.nivel === 5);
   assert.equal(n5.esforco, "high"); assert.equal(n5.revisao, true); assert.ok(n5.deliberar);
+});
+
+test("Prova: cada situação é avaliada duas vezes (média) em blocos pequenos; a régua de porcentagem para em 50% (acima da melhor humana)", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  a.llmCliente = () => decisao({ resposta: "Resposta de teste." });
+  let chamadas = 0;
+  a.llmAvaliador = (e) => { chamadas++; const ids = [...e.matchAll(/SITUAÇÃO (\S+) —/g)].map(m => m[1]); assert.ok(ids.length <= 6, "blocos de até 6");
+    return { itens: ids.map(id => ({ id, nota: chamadas % 2 ? 9 : 10, humana: 9, comentario: "ok" })), resumo: "ok", melhorar: [] }; };
+  const r = await (await api(a, "/platform/attendance-exam?esperar=1", { method: "POST" })).json();
+  assert.equal(r.prova.avaliadas, 29); assert.equal(r.prova.sem_nota, 0); assert.equal(r.prova.avaliacoes_por_situacao, 2);
+  assert.ok(r.prova.itens.every(x => x.avaliacoes === 2), "duas avaliações por situação");
+  assert.ok(r.prova.nota >= 9 && r.prova.nota <= 10); assert.equal(typeof r.prova.margem, "number");
+  assert.ok(r.prova.porcentagem <= 50);
 });
