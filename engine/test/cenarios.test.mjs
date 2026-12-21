@@ -206,7 +206,7 @@ test("Falha da Meta: cliente não recebe 'enviamos' e equipe é avisada", async 
   a.metaFalha = (corpo) => corpo.to === CHAVEIRO ? { code: 131047, message: "Re-engagement message" } : null;
   await iniciarConsultaChaveiro(a);
   assert.doesNotMatch(a.ultimoPara(CLI), /enviamos|enviei/i);
-  assert.match(a.ultimoPara(CLI), /^Já chamei o .+ para você e te aviso aqui assim que ele responder com o valor e o horário\.$/);
+  assert.match(a.ultimoPara(CLI), /^Já deixei seu pedido pronto para o .+ e te aviso aqui assim que ele responder com o valor e o horário\.$/);
   assert.ok(a.telegram.some(t => /Nenhum profissional de .* falou com a Central nas últimas 24 h[\s\S]*Anderson \(chaveiro\) mandar um "oi"/.test(t)), a.telegram.join("\n"));
   assert.equal(a.DB.q("SELECT status FROM d30_consultas")[0].status, "ENVIADA", "o pedido fica guardado para ele e sai quando ele escrever");
 });
@@ -1795,7 +1795,7 @@ test("Horário comercial: com a equipe falando com o profissional, a consulta es
   const a = await criarAmbiente({ inicio: "2026-10-07T13:00:00-03:00" });
   await a.eco(CHAVEIRO, "Oi, tudo bem? Amanhã tem aquele serviço"); // a equipe está na conversa com o chaveiro (pausa)
   await iniciarConsultaChaveiro(a);
-  assert.match(a.ultimoPara(CLI), /^Já chamei o .+ para você e te aviso aqui assim que ele responder com o valor e o horário\.$/);
+  assert.match(a.ultimoPara(CLI), /^Já deixei seu pedido pronto para o .+ e te aviso aqui assim que ele responder com o valor e o horário\.$/);
   assert.doesNotMatch(a.ultimoPara(CLI), /amanh|8h|expediente/);
   const antes = a.para(CHAVEIRO).length;
   a.avancar(11 * 60 * 1000);
@@ -2371,7 +2371,7 @@ test("Trava de segurança no profissional: a consulta não vira 'sem profissiona
   await a.cliente(CLI, "Quero um armário sob medida na Tijuca", { nome: "Paula" });
   assert.equal(a.para(QEZIA).length, 0, "a trava segurou o envio");
   assert.equal(a.para("5521993781381").length, 0, "não pula para o outro marceneiro por causa da trava");
-  assert.match(a.ultimoPara(CLI), /^Já chamei o /);
+  assert.match(a.ultimoPara(CLI), /^Já deixei seu pedido pronto para o /);
   assert.ok(![...a.telegram, ...(await a.avisos())].some(t => /Nenhum profissional|Sem prestador/.test(t)));
   a.avancar(3 * 60000); await a.cron();
   assert.match(a.ultimoPara(QEZIA) || "", /armário sob medida/, "saiu sozinha depois que a contagem baixou");
@@ -3116,4 +3116,14 @@ test("Fim com porta aberta; vários pedidos só contam como organizados se o out
     return decisao({ resposta: "Entendo a comparação. Quer que eu veja uma condição?" }); };
   await c.cliente(CLI, "Achei um que faz por 700. Por que eu fecharia com vocês?");
   assert.match(viuC, /concorrente mais barato/); assert.match(c.ultimoPara(CLI), /acompanha/);
+});
+
+test("Não segura o pedido: serviço claro e só faltando foto/marca, o profissional é chamado de verdade e a foto é pedida junto", async () => {
+  const a = await criarAmbiente();
+  a.llmCliente = () => decisao({ resposta: "Oi! Me passa a marca e o modelo da máquina?", intencao: "NOVO_PEDIDO", novo_pedido: true, quer_orcamento_ou_atendimento: true, pronto_para_profissional: false, categoria_confianca: "ALTA",
+    fatos: { servico: "conserto de máquina de lavar", problema: "não centrifuga", categoria: "ASSISTENCIA_TECNICA", bairro: "Tijuca" } });
+  await a.cliente(CLI, "Minha máquina de lavar não centrifuga, moro na Tijuca");
+  const prof = a.enviados.filter(x => x.to !== CLI && !/^55219999/.test(String(x.to)));
+  assert.ok(a.enviados.some(x => x.to !== CLI), "a mensagem saiu para o profissional");
+  assert.match(a.ultimoPara(CLI), /^(Oi! )?Já chamei o técnico para você[\s\S]*marca e o modelo/);
 });
