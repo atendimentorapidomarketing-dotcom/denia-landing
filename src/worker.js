@@ -47,7 +47,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.96.0";
+const VERSAO = "3.97.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -764,10 +764,10 @@ function explicarFalha(r) {
   if (r.status >= 300 && r.status < 400) return `O endereço da IA redirecionou (HTTP ${r.status}). Use o endereço https:// do Worker "denia".`;
   return `A IA respondeu de forma inesperada (HTTP ${r.status}).${t ? " Resposta: " + t : ""}`;
 }
-async function chamarEngine(con, metodo, caminho, corpo, params) {
+async function chamarEngine(con, metodo, caminho, corpo, params, op = {}) {
   const destino = new URL(`${con.url}/platform/${caminho}`);
   for (const [k, v] of Object.entries(params || {})) destino.searchParams.set(k, v);
-  const init = { method: metodo, headers: { authorization: `Bearer ${con.token}`, accept: "application/json" }, signal: AbortSignal.timeout(25000), redirect: "manual" };
+  const init = { method: metodo, headers: { authorization: `Bearer ${con.token}`, accept: "application/json" }, signal: AbortSignal.timeout(Math.min(120000, Math.max(5000, Number(op.timeoutMs) || 25000))), redirect: "manual" };
   if (metodo === "POST") { init.body = JSON.stringify(corpo || {}); init.headers["content-type"] = "application/json"; }
   const r = con.binding ? await con.binding.fetch(new Request(destino.toString(), init)) : await fetch(destino.toString(), init);
   const texto = await r.text();

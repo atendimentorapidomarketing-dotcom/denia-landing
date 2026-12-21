@@ -1,5 +1,17 @@
 # Changelog — DENIA Engine
 
+## 34.41.0 (plataforma 3.97.0)
+- Causa da nota 6.9 corrigida: as instruções de atendimento se contradiziam (mandavam dizer "vou verificar e já te retorno", proibiam dizer "avisei a equipe" mesmo quando o sistema avisa de verdade, e diziam "o atendimento é agora" até de madrugada). Agora há uma regra só: dizer o que está sendo feito e quando, e só prometer o que o sistema faz.
+- Nova seção "Resolva sozinha, como se não houvesse ninguém para ajudar": raciocínio em 4 passos, o que ela pode e não pode decidir, protocolo de urgência (instrução de segurança, 193, bairro e foto, motivo "URGENTE:"), vários pedidos separados, cliente cobrando, nunca criar um problema novo.
+- Autocorreção: se a resposta promete retorno sem ação real por trás, ela reescreve antes de enviar (evento DENIA_SE_CORRIGIU).
+- Prova v2: 24 situações (gás, idosa, golpe, três pedidos, cliente furioso, concorrente, remarcar, garantia, quer humano...), mapa de 10 competências e nível honesto comparado à melhor atendente humana (aprovada só com 9.5).
+- Treino validado: uma treinadora gera lições a partir dos erros e só aceita a lição se a nota da prova subir sem criar erro grave. As lições entram no atendimento real. Autoaprimoramento semanal (segunda 3h), pode ser desligado.
+- Arena: 10 clientes difíceis interpretados por IA conversam com ela e uma juíza dá a nota.
+- Área de teste: conversar com ela como cliente, escolher data e hora, mandar como áudio e ver os bastidores (o que pensou, categoria, alerta à equipe) sem enviar nada a ninguém.
+- Áudio para clientes no WhatsApp (desligado por padrão): modo espelho responde em áudio quando o cliente mandou áudio; valores, links, PIX e números longos vão sempre por escrito; se o áudio falhar vai em texto.
+- Reconhecimento de serviços: lustre, ventilador de teto e interruptor são elétrica; torneira, vazamento, pintura e piso são pequenas reformas; lava-louças e lavadora são assistência técnica; gaveta e dobradiça são ajuste, não fabricação. Teste fixo com 64 frases.
+- Cérebro: novo Laboratório (Área de teste, Arena, Treino, Áudio) e evolução das provas em gráfico.
+
 ## 34.40.0 (plataforma 3.96.0)
 - Medidor de inteligência (Cérebro, só a fundadora): 4 níveis que mudam de verdade como a IA de atendimento pensa. 1 Ágil (raciocínio curto, como era), 2 Atenta (raciocínio médio), 3 Analítica (raciocínio profundo), 4 Máxima (profundo + revisora sênior que confere e corrige cada resposta antes de ir ao cliente). Mostra o tempo real medido por nível, a nota da prova de atendimento por nível e o custo estimado. Se um nível alto demorar demais, ela responde no modo rápido para o cliente não esperar e o painel avisa. Toda mudança fica na auditoria (CEREBRO_INTELIGENCIA).
 - Motor: GET/POST /platform/intelligence; nível em d30_meta 'inteligencia' (ou INTELIGENCIA_NIVEL); medições em 'ia_medidas'; prova guardada por nível em 'prova_por_nivel'.
