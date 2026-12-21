@@ -680,7 +680,7 @@ export async function apiMarketing(request, env, k, orgId, papel, resto) {
   if (doUso) return doUso;
   const doSocial = await rotasSocial(request, env, k, orgId, papel, resto, { sugerir: (marcaId, canal, c) => sugerirRespostaComentario(env, orgId, marcaId, canal, c) });
   if (doSocial) return doSocial;
-  const daVoz = await rotasVoz(request, env, k, orgId, papel, resto);
+  const daVoz = await rotasVoz(request, env, k, orgId, papel, resto, { openai });
   if (daVoz) return daVoz;
   const daMeta = await rotasMeta(request, env, k, orgId, papel, resto);
   if (daMeta) return daMeta;
@@ -2121,7 +2121,7 @@ Antes de usar qualquer ferramenta ou buscar dados, diga primeiro, em voz, uma fr
 Câmera: você recebe de vez em quando uma imagem da câmera da pessoa (marcada como "Imagem da câmera"). Use o que vê quando ajudar ou quando perguntarem (um papel, uma tela, um produto, um ambiente), com naturalidade. Nunca comente aparência física, idade, etnia ou saúde. Se a imagem não estiver clara, diga que não deu para ver bem e peça para aproximar.
 Quem está na chamada: você NÃO sabe quem é. Nunca chame a pessoa por um nome nem presuma quem ela é — não use nomes de clientes, de conversas, da empresa, de marcas, nem tire o nome da imagem da câmera. Ao começar, cumprimente e pergunte com naturalidade com quem você está falando; depois que a pessoa disser o nome, use-o com moderação. Se ela não disser, siga sem nome.
 No fim, resuma em uma frase o que foi decidido e os próximos passos. Você é uma inteligência artificial: se perguntarem com sinceridade, confirme com naturalidade.`;
-      const sessao = { type: "realtime", model: modelo, instructions: (video ? instructions.replace(NUCLEO_DENIA, REUNIAO.trim() + "\n\n" + NUCLEO_DENIA) : instructions) + (minhaVoz ? "\nSuas respostas serão lidas em voz alta: escreva como quem fala, frases curtas, sem listas nem símbolos." : ""), tools, tool_choice: "auto",
+      const sessao = { type: "realtime", model: modelo, instructions: (video ? instructions.replace(NUCLEO_DENIA, REUNIAO.trim() + "\n\n" + NUCLEO_DENIA) : instructions) + (minhaVoz ? "\nSuas respostas serão lidas em voz alta: escreva como quem fala, frases curtas, sem listas nem símbolos." : (cfgVoz.estilo ? "\nSUA VOZ (jeito de falar, mantenha em toda a conversa): " + cfgVoz.estilo : "")), tools, tool_choice: "auto",
         ...(minhaVoz ? { output_modalities: ["text"] } : {}),
         audio: { input: { transcription: { model: String(env.OPENAI_TRANSCRIPTION_MODEL || "gpt-4o-mini-transcribe"), language: idioma.slice(0, 2) }, turn_detection: { type: "semantic_vad", eagerness: "high", interrupt_response: true }, noise_reduction: { type: "near_field" } }, ...(minhaVoz ? {} : { output: { voice: cfgVoz.voz_openai } }) } };
       const d = await openai(env, "realtime/client_secrets", { expires_after: { anchor: "created_at", seconds: 120 }, session: sessao }, { timeout: 20000 });

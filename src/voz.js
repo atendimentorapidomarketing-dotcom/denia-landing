@@ -89,13 +89,77 @@ export async function falarComVoz(env, k, orgId, texto, { idiomaNome = "portugu�
     instructions: `Fale em ${idiomaNome}. ${cfg.estilo || ESTILO_PADRAO}` }, { binario: true, timeout: 45000 });
 }
 
-export async function rotasVoz(request, env, k, orgId, papel, resto) {
+// ----- Voz parecida com a do vídeo da gêmea digital (grátis, sem ElevenLabs) -----
+// A voz do vídeo foi medida (autocorrelação do áudio de 9,6 s): altura média 193 Hz, variando de 154 a 271 Hz
+// (10% a 90%) — voz feminina de timbre médio, um pouco grave, bem expressiva. A plataforma faz cada voz
+// feminina da OpenAI falar a mesma frase, mede do mesmo jeito, escolhe a mais parecida e corrige a altura no
+// afinador. Não é uma cópia da voz (isso só com clonagem); é a mais próxima possível sem serviço pago.
+export const VOZ_DO_VIDEO = { mediana: 193, p10: 154, p90: 271 };
+export const ESTILO_VOZ_DO_VIDEO = "Voz feminina adulta, timbre médio um pouco grave e quente, português do Brasil com sotaque neutro. Entonação expressiva e acolhedora, como uma apresentadora simpática falando com uma pessoa só: sobe e desce com naturalidade, sorriso na voz. Ritmo calmo e seguro, articulação clara, pausas curtas entre as ideias. Nada de tom de locutora ou de robô.";
+export function alturaDaVoz(pcm, sr = 24000) {
+  // pcm: Int16Array mono. Devolve mediana e faixa (10%–90%) da frequência fundamental das partes com voz.
+  const win = Math.round(sr * 0.04), hop = Math.round(sr * 0.01), lo = Math.floor(sr / 400), hi = Math.floor(sr / 75), f0 = [];
+  const x = Float32Array.from(pcm, v => v / 32768);
+  for (let i = 0; i + win + hi < x.length; i += hop * 2) {
+    let e = 0, m = 0; for (let j = 0; j < win; j++) m += x[i + j]; m /= win;
+    for (let j = 0; j < win; j++) e += (x[i + j] - m) ** 2;
+    if (Math.sqrt(e / win) < 0.02) continue;
+    const cor = new Float32Array(hi);
+    let melhor = 0;
+    for (let k = lo; k < hi; k++) { let c = 0; for (let j = 0; j < win; j++) c += (x[i + j] - m) * (x[i + j + k] - m); cor[k] = c; if (c > melhor) melhor = c; }
+    if (melhor <= 0.4 * e) continue;
+    // O primeiro pico que chega perto do maior é o período de verdade (evita pegar o dobro, uma oitava abaixo).
+    let kMelhor = 0;
+    for (let k = lo + 1; k < hi - 1; k++) if (cor[k] >= 0.88 * melhor && cor[k] >= cor[k - 1] && cor[k] >= cor[k + 1]) { kMelhor = k; break; }
+    if (kMelhor) f0.push(sr / kMelhor);
+  }
+  if (f0.length < 10) return null;
+  f0.sort((a, b) => a - b);
+  const q = p => f0[Math.min(f0.length - 1, Math.floor(p * f0.length))];
+  return { mediana: q(0.5), p10: q(0.1), p90: q(0.9), quadros: f0.length };
+}
+export function escolherVozParecida(medidas, alvo = VOZ_DO_VIDEO) {
+  // Menor diferença de altura (em oitavas) e de faixa de entonação; o afinador corrige o resto da altura.
+  const faixa = m => Math.log2(m.p90 / m.p10);
+  let melhor = null;
+  for (const [voz, m] of Object.entries(medidas)) {
+    if (!m) continue;
+    const nota = Math.abs(Math.log2(m.mediana / alvo.mediana)) + 0.5 * Math.abs(faixa(m) - faixa(alvo));
+    if (!melhor || nota < melhor.nota) melhor = { voz, nota, medida: m };
+  }
+  if (!melhor) return null;
+  const tom = Math.max(-4, Math.min(4, Math.round(12 * Math.log2(alvo.mediana / melhor.medida.mediana) * 2) / 2));
+  return { voz: melhor.voz, tom, medida: melhor.medida };
+}
+
+export async function rotasVoz(request, env, k, orgId, papel, resto, extras = {}) {
   if (!resto.startsWith("voz/")) return null;
   const { json, pode, lerCorpo, auditar, sessao } = k;
   const metodo = request.method;
   const cfg = await configVoz(env, k, orgId);
   if (resto === "voz/config" && metodo === "GET") return json(publico(cfg));
   if (!pode(papel, "ADMIN")) return json({ erro: "Somente administradores mudam a voz da DENIA." }, 403);
+  if (resto === "voz/igualar-video" && metodo === "POST") {
+    if (!extras.openai || !env.OPENAI_API_KEY) return json({ erro: "A chave da OpenAI não está configurada." }, 400);
+    const FRASE = "Oi! Eu sou a DENIA, a sua assistente. Me conta o que você precisa que eu já te ajudo, tá bom? Pode ficar tranquila.";
+    const candidatas = ["marin", "coral", "sage", "shimmer"];
+    const medidas = {};
+    await Promise.all(candidatas.map(async voz => {
+      try {
+        const r = await extras.openai(env, "audio/speech", { model: String(env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts"), voice: voz, input: FRASE, response_format: "pcm",
+          instructions: "Fale em português do Brasil. " + ESTILO_VOZ_DO_VIDEO }, { binario: true, timeout: 45000 });
+        const buf = await r.arrayBuffer();
+        medidas[voz] = alturaDaVoz(new Int16Array(buf, 0, Math.floor(buf.byteLength / 2)));
+      } catch (e) { medidas[voz] = null; console.warn("igualar voz", voz, e?.message); }
+    }));
+    const esc = escolherVozParecida(medidas);
+    if (!esc) return json({ erro: "Não consegui ouvir as vozes agora. Tente de novo em instantes." }, 502);
+    let atual = {};
+    try { atual = JSON.parse((await env.DB.prepare("SELECT valor FROM plt_meta WHERE chave=?").bind("voz_org_" + orgId).first())?.valor || "{}") || {}; } catch { atual = {}; }
+    await salvar(env, orgId, { ...atual, provedor: "openai", voz_openai: esc.voz, estilo: ESTILO_VOZ_DO_VIDEO, ajuste: normalizarAjuste({ ...(atual.ajuste || {}), tom: esc.tom }) });
+    await auditar(env, request, sessao, orgId, "INTEGRACAO", `Voz da DENIA igualada à do vídeo: ${esc.voz}, altura ${esc.tom >= 0 ? "+" : ""}${esc.tom} semitom`);
+    return json({ ok: true, voz: esc.voz, tom: esc.tom, alvo: VOZ_DO_VIDEO, medidas, config: publico(await configVoz(env, k, orgId)) });
+  }
   if (resto === "voz/config" && metodo === "POST") {
     const { corpo, erro } = await lerCorpo(request, 4000);
     if (erro) return erro;
