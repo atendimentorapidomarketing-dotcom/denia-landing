@@ -12651,13 +12651,17 @@ Botão só com texto = resposta.` })),
       const chave = h("input", { class: "entrada", type: "password", autocomplete: "off", placeholder: "sk_…" });
       const passoChave = cfg.eleven_configurada
         ? h("p", { class: "sub", text: "✅ Conta da ElevenLabs conectada." }, " ", botao("Desconectar", async () => { await mk("voz/eleven-chave", { metodo: "POST", corpo: { remover: true } }); cfg = await mk("voz/config"); desenhar(); }, "btn-secundario btn-pequeno"))
-        : h("div", { class: "formulario" }, h("p", { class: "sub", style: "margin:0", text: "1) Crie uma conta em elevenlabs.io (a clonagem de voz precisa do plano Starter, cerca de US$ 5/mês) e copie a chave em Configurações → Chaves de API." }),
+        : h("div", { class: "formulario" }, h("p", { class: "sub", style: "margin:0", text: "1) Crie uma conta em elevenlabs.io (a clonagem de voz precisa do plano Starter, cerca de US$ 5/mês) e copie a chave em Configurações → Chaves de API. Assim que conectar, aparece aqui o botão \"Usar a voz do vídeo da DENIA\": um toque e pronto." }),
           h("div", { class: "linha-form" }, campo("Chave da ElevenLabs", chave)),
           h("div", { class: "acoes" }, botao("Conectar", async () => { try { await mk("voz/eleven-chave", { metodo: "POST", corpo: { chave: chave.value } }); cfg = await mk("voz/config"); aviso("ElevenLabs conectada.", "ok"); desenhar(); } catch (e) { aviso(e.message, "erro"); } }, "btn-primario btn-pequeno")));
       const gravacao = { partes: [], gravador: null, inicio: 0, relogio: null, blob: null };
       const tempo = h("strong", { text: "0:00" });
       const ouvirGravacao = h("audio", { controls: true, class: "oculto", style: "width:100%" });
       const consentimento = h("input", { type: "checkbox" });
+      const consentimento2 = h("input", { type: "checkbox" });
+      // As duas caixas são a mesma confirmação (uma no atalho do vídeo, outra na gravação).
+      consentimento.addEventListener("change", () => { consentimento2.checked = consentimento.checked; });
+      consentimento2.addEventListener("change", () => { consentimento.checked = consentimento2.checked; });
       const nomeVoz = h("input", { class: "entrada", value: (estado.eu && estado.eu.usuario && estado.eu.usuario.nome ? "Voz de " + estado.eu.usuario.nome : "Minha voz"), maxlength: "60" });
       const btnGravar = botao("● Gravar minha voz", async (_e, b) => {
         if (gravacao.gravador && gravacao.gravador.state === "recording") { gravacao.gravador.stop(); return; }
@@ -12691,16 +12695,38 @@ Botão só com texto = resposta.` })),
           desenhar();
         } catch (e) { aviso(e.message, "erro"); b.textContent = "Criar a minha voz"; }
       }, "btn-primario");
+      // Atalho: a voz do vídeo da DENIA (gêmea digital) já vem guardada na plataforma, sem baixar nem enviar arquivo.
+      const usarVozDoVideo = botao("Usar a voz do vídeo da DENIA", async (_e, b) => {
+        if (!consentimento.checked) return aviso("Marque antes a confirmação de que a voz é sua ou de que você tem autorização para usá-la.", "erro");
+        b.textContent = "Criando a voz…";
+        try {
+          const audio = await (await fetch("/assets/audio/voz-denia.mp3")).blob();
+          const f = new FormData();
+          f.append("audio", audio, "voz-denia.mp3"); f.append("nome", "Voz da DENIA (vídeo)"); f.append("consentimento", "sim");
+          const r = await fetch(`/api/orgs/${estado.org.id}/mk/voz/clonar`, { method: "POST", credentials: "same-origin", headers: { "x-denia": "1" }, body: f });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.erro || "Não foi possível criar a voz.");
+          cfg = await mk("voz/config");
+          aviso(d.verificar ? "Voz criada. A ElevenLabs pede uma verificação rápida no site dela antes de liberar." : "Pronto! A DENIA agora fala com a voz do vídeo, inclusive na reunião.", "ok");
+          desenhar();
+        } catch (e) { aviso(e.message, "erro"); b.textContent = "Usar a voz do vídeo da DENIA"; }
+      }, "btn-primario");
       const vozesConta = h("div", {});
       const aoVivoChk = h("input", { type: "checkbox", checked: cfg.ao_vivo_com_minha_voz });
       aoVivoChk.addEventListener("change", async () => { try { cfg = await mk("voz/config", { metodo: "POST", corpo: { ao_vivo_com_minha_voz: aoVivoChk.checked } }); } catch (e) { aviso(e.message, "erro"); } });
       const passoGravar = cfg.eleven_configurada ? h("div", { class: "formulario" },
-        h("p", { class: "sub", style: "margin:0", text: "2) Grave de 1 a 3 minutos num lugar silencioso, falando como você fala com os clientes. Pode ler o texto abaixo:" }),
+        h("div", { class: "destaque-voz-video" },
+          h("strong", { text: "Mais rápido: a voz do vídeo da DENIA" }),
+          h("p", { class: "sub", style: "margin:4px 0 8px", text: "A voz do vídeo da gêmea digital já está guardada aqui. Marque a confirmação abaixo e toque no botão: em cerca de 1 minuto ela passa a falar com essa voz em tudo, inclusive na reunião por vídeo. Com só 10 segundos de áudio a voz sai parecida; com 1 a 3 minutos (gravação abaixo) fica bem fiel." }),
+          h("audio", { controls: true, src: "/assets/audio/voz-denia.mp3", preload: "none", style: "width:100%" }),
+          h("label", { class: "lembrar" }, consentimento, " Esta é a minha voz, ou tenho autorização para usar esta voz (se for uma voz pronta da HeyGen, confira se os termos permitem usar fora dela)."),
+          h("div", { class: "acoes" }, usarVozDoVideo)),
+        h("p", { class: "sub", style: "margin:0", text: "2) Ou grave de 1 a 3 minutos num lugar silencioso, falando como você fala com os clientes. Pode ler o texto abaixo:" }),
         h("blockquote", { class: "texto-gravacao", text: TEXTO_GRAVACAO }),
         h("div", { class: "acoes" }, btnGravar, tempo), ouvirGravacao,
         h("p", { class: "sub", style: "margin:0", text: "Ou envie um áudio que você já tem (sem música, só a sua voz):" }), arquivo,
         h("div", { class: "linha-form" }, campo("Nome da voz", nomeVoz)),
-        h("label", { class: "lembrar" }, consentimento, " Esta é a minha voz, ou tenho autorização por escrito da pessoa para usar a voz dela."),
+        h("label", { class: "lembrar" }, consentimento2, " Esta é a minha voz, ou tenho autorização por escrito da pessoa para usar a voz dela."),
         h("div", { class: "acoes" }, criar, botao("Usar uma voz que já está na minha conta", async () => {
           try { const r = await mk("voz/eleven-vozes"); trocar(vozesConta, h("div", { class: "acoes" }, (r.vozes || []).map(v => botao(v.nome, async () => { cfg = await mk("voz/config", { metodo: "POST", corpo: { voz_eleven: { id: v.id, nome: v.nome } } }); aviso("Voz escolhida: " + v.nome, "ok"); desenhar(); }, "btn-secundario btn-pequeno")))); } catch (e) { aviso(e.message, "erro"); }
         }, "btn-secundario btn-pequeno")), vozesConta) : null;
@@ -13469,7 +13495,8 @@ Botão só com texto = resposta.` })),
         h("li", { text: "Ela vê uma imagem pequena da sua câmera de vez em quando. Para mostrar algo de propósito, toque em \"Mostrar para a DENIA\"." }),
         h("li", { text: "No computador, toque em \"Compartilhar tela\" para ela ver a sua tela (uma planilha, um site, o painel) e analisar junto com você." }),
         h("li", { text: "Reuniões de até 30 minutos. Custo aproximado: de US$ 1 a US$ 6 por reunião, na conta da OpenAI (aparece em Consumo e custos)." }),
-        h("li", { text: "A DENIA é uma inteligência artificial e confirma isso se você perguntar." }))));
+        h("li", { text: "A DENIA é uma inteligência artificial e confirma isso se você perguntar." })),
+      h("p", { class: "sub", style: "margin:10px 0 0" }, "Para ela falar com a voz do vídeo: ", h("a", { href: "#/denia", text: "DENIA por voz → Minha voz" }), ".")));
     if (reuniao.camera) reuniao.mostrarCamera();
     reuniao.desenhar();
   }
