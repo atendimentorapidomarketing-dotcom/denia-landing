@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## 34.50.0 (plataforma 3.106.0)
+
+- Nível 2 (Atenta), o recomendado para o dia a dia: cada resposta passa por uma revisão rápida (a mesma revisora sênior, com raciocínio curto, ≈0,5x a mais), que só muda a resposta quando há erro claro nos 13 pontos de conferência.
+- Nível 5 (Estrategista) vira o último recurso: as 3 saídas são pensadas com raciocínio profundo, a estrategista escolhe e a revisora sênior confere antes de enviar (≈10x, até 90 s).
+
 ## 34.49.0 (plataforma 3.105.0)
 
 - Prova de atendimento: as 29 situações agora rodam poucas por vez (3 no nível Estrategista, 4 nos níveis altos, 6 nos demais). Todas juntas congestionavam a OpenAI e os níveis altos estouravam o tempo e caíam para o modo rápido — por isso o nível 5 tirava nota menor que o nível 2.

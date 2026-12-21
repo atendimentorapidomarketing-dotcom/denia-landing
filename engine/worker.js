@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.49.0";
+const VERSAO = "34.50.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2357,10 +2357,10 @@ const PREFIXOS_INTERNOS = ["Você transforma a correção", "Você interpreta um
 // Se a IA demorar demais num nível alto, a resposta sai no nível ágil: o cliente nunca fica sem resposta.
 const NIVEIS_INTELIGENCIA = {
   1: { nome: "Ágil", esforco: "low", revisao: false, tempo: 18000, custo: "1x", descricao: "Responde mais rápido; raciocínio curto." },
-  2: { nome: "Atenta", esforco: "medium", revisao: false, tempo: 40000, custo: "≈2x", descricao: "Pensa mais antes de responder; erra menos em situações difíceis." },
+  2: { nome: "Atenta", esforco: "medium", revisao: "leve", tempo: 40000, custo: "≈2,5x", descricao: "Pensa mais antes de responder + conferência rápida de cada resposta por uma revisora (barata). O nível recomendado para o dia a dia." },
   3: { nome: "Analítica", esforco: "high", revisao: false, tempo: 60000, custo: "≈3x", descricao: "Raciocínio profundo em cada resposta; um pouco mais lenta." },
   4: { nome: "Máxima", esforco: "high", revisao: true, tempo: 60000, custo: "≈5x", descricao: "Raciocínio profundo + revisão dupla de cada resposta por uma revisora sênior." },
-  5: { nome: "Estrategista", esforco: "medium", revisao: false, deliberar: true, tempo: 60000, custo: "≈5x", descricao: "Para cada mensagem, pensa em 3 saídas diferentes ao mesmo tempo, dá nota a cada uma pelo curso de atendimento e envia a melhor (e melhora se nenhuma chegar a 9)." }
+  5: { nome: "Estrategista", esforco: "high", revisao: true, deliberar: true, tempo: 90000, custo: "≈10x", descricao: "Último recurso, para casos que exigem o máximo: pensa em 3 saídas com raciocínio profundo, a estrategista dá nota a cada uma pelo curso de atendimento, envia a melhor e a revisora sênior confere antes de enviar." }
 };
 // CURSO DA DENIA: o padrão da melhor atendente humana, usado pela estrategista para dar nota a cada saída possível.
 const CURSO_DENIA = [
@@ -2416,10 +2416,11 @@ Confira, como a melhor atendente humana faria: (1) responde o que o cliente perg
 Confira também: (9) cliente revoltado/ameaçando recebe acolhimento sem 'Claro/Perfeito' e sem emoji, com equipe avisada como URGENTE; (10) lei do consumidor usada certo (sem negar direito, sem inventar obrigação, sem admitir culpa nem prometer reembolso); (11) nenhuma dica caseira ou de saúde que o cliente não pediu; (12) vários pedidos: todos reconhecidos, um por vez, categoria certa; (13) a resposta faz o serviço andar.
 Se estiver boa, aprove sem mudar. Se não, escreva a resposta_final corrigida (mesmo estilo de WhatsApp: 1 a 3 frases e no máximo 1 pergunta; em situação delicada até 4 frases e 2 perguntas), sem inventar nada que não esteja no contexto.
 Responda SOMENTE JSON: {"aprovada":true,"resposta_final":"","precisa_humano":false,"motivo":"1 frase: o que corrigiu (ou vazio)"}`;
-async function revisarResposta(c, entrada, d) {
+async function revisarResposta(c, entrada, d, leve = false) {
   if (!d?.resposta) return d;
   try {
-    const r = await openaiJSON(c, INSTRUCOES_REVISORA, `${entrada}\n\nRESPOSTA PROPOSTA PELA DENIA: ${d.resposta}\nDecisões dela: intenção ${d.intencao}, precisa_humano ${d.precisa_humano ? "sim" : "não"}.`, [], 700);
+    // Revisão leve (nível Atenta): a mesma revisora, mas com raciocínio curto — custa pouco e pega os erros óbvios.
+    const r = await openaiJSON(c, INSTRUCOES_REVISORA, `${entrada}\n\nRESPOSTA PROPOSTA PELA DENIA: ${d.resposta}\nDecisões dela: intenção ${d.intencao}, precisa_humano ${d.precisa_humano ? "sim" : "não"}.${leve ? "\nREVISÃO RÁPIDA: só mude a resposta se houver um erro claro nos itens (1) a (13); na dúvida, aprove." : ""}`, [], 700, "", leve ? "low" : "");
     if (r && r.aprovada === false && txt(r.resposta_final, 900)) { d.revisada = txt(r.motivo, 200) || "ajustada pela revisora"; d.resposta = txt(r.resposta_final, 900); }
     if (r?.precisa_humano === true && !d.precisa_humano) { d.precisa_humano = true; d.motivo_humano = d.motivo_humano || txt(r.motivo, 300) || "a revisora pediu a equipe"; }
   } catch (e) { console.warn("revisora", e?.message); }
@@ -2495,7 +2496,7 @@ AUTOCORREÇÃO DE FOCO OBRIGATÓRIA: sua resposta anterior foi "${txt(d.resposta
   return false;
 }
 const ehTarefaInterna = instrucoes => PREFIXOS_INTERNOS.some(p => String(instrucoes || "").startsWith(p));
-async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400, modeloForcado = "") {
+async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400, modeloForcado = "", esforcoForcado = "") {
   const env = c.env;
   const instrucoesBase = instrucoes;
   // Onde a DENIA fala com alguém, o núcleo (valores, princípios e personalidade) entra no fim e prevalece.
@@ -2520,7 +2521,8 @@ async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400,
     prompt_cache_key: "denia-" + hashTexto(String(instrucoes).slice(0, 200)) };
   // Quem fala com o cliente/profissional (e a revisora) pensa no nível escolhido no medidor de inteligência.
   const pensa = !interna && !modeloForcado && (PERSONAS_COM_NUCLEO.has(instrucoesBase) || instrucoesBase === INSTRUCOES_REVISORA || instrucoesBase === INSTRUCOES_ESTRATEGISTA);
-  const nivel = pensa ? NIVEIS_INTELIGENCIA[await nivelInteligencia(c)] : null;
+  let nivel = pensa ? NIVEIS_INTELIGENCIA[await nivelInteligencia(c)] : null;
+  if (nivel && esforcoForcado) nivel = { ...nivel, esforco: esforcoForcado, tempo: 25000 };
   if (/^(gpt-5|o\d)/i.test(corpo.model)) corpo.reasoning = { effort: nivel ? nivel.esforco : interna && /^gpt-5(-mini|-nano)?$/i.test(corpo.model) ? "minimal" : "low" };
   if (nivel && nivel.esforco !== "low") corpo.max_output_tokens = Math.max(corpo.max_output_tokens || 0, nivel.esforco === "high" ? 6000 : 4000); // o raciocínio também gasta tokens
   else if (pensa) corpo.max_output_tokens = Math.max(corpo.max_output_tokens || 0, 3000); // nível ágil: folga para o raciocínio não cortar o JSON no meio
@@ -3278,7 +3280,7 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
     if (await cuidarDaCrise(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "cliente em crise: refez o tom da resposta").catch(() => { });
     if (await corrigirFoco(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "tirou dica que o cliente não pediu e voltou ao serviço").catch(() => { });
     if (NIVEIS_INTELIGENCIA[nivelIA].revisao) {
-      await revisarResposta(c, entradaCliente, d);
+      await revisarResposta(c, entradaCliente, d, NIVEIS_INTELIGENCIA[nivelIA].revisao === "leve");
       if (d.revisada) await evento(c, caso?.casoId || null, "DENIA_REVISOU", d.revisada).catch(() => { });
     }
     await medirResposta(c, nivelIA, Date.now() - inicioIA);
@@ -6702,7 +6704,7 @@ async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
   await corrigirPromessaVaga(c, entrada, o, { caso });
   await cuidarDaCrise(c, entrada, o, p.msg);
   await corrigirFoco(c, entrada, o, p.msg);
-  if (NIVEIS_INTELIGENCIA[nivel]?.revisao) await revisarResposta(c, entrada, o);
+  if (NIVEIS_INTELIGENCIA[nivel]?.revisao) await revisarResposta(c, entrada, o, NIVEIS_INTELIGENCIA[nivel].revisao === "leve");
   let texto = o.resposta;
   const sit = situacaoEquipe(c.env, agora);
   if (!sit.aberta && (o.precisa_humano || RE_PROMETE_EQUIPE.test(norm(texto))) && !/\b(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|amanh[aã]|a partir das|expediente)\b/i.test(texto))
