@@ -456,7 +456,7 @@ export async function rotasCerebro(request, env, sessao, caminho, k) {
     }
     return json({ provas });
   }
-  // Medidor de inteligência: muda de verdade o quanto a IA de atendimento raciocina (nível 1 a 4) em cada motor.
+  // Medidor de inteligência: muda de verdade o quanto a IA de atendimento raciocina (nível 1 a 5) em cada motor.
   if (caminho === "/api/cerebro/inteligencia") {
     if (!deps?.conexaoDa || !deps?.chamarEngine) return json({ erro: "Sem motor de atendimento." }, 503);
     const motores = await motoresDistintos(env, deps.conexaoDa);
@@ -465,7 +465,7 @@ export async function rotasCerebro(request, env, sessao, caminho, k) {
       const { corpo, erro } = await lerCorpo(request);
       if (erro) return erro;
       const nivel = Number(corpo?.nivel);
-      if (!Number.isInteger(nivel) || nivel < 1 || nivel > 4) return json({ erro: "Nível inválido (use de 1 a 4)." }, 400);
+      if (!Number.isInteger(nivel) || nivel < 1 || nivel > 5) return json({ erro: "Nível inválido (use de 1 a 5)." }, 400);
       let ok = 0;
       for (const mt of motores) {
         const r = await deps.chamarEngine(mt.con, "POST", "intelligence", { nivel, por: u?.nome || u?.email || "fundadora" }).catch(() => null);
@@ -494,7 +494,7 @@ export async function rotasCerebro(request, env, sessao, caminho, k) {
     if (metodo === "POST") { const lido = await lerCorpo(request, 8000); if (lido.erro) return lido.erro; corpo = lido.corpo || {}; }
     const r = await deps.chamarEngine(mt.con, metodo === "POST" ? "POST" : "GET", LAB[acao], corpo, null, { timeoutMs: acao === "simular" ? 110000 : 25000 }).catch(e => ({ status: 502, dados: { erro: "O motor não respondeu: " + String(e?.message || e).slice(0, 120) } }));
     if (metodo === "POST" && acao !== "simular" && r.status === 200) {
-      const det = acao === "treino" ? (Number.isInteger(corpo.remover) ? "lição removida" : typeof corpo.autotreino === "boolean" ? `autoaprimoramento ${corpo.autotreino ? "ligado" : "desligado"}` : `treino iniciado (${Number(corpo.rodadas) || 1} rodada)`) : acao === "arena" ? "rodada da arena iniciada" : acao === "empresa" ? "dados oficiais da empresa atualizados" : acao === "corrigir" ? (corpo.remover ? "correção removida" : "correção ensinada à DENIA") : `áudio para clientes: ${corpo.modo || "-"}`;
+      const det = acao === "treino" ? (corpo.estudar_humanos ? "estudo dos atendimentos humanos iniciado" : Number.isInteger(corpo.remover) ? "lição removida" : typeof corpo.autotreino === "boolean" ? `autoaprimoramento ${corpo.autotreino ? "ligado" : "desligado"}` : `treino iniciado (${Number(corpo.rodadas) || 1} rodada)`) : acao === "arena" ? "rodada da arena iniciada" : acao === "empresa" ? "dados oficiais da empresa atualizados" : acao === "corrigir" ? (corpo.remover ? "correção removida" : "correção ensinada à DENIA") : `áudio para clientes: ${corpo.modo || "-"}`;
       await auditar(env, request, sessao, null, "CEREBRO_LAB", det);
     }
     return json({ empresa: mt.empresa, ...(r.dados || {}), ...(r.status === 200 ? {} : { erro: r.dados?.erro || "Motor indisponível." }) }, r.status === 200 ? 200 : (r.status >= 400 ? r.status : 502));

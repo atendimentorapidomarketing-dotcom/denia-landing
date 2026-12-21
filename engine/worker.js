@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.47.0";
+const VERSAO = "34.48.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -929,14 +929,14 @@ function formatarExemplos(lista) {
   return lista.map(e => `- Situação: ${e.situacao}\n  Atendente: ${e.resposta}${e.porque ? `\n  Por quê: ${e.porque}` : ""}`).join("\n");
 }
 const msDe = v => Date.parse(String(v || "").replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(v || "")) ? "" : "Z"));
-async function aprenderComAtendentes(c, { forcar = false } = {}) {
+async function aprenderComAtendentes(c, { forcar = false, dias = 1 } = {}) {
   if (!c.env.OPENAI_API_KEY || c.sim) return null;
   const agora = c.agora(), dia = dataSP(agora);
   if (!forcar && horaSP(agora) < 22) return null;
   if (!forcar && !(await reservarChave(c, "atendentes:" + dia))) return null;
   const linhas = (await c.db.prepare(`SELECT m.pessoa_id, m.direcao, m.origem, m.conteudo, m.criado_em, p.tipo FROM mensagens m LEFT JOIN pessoas p ON p.id=m.pessoa_id
-    WHERE m.empresa_id=? AND m.criado_em > datetime('now','-1 day') AND m.pessoa_id IN (SELECT DISTINCT pessoa_id FROM mensagens WHERE empresa_id=? AND origem='HUMANO' AND direcao='SAIDA' AND criado_em > datetime('now','-1 day') LIMIT 20)
-    ORDER BY m.pessoa_id, m.id LIMIT 800`).bind(EMPRESA_ID, EMPRESA_ID).all().catch(() => null))?.results || [];
+    WHERE m.empresa_id=? AND m.criado_em > datetime('now',?) AND m.pessoa_id IN (SELECT DISTINCT pessoa_id FROM mensagens WHERE empresa_id=? AND origem='HUMANO' AND direcao='SAIDA' AND criado_em > datetime('now',?) ORDER BY id DESC LIMIT ?)
+    ORDER BY m.pessoa_id, m.id LIMIT ?`).bind(EMPRESA_ID, `-${Math.max(1, Math.min(90, dias))} day`, EMPRESA_ID, `-${Math.max(1, Math.min(90, dias))} day`, dias > 1 ? 40 : 20, dias > 1 ? 1400 : 800).all().catch(() => null))?.results || [];
   const correcoesEquipe = ((await c.db.prepare("SELECT tipo, descricao FROM d30_eventos WHERE tipo IN ('INSTRUCAO_EQUIPE','EQUIPE_TELEGRAM') AND criado_ms > ? ORDER BY id DESC LIMIT 30").bind(agora - 86400000).all().catch(() => null))?.results || [])
     .map(e => "- " + ocultarTelefones(txt(e.descricao, 400)));
   if (!linhas.length && !correcoesEquipe.length) return { vazio: true };
@@ -2359,12 +2359,48 @@ const NIVEIS_INTELIGENCIA = {
   1: { nome: "Ágil", esforco: "low", revisao: false, tempo: 18000, custo: "1x", descricao: "Responde mais rápido; raciocínio curto." },
   2: { nome: "Atenta", esforco: "medium", revisao: false, tempo: 40000, custo: "≈2x", descricao: "Pensa mais antes de responder; erra menos em situações difíceis." },
   3: { nome: "Analítica", esforco: "high", revisao: false, tempo: 60000, custo: "≈3x", descricao: "Raciocínio profundo em cada resposta; um pouco mais lenta." },
-  4: { nome: "Máxima", esforco: "high", revisao: true, tempo: 60000, custo: "≈5x", descricao: "Raciocínio profundo + revisão dupla de cada resposta por uma revisora sênior." }
+  4: { nome: "Máxima", esforco: "high", revisao: true, tempo: 60000, custo: "≈5x", descricao: "Raciocínio profundo + revisão dupla de cada resposta por uma revisora sênior." },
+  5: { nome: "Estrategista", esforco: "medium", revisao: false, deliberar: true, tempo: 60000, custo: "≈5x", descricao: "Para cada mensagem, pensa em 3 saídas diferentes ao mesmo tempo, dá nota a cada uma pelo curso de atendimento e envia a melhor (e melhora se nenhuma chegar a 9)." }
 };
+// CURSO DA DENIA: o padrão da melhor atendente humana, usado pela estrategista para dar nota a cada saída possível.
+const CURSO_DENIA = [
+  { modulo: "Entender de verdade", regras: ["Descobrir o que o cliente quer de fato (às vezes não é o que ele escreveu primeiro).", "Separar cada pedido quando vier mais de um.", "Reconhecer o serviço e a área certa sem erro."] },
+  { modulo: "Resolver", regras: ["Cada resposta faz o serviço andar: profissional acionado, dado que falta pedido ou caminho claro.", "Resolver sozinha o que pode; chamar a equipe só para o que só ela decide.", "Nunca dica caseira ou de saúde que não pediram; só segurança em risco real."] },
+  { modulo: "Emoção e confiança", regras: ["Acolher primeiro quando há irritação, medo ou urgência, em meia frase sincera.", "Nunca soar como deboche ('Claro!', emoji) diante de reclamação.", "Dar razão à cautela de quem desconfia e mostrar como conferir."] },
+  { modulo: "Honestidade", regras: ["Só prometer o que o sistema faz; dizer o que já está sendo feito e quando.", "Nada inventado: preço, prazo, garantia, cobertura, dado da empresa.", "Fora do expediente, dizer com honestidade quando vem o retorno."] },
+  { modulo: "Lei e proteção da empresa", regras: ["Usar o CDC com correção: sem negar direito, sem inventar obrigação.", "Não admitir culpa nem prometer reembolso/desconto antes da avaliação.", "Com má-fé: firme, educada, usando fatos e histórico, sempre com um caminho justo."] },
+  { modulo: "Comunicação", regras: ["Curta e natural como WhatsApp de uma atendente experiente; completa nas situações delicadas.", "No máximo a pergunta necessária; nunca repetir o que já foi respondido.", "Linguagem simples para quem tem dificuldade."] }
+];
+const INSTRUCOES_ESTRATEGISTA = `Você é a estrategista da DENIA (atendimento por WhatsApp de uma central de serviços para casa). Você recebe o contexto completo da conversa e 2 ou 3 RESPOSTAS CANDIDATAS que a DENIA pensou para a mesma mensagem do cliente. Dê uma nota de 0 a 10 a cada candidata, comparando com a melhor atendente humana e seguindo o CURSO abaixo; depois escolha a melhor. Se nenhuma chegar a 9, escreva em "melhorada" a resposta ideal (mesmo estilo de WhatsApp, sem inventar nada que não esteja no contexto e sem mudar as decisões da candidata escolhida); senão deixe "melhorada" vazio.
+CURSO:
+${CURSO_DENIA.map(m => `- ${m.modulo}: ${m.regras.join(" ")}`).join("\n")}
+Responda SOMENTE JSON: {"notas":[0,0,0],"escolhida":0,"motivo":"1 frase: por que essa é a melhor","melhorada":""}`;
+const ESTRATEGIAS = [
+  "",
+  "ESTRATÉGIA DESTA VERSÃO: resolva o máximo possível AGORA — se o serviço já está claro, acione o profissional ou a equipe nesta resposta e diga o próximo passo concreto.",
+  "ESTRATÉGIA DESTA VERSÃO: responda como a melhor atendente humana com 20 anos de experiência: primeiro a emoção e o risco do cliente, depois a solução mais segura para o cliente e para a empresa, sem perder o tom leve de WhatsApp."
+];
+// Nível Estrategista: pensa em 3 saídas ao mesmo tempo, dá nota a cada uma e fica com a melhor.
+async function deliberar(c, entrada, anexos = []) {
+  const cands = (await Promise.allSettled(ESTRATEGIAS.map(e => openaiJSON(c, INSTRUCOES_CLIENTE, e ? `${entrada}\n\n${e}` : entrada, anexos))))
+    .filter(x => x.status === "fulfilled").map(x => normalizarDecisaoCliente(x.value)).filter(x => x && x.resposta !== undefined);
+  if (!cands.length) throw new Error("Nenhuma saída possível foi gerada.");
+  if (cands.length === 1) return cands[0];
+  try {
+    const j = await openaiJSON(c, INSTRUCOES_ESTRATEGISTA, `${entrada}\n\nRESPOSTAS CANDIDATAS:\n${cands.map((d, i) => `[${i}] ${txt(d.resposta, 700)}\n    decisões: intenção ${d.intencao}, categoria ${d.categoria || d.fatos?.categoria || "-"}, aciona profissional ${d.quer && d.pronto ? "sim" : "não"}, equipe ${d.precisa_humano ? "sim" : "não"}`).join("\n")}`, [], 1500);
+    const i = Number.isInteger(j?.escolhida) && cands[j.escolhida] ? j.escolhida : 0;
+    const d = cands[i];
+    const notas = Array.isArray(j?.notas) ? j.notas.map(n => Math.max(0, Math.min(10, Number(n) || 0))) : [];
+    d.deliberacao = { candidatas: cands.length, notas, escolhida: i, motivo: txt(j?.motivo, 240) };
+    const melhor = txt(j?.melhorada, 900);
+    if (melhor && (notas[i] ?? 10) < 9) { d.resposta = melhor; d.deliberacao.melhorada = true; }
+    return d;
+  } catch (e) { console.warn("estrategista", e?.message); return cands[0]; }
+}
 async function nivelInteligencia(c) {
   if (c.nivelIA) return c.nivelIA;
   const v = Number((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='inteligencia'").first().catch(() => null))?.valor || 0);
-  c.nivelIA = NIVEIS_INTELIGENCIA[v] ? v : Math.min(4, Math.max(1, Number(c.env.INTELIGENCIA_NIVEL) || 1));
+  c.nivelIA = NIVEIS_INTELIGENCIA[v] ? v : Math.min(5, Math.max(1, Number(c.env.INTELIGENCIA_NIVEL) || 1));
   return c.nivelIA;
 }
 async function medirResposta(c, nivel, ms) {
@@ -2487,6 +2523,7 @@ async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400,
   const nivel = pensa ? NIVEIS_INTELIGENCIA[await nivelInteligencia(c)] : null;
   if (/^(gpt-5|o\d)/i.test(corpo.model)) corpo.reasoning = { effort: nivel ? nivel.esforco : interna && /^gpt-5(-mini|-nano)?$/i.test(corpo.model) ? "minimal" : "low" };
   if (nivel && nivel.esforco !== "low") corpo.max_output_tokens = Math.max(corpo.max_output_tokens || 0, nivel.esforco === "high" ? 6000 : 4000); // o raciocínio também gasta tokens
+  else if (pensa) corpo.max_output_tokens = Math.max(corpo.max_output_tokens || 0, 3000); // nível ágil: folga para o raciocínio não cortar o JSON no meio
   let tempo = nivel ? nivel.tempo : 18000;
   const chamar = async b => { gastar(c); const x = await fetch("https://api.openai.com/v1/responses", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.OPENAI_API_KEY}` }, body: JSON.stringify(b), signal: AbortSignal.timeout(tempo) }); return { r: x, bruto: await x.text() }; };
   let r, bruto;
@@ -2520,7 +2557,12 @@ async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400,
   let saida = typeof d.output_text === "string" ? d.output_text : "";
   if (!saida) for (const item of d.output || []) for (const x of item.content || []) if (typeof x.text === "string") saida += x.text;
   const obj = lerJSON(saida);
-  if (!obj || typeof obj !== "object") throw new Error("OpenAI não devolveu JSON válido.");
+  if (!obj || typeof obj !== "object") {
+    // Resposta cortada pelo limite de tokens: tenta uma vez com o dobro, em vez de deixar o cliente sem resposta.
+    if (d.status === "incomplete" && !corpo.__dobrou) { corpo.max_output_tokens = Math.min(16000, (corpo.max_output_tokens || 1400) * 2); corpo.__dobrou = true; const b2 = { ...corpo }; delete b2.__dobrou;
+      const { r: r2, bruto: x2 } = await chamar(b2); if (r2.ok) { const d2 = JSON.parse(x2); let s2 = typeof d2.output_text === "string" ? d2.output_text : ""; if (!s2) for (const it of d2.output || []) for (const x of it.content || []) if (typeof x.text === "string") s2 += x.text; const o2 = lerJSON(s2); if (o2 && typeof o2 === "object") return o2; } }
+    throw new Error("OpenAI não devolveu JSON válido.");
+  }
   return obj;
 }
 async function transcreverAudio(c, buffer, mime) {
@@ -2822,7 +2864,7 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
   • NUNCA dê dica caseira, de saúde ou de "como se virar enquanto isso" que o cliente não pediu (banho de balde, esquentar água, compressa, remédio, repouso, gambiarra, "tente desligar e ligar"): soa como enrolação, não resolve e gera discussão. Única exceção: instrução de SEGURANÇA em risco real (desligar o disjuntor, fechar o registro, sair de perto do gás, não mexer na fiação).
   • No máximo UMA pergunta de diagnóstico simples, só quando muda o profissional ou o valor (ex.: chuveiro sem esquentar → elétrica; "é a resistência ou desarma o disjuntor?" só se ajudar). Assim que serviço e problema estão claros, marque quer_orcamento_ou_atendimento e pronto_para_profissional NA MESMA resposta e diga que já está acionando o profissional — não fique conversando.
   • Chuveiro sem esquentar, saindo água fria, queimado ou desarmando: categoria ELETRICA. Chuveiro vazando ou pingando: REFORMA (hidráulica).
-- ANTES DE ENVIAR, CONFIRA (no raciocinio, em poucas palavras): (1) o que o cliente quer DE FATO e se a resposta entrega isso; (2) se há mais de um pedido, cada um foi reconhecido; (3) risco de segurança, lei do consumidor ou prejuízo à empresa foi tratado do jeito certo; (4) a resposta faz o serviço andar (profissional acionado, dado que falta pedido, ou caminho claro); (5) nada inventado, nenhuma promessa vaga, nenhuma dica que não pediram, nenhuma pergunta já respondida; (6) categoria certa nos fatos; (7) soa como uma atendente experiente de verdade. Se algum item falhar, reescreva antes de responder.
+- ANTES DE ENVIAR, CONFIRA mentalmente (no raciocinio escreva só o essencial, no máximo 3 frases): (1) o que o cliente quer DE FATO e se a resposta entrega isso; (2) se há mais de um pedido, cada um foi reconhecido; (3) risco de segurança, lei do consumidor ou prejuízo à empresa foi tratado do jeito certo; (4) a resposta faz o serviço andar (profissional acionado, dado que falta pedido, ou caminho claro); (5) nada inventado, nenhuma promessa vaga, nenhuma dica que não pediram, nenhuma pergunta já respondida; (6) categoria certa nos fatos; (7) soa como uma atendente experiente de verdade. Se algum item falhar, reescreva antes de responder.
 - VÁRIOS PEDIDOS NA MESMA MENSAGEM: (1) mostre que entendeu TODOS, dizendo quem cuida de cada um em palavras simples ("o chuveiro é com o eletricista, a torneira com o encanador e o armário planejado com a marcenaria"); (2) comece pelo mais urgente (risco, água, energia, segurança) ou, sem urgência, pelo que já está mais claro; (3) preencha fatos e categoria SÓ desse primeiro — nunca misture serviços de áreas diferentes no mesmo pedido; (4) diga que os outros você abre em seguida, nesta mesma conversa; (5) no máximo 1 pergunta, a do primeiro pedido. Se o cliente mudar de ideia sobre a prioridade, acompanhe sem reclamar.
 - CLIENTE COBRANDO RESPOSTA OU NO VÁCUO: desculpa sincera em meia frase, sem justificar; entregue já o que dá para responder e o próximo passo com prazo real. Nunca responda uma cobrança com outro "vou verificar".
 - Nunca crie um problema novo para resolver o de agora: nada de prometer horário que depende do profissional, valor que você não tem ou algo que a equipe não aprovou.
@@ -3229,8 +3271,8 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   const empresaIA = await dadosEmpresa(c).catch(() => ({}));
   try {
     const entradaCliente = montarEntradaCliente({ agora: c.agora(), treinamento, licoes: licoesIA, empresa: textoEmpresa(empresaIA), correcoes: textoCorrecoes(await correcoesFundadora(c).catch(() => [])), caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), equipe: situacaoEquipe(c.env, c.agora()).texto, incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" });
-    const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, entradaCliente, anexos);
-    d = normalizarDecisaoCliente(bruto);
+    d = NIVEIS_INTELIGENCIA[nivelIA].deliberar ? await deliberar(c, entradaCliente, anexos) : normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entradaCliente, anexos));
+    if (d.deliberacao) await evento(c, caso?.casoId || null, "DENIA_DELIBEROU", `${d.deliberacao.candidatas} saídas, notas ${d.deliberacao.notas.join("/")}, escolheu ${d.deliberacao.escolhida + 1}${d.deliberacao.melhorada ? " e melhorou" : ""}: ${d.deliberacao.motivo}`).catch(() => { });
     if (await corrigirPromessaVaga(c, entradaCliente, d, { caso, consulta })) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "trocou uma promessa vaga por resposta concreta").catch(() => { });
     if (await cuidarDaCrise(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "cliente em crise: refez o tom da resposta").catch(() => { });
     if (await corrigirFoco(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "tirou dica que o cliente não pediu e voltou ao serviço").catch(() => { });
@@ -5770,11 +5812,11 @@ async function platformApi(request, env, caminho, metodo) {
     return json({ sucesso: true, amostra });
   }
   // Prova de atendimento ("teste de inteligência"): roda agora (POST) ou lê a última (GET).
-  // Medidor de inteligência: lê (GET) ou ajusta (POST {nivel: 1..4}). Vale na hora para todas as conversas.
+  // Medidor de inteligência: lê (GET) ou ajusta (POST {nivel: 1..5}). Vale na hora para todas as conversas.
   if (caminho === "/platform/intelligence") {
     if (metodo === "POST") {
       const n = Number(corpo?.nivel);
-      if (!NIVEIS_INTELIGENCIA[n]) return json({ sucesso: false, erro: "Nível inválido (1 a 4)." }, 400);
+      if (!NIVEIS_INTELIGENCIA[n]) return json({ sucesso: false, erro: "Nível inválido (1 a 5)." }, 400);
       await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('inteligencia',?)").bind(String(n)).run();
       c.nivelIA = n;
       await evento(c, null, "INTELIGENCIA", `Medidor de inteligência ajustado para ${n} (${NIVEIS_INTELIGENCIA[n].nome})${corpo?.por ? " por " + txt(corpo.por, 80) : ""}`);
@@ -5801,6 +5843,9 @@ async function platformApi(request, env, caminho, metodo) {
       const l = await licoesTreino(c); const tirada = l.splice(corpo.remover, 1)[0];
       await gravarMetaJSON(c, "licoes_treino", l);
       if (tirada) await evento(c, null, "TREINO", `Lição removida pela plataforma: ${txt(tirada.texto, 160)}`);
+    } else if (metodo === "POST" && corpo?.estudar_humanos) {
+      const iniciou = await emSegundoPlano(c, "humanos_rodando", async () => { const k = criarContexto(c.env); await garantirSchema(k); const r = await aprenderComAtendentes(k, { forcar: true, dias: 30 }); await gravarMetaJSON(k, "humanos_ultimo", { em: k.agora(), ...(r || {}) }); }, 20);
+      return json({ sucesso: true, iniciado: iniciou, estudando: true });
     } else if (metodo === "POST" && typeof corpo?.autotreino === "boolean") {
       await gravarMetaJSON(c, "autotreino", { ligado: corpo.autotreino });
     } else if (metodo === "POST") {
@@ -5810,7 +5855,8 @@ async function platformApi(request, env, caminho, metodo) {
       return json({ sucesso: true, iniciado: iniciou, rodando: true });
     }
     return json({ sucesso: true, licoes: await licoesTreino(c), treinos: (await lerMetaJSON(c, "treinos_historico", [])).slice(-8), provas: (await lerMetaJSON(c, "provas_historico", [])).slice(-20),
-      autotreino: (await lerMetaJSON(c, "autotreino", { ligado: true }))?.ligado !== false, rodando: await estaRodando(c, "treino_rodando", 40) });
+      autotreino: (await lerMetaJSON(c, "autotreino", { ligado: true }))?.ligado !== false, rodando: await estaRodando(c, "treino_rodando", 40),
+      curso: CURSO_DENIA, humanos: { exemplos: Number((await c.db.prepare("SELECT COUNT(*) n FROM d30_exemplos").first().catch(() => null))?.n || 0), estudando: await estaRodando(c, "humanos_rodando", 20), ultimo: await lerMetaJSON(c, "humanos_ultimo", null) } });
   }
   if (caminho === "/platform/arena") {
     if (metodo === "POST") {
@@ -6648,9 +6694,10 @@ async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
   const caso = p.etapa === "SEM CASO" ? null : { casoId: 0, etapa: p.etapa, fatos: p.fatos || {}, resumo: "" };
   const hist = (p.hist || []).map(([quem, t]) => `${quem === "CLIENTE" ? "CLIENTE" : "DENIA"}: ${t}`).join("\n") || "(sem histórico)";
   const empresaD = await dadosEmpresa(c).catch(() => ({}));
-  const entrada = montarEntradaCliente({ agora, treinamento, empresa: textoEmpresa(empresaD), correcoes: textoCorrecoes(await correcoesFundadora(c).catch(() => [])), licoes: textoLicoes(licoes), caso, consulta: null, autorizados: new Set(valoresMonetarios((p.hist || []).map(h => h[1]).join(" "))), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: p.nome || "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto });
+  const parecidos = await exemplosParecidos(c, p.msg, p.fatos?.categoria || "").catch(() => []); // o que as atendentes humanas fizeram em casos parecidos
+  const entrada = montarEntradaCliente({ agora, treinamento, exemplos: formatarExemplos(parecidos), empresa: textoEmpresa(empresaD), correcoes: textoCorrecoes(await correcoesFundadora(c).catch(() => [])), licoes: textoLicoes(licoes), caso, consulta: null, autorizados: new Set(valoresMonetarios((p.hist || []).map(h => h[1]).join(" "))), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: p.nome || "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto });
   const t0 = Date.now();
-  const o = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entrada));
+  const o = NIVEIS_INTELIGENCIA[nivel]?.deliberar ? await deliberar(c, entrada) : normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entrada));
   await corrigirPromessaVaga(c, entrada, o, { caso });
   await cuidarDaCrise(c, entrada, o, p.msg);
   await corrigirFoco(c, entrada, o, p.msg);
@@ -6660,7 +6707,7 @@ async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
   if (!sit.aberta && (o.precisa_humano || RE_PROMETE_EQUIPE.test(norm(texto))) && !/\b(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|amanh[aã]|a partir das|expediente)\b/i.test(texto))
     texto = `${texto} Como a nossa equipe está fora do horário agora, o retorno deve vir ${sit.quando}.`;
   const categoria = o.fatos?.categoria ? definirCategoria({ ...(p.fatos || {}), ...o.fatos }, o.fatos.categoria, o.confianca) || "(equipe decide)" : "";
-  return { resposta: texto, raciocinio: o.raciocinio, intencao: o.intencao, precisa_humano: o.precisa_humano, motivo_humano: o.motivo_humano, categoria, autocorrigida: Boolean(o.autocorrigida), revisada: o.revisada || "", ms: Date.now() - t0 };
+  return { resposta: texto, deliberacao: o.deliberacao || null, raciocinio: o.raciocinio, intencao: o.intencao, precisa_humano: o.precisa_humano, motivo_humano: o.motivo_humano, categoria, autocorrigida: Boolean(o.autocorrigida), revisada: o.revisada || "", ms: Date.now() - t0 };
 }
 async function provaAtendimento(c, op = {}) {
   if (!c.env.OPENAI_API_KEY) return { erro: "Sem chave da OpenAI no motor." };
@@ -6921,7 +6968,7 @@ async function simularAtendimento(env, corpo) {
   let fatos = {}; try { fatos = JSON.parse(caso?.fatos || "{}"); } catch { fatos = {}; }
   return json({ sucesso: true, hora: dataHoraSP(c.agora()), equipe: situacaoEquipe(env, c.agora()).texto,
     saidas: c.registro.map(r => ({ canal: r.canal, para: r.para === TEL_TESTE_CLIENTE ? "cliente" : r.para === "equipe" ? "equipe" : (prestadorPorTelefone(r.para)?.nome || "profissional"), texto: txt(r.texto, 1500) })),
-    decisao: { raciocinio: txt(d.raciocinio, 600), intencao: d.intencao || "", categoria: d.fatos?.categoria ? definirCategoria({ ...fatos, ...d.fatos }, d.fatos.categoria, d.confianca) || "(equipe decide)" : (fatos.categoria || ""), precisa_humano: Boolean(d.precisa_humano), motivo_humano: txt(d.motivo_humano, 200), autocorrigida: Boolean(d.autocorrigida), revisada: d.revisada || "" },
+    decisao: { raciocinio: txt(d.raciocinio, 600), intencao: d.intencao || "", categoria: d.fatos?.categoria ? definirCategoria({ ...fatos, ...d.fatos }, d.fatos.categoria, d.confianca) || "(equipe decide)" : (fatos.categoria || ""), precisa_humano: Boolean(d.precisa_humano), motivo_humano: txt(d.motivo_humano, 200), autocorrigida: Boolean(d.autocorrigida), revisada: d.revisada || "", deliberacao: d.deliberacao || null },
     caso: caso ? { etapa: caso.etapa, servico: fatos.servico || "", categoria: fatos.categoria || "" } : null });
 }
 async function apiTeste(request, env) {

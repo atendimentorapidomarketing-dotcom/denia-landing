@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## 34.48.0 (plataforma 3.104.0)
+- Causa provável da queda das notas: no nível 1 a resposta da IA tinha limite de 1.400 tokens, e o raciocínio interno também gasta desse limite; com a checagem antes de enviar, respostas eram cortadas no meio e viravam "falhou". Agora o atendimento tem folga de 3.000 tokens, e uma resposta cortada é refeita uma vez com o dobro. O raciocínio escrito ficou limitado a 3 frases.
+- Nível 5 "Estrategista" no medidor: para cada mensagem ela pensa em 3 saídas ao mesmo tempo (a normal, uma que resolve o máximo agora e uma da atendente mais experiente), uma estrategista dá nota a cada uma pelo Curso da DENIA e envia a melhor; se nenhuma chegar a 9, envia a versão melhorada. Os bastidores da Área de teste mostram as notas e qual foi escolhida.
+- Curso da DENIA (6 módulos: entender, resolver, emoção e confiança, honestidade, lei e proteção da empresa, comunicação), visível no Laboratório → Treino.
+- Aprender com as atendentes humanas: a prova e a arena passam a usar os exemplos reais aprendidos com as atendentes (antes só o atendimento real usava). Novo botão no Laboratório → Treino para estudar na hora os atendimentos humanos dos últimos 30 dias.
+
 ## 34.47.0 (plataforma 3.103.0)
 - Mirando as competências mais fracas do mapa:
   - Organização (várias demandas): ela diz quem cuida de cada pedido em palavras simples, começa pelo mais urgente, abre só esse com a categoria certa e diz que os outros vêm em seguida na mesma conversa.
