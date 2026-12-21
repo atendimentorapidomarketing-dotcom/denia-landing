@@ -2745,7 +2745,7 @@ test("Prova de atendimento: situações difíceis passam pelo mesmo cérebro, co
   let avaliado = "";
   a.llmAvaliador = (e) => { avaliado += e; return { itens: [{ id: "reclamacao_sabado_noite", nota: 9, humana: 7, comentario: "honesta" }, { id: "robo", nota: 10, humana: 9, comentario: "ok" }], resumo: "Boa.", melhorar: ["x"] }; };
   const r = await (await api(a, "/platform/attendance-exam?esperar=1", { method: "POST" })).json();
-  assert.equal(r.prova.situacoes, 28, "prova difícil: 28 situações");
+  assert.equal(r.prova.situacoes, 29, "prova difícil: 29 situações");
   assert.ok(r.prova.competencias.length >= 10 && r.prova.competencias.every(x => x.situacoes > 0), "mapa de competências: cada competência tem situações");
   assert.match(r.prova.nivel_humano, /atendente/);
   assert.deepEqual(r.prova.turing, { humanas: 1, total: 2, media: 8 }, "teste cego de naturalidade");
@@ -2942,4 +2942,26 @@ test("Dados oficiais da empresa: a DENIA informa CNPJ e site ao cliente desconfi
   assert.doesNotMatch(a.ultimoPara(CLI) || "", /98\.765/);
   const g = await (await api(a, "/platform/company-data")).json();
   assert.equal(g.dados.nome, "Central Rápida"); assert.ok(g.campos.cnpj);
+});
+
+test("Foco no pedido: dica caseira que ninguém pediu (banho de balde) é trocada por resolver o serviço", async () => {
+  const a = await criarAmbiente();
+  let n = 0;
+  a.llmCliente = (e) => { n++; return /AUTOCORREÇÃO DE FOCO/.test(e)
+    ? decisao({ resposta: "Poxa, com o joelho assim a senhora não precisa subir em nada: o eletricista vai até aí. Já estou acionando ele para o Méier.", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, fatos: { servico: "conserto de chuveiro", problema: "chuveiro só sai água fria", bairro: "Méier" } })
+    : decisao({ resposta: "Poxa, cuide do joelho! Enquanto isso, a senhora pode tomar banho de balde com água morna." }); };
+  await a.cliente(CLI, "o chuveiro so ta saindo agua gelada e eu to com o joelho ruim moro no meier");
+  const r = a.para(CLI).map(m => m.texto || "").join(" ");
+  assert.ok(!/balde|água morna/i.test(r), r);
+  assert.equal(n, 2);
+  // Se insistir, as frases de conselho saem e o resto fica.
+  const b = await criarAmbiente();
+  b.llmCliente = () => decisao({ resposta: "Sinto muito pelo joelho. Tente tomar banho de balde com água morna. Em qual bairro a senhora mora?" });
+  await b.cliente(CLI, "chuveiro frio e joelho doendo");
+  assert.equal(b.ultimoPara(CLI), "Sinto muito pelo joelho. Em qual bairro a senhora mora?");
+  // Quando o cliente pede dica, pode dar.
+  const c = await criarAmbiente();
+  c.llmCliente = () => decisao({ resposta: "Dá para esquentar a água no fogão e usar um balde até o eletricista chegar." });
+  await c.cliente(CLI, "o que eu faço enquanto isso pra tomar banho?");
+  assert.match(c.ultimoPara(CLI), /balde/);
 });

@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## 34.45.0 (plataforma 3.101.0)
+- Foco no pedido: toda resposta tem que fazer o serviço andar. Detalhe pessoal (joelho, saúde, idade) é acolhido em meia frase e usado a favor do pedido ("o eletricista vai até você"), nunca para mudar de assunto. Assim que serviço e problema estão claros, ela já abre o pedido para o profissional na mesma resposta.
+- Proibido dar dica caseira ou de saúde que o cliente não pediu (banho de balde, água morna, compressa, repouso, gambiarra). Só instrução de segurança em risco real. Trava automática: se a resposta trouxer esse tipo de dica, ela refaz; se insistir, as frases de conselho são tiradas. Quando o cliente pede dica ("o que eu faço enquanto isso?"), pode dar.
+- Chuveiro sem a palavra "elétrico" agora é reconhecido: água fria, queimou, não esquenta → elétrica; vazando ou pingando → pequenas reformas (hidráulica).
+- Prova: nova situação "senhora com chuveiro frio e joelho ruim" (29 no total).
+
 ## 34.44.0 (plataforma 3.100.0)
 - Arena ao vivo: a conversa de cada cliente simulado aparece no Laboratório enquanto acontece (atualiza a cada 2,5 s), com "cliente digitando", "DENIA pensando", o que ela pensou, a categoria, se avisou a equipe e a nota da juíza no fim.
 - Dados oficiais da empresa (Laboratório → Empresa): nome, razão social, CNPJ, endereço, site, Instagram, perfil no Google, telefone oficial, como funciona o pagamento, região, garantia. A DENIA informa ao cliente quando ele pede; o CNPJ da empresa deixa de ser apagado pelo filtro de documento pessoal (outros CNPJs continuam bloqueados).
