@@ -12133,7 +12133,11 @@ Botão só com texto = resposta.` })),
       assistente.audio = audio;
       await carregarAjusteVoz();
       if (window.DeniaVoz) await window.DeniaVoz.prepararElemento(audio);
+      // Na reunião com a voz própria, a fala sai por aqui (e não pela chamada): o rosto acompanha este áudio.
+      const rostoR = aoVivo.video && reuniao.rosto;
+      if (rostoR) { audio.addEventListener("playing", () => { rostoR.simular(0.6); reuniao.legendaFim = false; reuniao.ritmoLegenda(); }); }
       await new Promise(fim => { audio.onended = audio.onerror = audio.onpause = fim; audio.play().catch(fim); });
+      if (rostoR) { rostoR.simular(0); reuniao.legendaFim = true; }
       URL.revokeObjectURL(url);
     } catch {
       // Sem a voz da OpenAI, usa a voz do próprio aparelho.
@@ -12994,22 +12998,50 @@ Botão só com texto = resposta.` })),
   function rostoDeniaVideo() {
     const caixa = h("div", { class: "rosto-denia rosto-video", role: "img", "aria-label": "DENIA" });
     const parada = h("img", { class: "rv-parada", src: "/assets/img/denia-parada.webp", alt: "" });
-    const fala = h("video", { class: "rv-fala", muted: true, loop: true, playsinline: true, preload: "auto" });
-    fala.muted = true; fala.setAttribute("muted", ""); fala.setAttribute("playsinline", "");
-    caixa.append(parada, fala);
-    fetch("/assets/video/denia-fala.mp4").then(r => r.ok ? r.blob() : Promise.reject()).then(b => { fala.src = URL.createObjectURL(b); }).catch(() => { fala.src = "/assets/video/denia-fala.mp4"; });
-    const r = { nivel: 0, alvoFixo: 0, analisador: null, dados: null, ativo: true, visto: false, falandoDesde: 0, caladaDesde: 0, mostrando: false, quadro: 0 };
+    // Dois vídeos iguais se revezam: enquanto um mostra um trecho, o outro já espera no próximo, e a troca é um
+    // cruzamento de 0,2 s. O arquivo tem o vídeo de 10 s indo e voltando (20,8 s), então cada trecho sorteado pode
+    // ser um movimento "para frente" ou "de trás para frente": a fala não fica repetindo o mesmo gesto.
+    const mk = () => { const v = h("video", { class: "rv-fala", muted: true, playsinline: true, preload: "auto" }); v.muted = true; v.setAttribute("muted", ""); v.setAttribute("playsinline", ""); return v; };
+    const vids = [mk(), mk()];
+    caixa.append(parada, ...vids);
+    fetch("/assets/video/denia-fala.mp4").then(r => r.ok ? r.blob() : Promise.reject()).then(b => { const u = URL.createObjectURL(b); vids.forEach(v => { v.src = u; }); })
+      .catch(() => vids.forEach(v => { v.src = "/assets/video/denia-fala.mp4"; }));
+    const DUR = 20.8, PRIMEIRO_FIM = 3.2;
+    const r = { nivel: 0, alvoFixo: 0, analisador: null, dados: null, ativo: true, visto: false, caladaDesde: 0, mostrando: false, quadro: 0,
+      atual: 0, fimTrecho: 0, ultimoIni: -10 };
+    const sortearInicio = () => {
+      // Evita repetir a região do trecho anterior e as pontas (onde o vídeo "vira").
+      let t, n = 0;
+      do { t = 0.4 + Math.random() * (DUR - 4.8); } while (Math.abs(t - r.ultimoIni) < 3 && ++n < 8);
+      r.ultimoIni = t; return t;
+    };
+    const preparar = (v, t) => { try { v.currentTime = t; } catch { /* carregando */ } v.playbackRate = 0.94 + Math.random() * 0.1; };
+    const trocar = () => {
+      const prox = vids[1 - r.atual], antes = vids[r.atual];
+      prox.play().catch(() => { });
+      prox.classList.add("ativo"); antes.classList.remove("ativo");
+      setTimeout(() => { if (!antes.classList.contains("ativo")) { antes.pause(); preparar(antes, sortearInicio()); } }, 260);
+      r.atual = 1 - r.atual;
+      r.fimTrecho = performance.now() + (2200 + Math.random() * 2600);
+    };
     const mostrar = sim => {
       if (sim === r.mostrando) return;
       r.mostrando = sim;
-      // Cada fala começa do início (mesma pose do quadro parado): a troca fica invisível.
-      if (sim) { try { fala.currentTime = 0; } catch { /* ainda carregando */ } fala.play().catch(() => { }); }
       caixa.classList.toggle("falando", sim);
-      if (!sim) setTimeout(() => { if (!r.mostrando) fala.pause(); }, 320);
+      if (sim) {
+        // A primeira frase sempre começa do quadro parado (mesma pose): a entrada fica invisível.
+        const v = vids[r.atual]; preparar(v, 0); v.playbackRate = 1;
+        v.play().catch(() => { }); v.classList.add("ativo");
+        preparar(vids[1 - r.atual], sortearInicio());
+        r.fimTrecho = performance.now() + PRIMEIRO_FIM * 1000;
+      } else {
+        vids.forEach(v => v.classList.remove("ativo"));
+        setTimeout(() => { if (!r.mostrando) vids.forEach(v => v.pause()); }, 320);
+      }
     };
     function passo() {
       if (!r.ativo) return;
-      if (caixa.isConnected) r.visto = true; else if (r.visto) { r.ativo = false; fala.pause(); return; }
+      if (caixa.isConnected) r.visto = true; else if (r.visto) { r.ativo = false; vids.forEach(v => v.pause()); return; }
       r.quadro = requestAnimationFrame(passo);
       let alvo = r.alvoFixo || 0;
       if (r.analisador) {
@@ -13022,6 +13054,10 @@ Botão só com texto = resposta.` })),
       // Entra rápido quando a voz começa; espera uma pausa de verdade (0,45 s) antes de fechar a boca.
       if (r.nivel > 0.05) { r.caladaDesde = 0; mostrar(true); }
       else if (r.mostrando) { if (!r.caladaDesde) r.caladaDesde = agora; else if (agora - r.caladaDesde > 450) mostrar(false); }
+      if (r.mostrando) {
+        const v = vids[r.atual];
+        if (agora > r.fimTrecho || v.currentTime > DUR - 0.5) trocar();
+      }
     }
     r.quadro = requestAnimationFrame(passo);
     return caixa.rosto = {
@@ -13035,13 +13071,13 @@ Botão só com texto = resposta.` })),
           r.analisador = an; r.dados = new Uint8Array(an.fftSize);
         } catch { /* sem análise de áudio */ }
       },
-      soltar() { r.analisador = null; mostrar(false); },
-      modo(m) { caixa.dataset.modo = m; if (m === "parada" || m === "ouvindo") mostrar(false); },
+      soltar() { r.analisador = null; r.alvoFixo = 0; mostrar(false); },
+      modo(m) { caixa.dataset.modo = m; if (m === "ouvindo") { r.alvoFixo = 0; mostrar(false); } },
       alegrar() { },
       falando() { return r.nivel > 0.04; },
       simular(nivel) { r.alvoFixo = nivel; },
       piscar() { },
-      parar() { r.ativo = false; cancelAnimationFrame(r.quadro); fala.pause(); }
+      parar() { r.ativo = false; cancelAnimationFrame(r.quadro); vids.forEach(v => v.pause()); }
     };
   }
   // Aparência na reunião: "realista" (vídeo da gêmea digital, padrão) ou "ilustrada" (o desenho animado).
@@ -13283,7 +13319,7 @@ Botão só com texto = resposta.` })),
       }
       else if (t === "output_audio_buffer.started") { this.rosto && this.rosto.modo("falando"); this.estado(""); this.legendaFim = false; this.ritmoLegenda(); }
       else if (t === "output_audio_buffer.stopped" || t === "output_audio_buffer.cleared") { this.rosto && this.rosto.modo("parada"); this.estado(""); this.legendaFim = true; }
-      else if (t === "response.output_audio_transcript.delta" || t === "response.audio_transcript.delta") { this.legendaTexto += ev.delta || ""; this.ritmoLegenda(); }
+      else if (t === "response.output_audio_transcript.delta" || t === "response.audio_transcript.delta" || (aoVivo.minhaVoz && (t === "response.output_text.delta" || t === "response.text.delta"))) { this.legendaTexto += ev.delta || ""; this.ritmoLegenda(); }
       else if (t === "response.created") { this.legendaTexto = ""; this.legendaVista = 0; }
       else if (t === "conversation.item.input_audio_transcription.completed" && /obrigad|valeu|perfeito|ótimo|otimo|incr[ií]vel|thank|gracias|merci|danke|grazie/i.test(ev.transcript || "")) this.rosto && this.rosto.alegrar();
     },

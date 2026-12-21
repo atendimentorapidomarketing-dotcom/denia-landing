@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.120.0 (motor 34.60.0)
+
+- DENIA realista com movimentos variados: o vídeo de 10 s vira 20,8 s (ida e volta) e, enquanto ela fala, a plataforma sorteia trechos de 2 a 5 s — para frente ou de trás para frente, em velocidades levemente diferentes — e cruza um no outro em 0,2 s. A primeira frase sempre começa da pose parada.
+- Reunião por vídeo agora aceita a **voz própria** (voz clonada na ElevenLabs, com consentimento): o rosto e a legenda acompanham essa voz.
+
 ## Plataforma 3.119.0 (motor 34.60.0)
 
 - Reunião por vídeo com a **DENIA realista** (a gêmea digital, em vídeo): parada, ela fica olhando para a câmera e respirando de leve; quando fala, entra o vídeo dela falando, com transição suave, e volta ao parado na pausa. A aparência ilustrada continua disponível no seletor "Aparência" abaixo da chamada.

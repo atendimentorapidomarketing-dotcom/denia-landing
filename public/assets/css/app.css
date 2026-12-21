@@ -1965,8 +1965,8 @@ body.modo-espera .avisos, body.modo-espera #avisos { z-index: 960; }
 .rosto-video { position: absolute; inset: 0; height: 100%; aspect-ratio: auto; filter: none; overflow: hidden; background: #e9eaec; }
 .rosto-video img, .rosto-video video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; }
 .rosto-video img { animation: respirar 4.6s ease-in-out infinite; transform-origin: 50% 70%; }
-.rosto-video video { opacity: 0; transition: opacity .22s ease; }
-.rosto-video.falando video { opacity: 1; }
+.rosto-video video { opacity: 0; transition: opacity .2s ease; }
+.rosto-video.falando video.ativo { opacity: 1; }
 @keyframes respirar { 50% { transform: scale(1.006) translateY(-1px); } }
 @media (prefers-reduced-motion: reduce) { .rosto-video img { animation: none; } }
 .reuniao-palco:not(.ligada) .rosto-video { opacity: 1; }
