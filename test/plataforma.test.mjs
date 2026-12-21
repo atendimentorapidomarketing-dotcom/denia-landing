@@ -743,7 +743,7 @@ test("Voz ao vivo — chave temporária com ferramentas, pesquisa na internet, e
   assert.match(sessao.instructions, /Clínica Sol/);
   assert.match(sessao.instructions, /IA do WhatsApp/);
   assert.doesNotMatch(sessao.instructions, /REUNIÃO POR VÍDEO/, "a voz comum não vira reunião");
-  // Reunião por vídeo: mesma sessão, com o modo reunião, a voz da OpenAI (o rosto mexe a boca com ela) e ainda IA.
+  // Reunião por vídeo: mesma sessão, com o modo reunião (sem voz própria configurada, fica a voz da OpenAI).
   const rv = await p.req("/api/orgs/1/assistente/ao-vivo", { metodo: "POST", quem: "admin", corpo: { video: true } });
   assert.equal(rv.dados.video, true);
   assert.equal(rv.dados.minha_voz, false);

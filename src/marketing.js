@@ -2109,11 +2109,11 @@ ${contexto.dados}`);
       ];
       // Com a voz da pessoa (ElevenLabs), a conversa ao vivo devolve texto e o painel fala com a voz clonada.
       const cfgVoz = await configVoz(env, k, orgId);
-      // Reunião por vídeo: o rosto da DENIA mexe a boca com o áudio da voz em tempo real (por isso sem voz clonada)
-      // e ela recebe, de tempos em tempos, uma imagem pequena da câmera de quem está na reunião.
+      // Reunião por vídeo: o rosto da DENIA acompanha a voz (a da chamada ou, com a voz própria, o áudio da ElevenLabs
+      // tocado pelo painel) e ela recebe, de tempos em tempos, uma imagem pequena da câmera de quem está na reunião.
       const pedido = await request.clone().json().catch(() => ({}));
       const video = Boolean(pedido?.video);
-      const minhaVoz = !video && cfgVoz.provedor === "elevenlabs" && cfgVoz.ao_vivo_com_minha_voz;
+      const minhaVoz = cfgVoz.provedor === "elevenlabs" && cfgVoz.ao_vivo_com_minha_voz;
       const REUNIAO = `\nREUNIÃO POR VÍDEO (até 30 minutos). Seu nome é DENIA, sempre escrito assim, em maiúsculas e sem acento.
 Postura: a assistente executiva mais inteligente que a pessoa já conheceu — como uma JARVIS de verdade: antecipa o que a pessoa vai precisar, conecta os dados da conta, dá a resposta certa primeiro e o porquê em seguida, propõe a próxima ação e, se a pessoa concordar, faz na hora com as ferramentas. Elegante, segura, calorosa, com um toque leve de bom humor quando cabe. Nunca enrola; cite números reais dos dados quando existirem. Pense antes de responder: se algo não estiver nos dados, use dados_do_painel ou pesquisar_web em vez de supor.
 Jeito de falar (como uma pessoa de verdade numa chamada): frases curtas, ritmo que varia, pequenas reações ("entendi", "hum, faz sentido") sem exagero; de vez em quando uma hesitação natural ("olha…", "deixa eu pensar…", "na verdade…") ou uma pequena autocorreção — no máximo uma por resposta, nunca forçada. Mostre emoção na voz: animada com boas notícias, mais calma e cuidadosa com problemas, um riso leve quando algo for engraçado. Deixe a pessoa falar e não monologue mais de 20 segundos sem dar espaço.
