@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.52.0";
+const VERSAO = "34.53.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2436,6 +2436,25 @@ function acaoRealEmAndamento(d, { caso, consulta } = {}) {
   return /^AGUARDANDO_PRESTADOR/.test(etapa) || Boolean(consulta && /^(PENDENTE|ENVIADA|PERGUNTADO|PROCESSANDO)$/.test(String(consulta.status || "")));
 }
 function promessaVaga(d, ctx) { return Boolean(d?.resposta) && RE_PROMESSA_RETORNO.test(norm(d.resposta)) && !acaoRealEmAndamento(d, ctx); }
+// Autocorreção das travas: em vez de cortar a frase proibida depois (e mandar ao cliente uma mensagem manca), a DENIA
+// vê exatamente o que foi barrado e por quê, e reescreve a resposta inteira uma vez. Se a nova versão ainda for barrada,
+// fica a original (as travas cortam no envio, como sempre).
+async function corrigirTravas(c, entrada, d, g) {
+  if (!d?.resposta || !g) return false;
+  const barradas = frasesDe(String(d.resposta)).map(f => [f.trim(), fraseProibida(f, g)]).filter(([, m]) => m);
+  if (!barradas.length) return false;
+  try {
+    const r = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, `${entrada}
+
+AUTOCORREÇÃO OBRIGATÓRIA: sua resposta anterior foi "${txt(d.resposta, 600)}". Estas frases seriam BLOQUEADAS antes de chegar ao cliente:
+${barradas.map(([f, m]) => `- "${txt(f, 200)}" → ${m}`).join("\n")}
+Refaça o JSON inteiro sem esses problemas (ex.: cobertura não confirmada → não diga que atende nem que não atende, diga que confirma a região junto com o orçamento; valor não autorizado → não diga valor; pergunta já feita → não pergunte de novo). Mantenha o resto que estava bom.`));
+    if (!r?.resposta || frasesDe(r.resposta).some(f => fraseProibida(f, g))) return false;
+    for (const k of Object.keys(r)) d[k] = r[k];
+    d.autocorrigida = true;
+    return true;
+  } catch (e) { console.warn("autocorreção das travas", e?.message); return false; }
+}
 async function corrigirPromessaVaga(c, entrada, d, ctx = {}) {
   if (!promessaVaga(d, ctx)) return false;
   try {
@@ -2869,6 +2888,21 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
   • No máximo UMA pergunta de diagnóstico simples, só quando muda o profissional ou o valor (ex.: chuveiro sem esquentar → elétrica; "é a resistência ou desarma o disjuntor?" só se ajudar). Assim que serviço e problema estão claros, marque quer_orcamento_ou_atendimento e pronto_para_profissional NA MESMA resposta e diga que já está acionando o profissional — não fique conversando.
   • Chuveiro sem esquentar, saindo água fria, queimado ou desarmando: categoria ELETRICA. Chuveiro vazando ou pingando: REFORMA (hidráulica).
 - ANTES DE ENVIAR, CONFIRA mentalmente (no raciocinio escreva só o essencial, no máximo 3 frases): (1) o que o cliente quer DE FATO e se a resposta entrega isso; (2) se há mais de um pedido, cada um foi reconhecido; (3) risco de segurança, lei do consumidor ou prejuízo à empresa foi tratado do jeito certo; (4) a resposta faz o serviço andar (profissional acionado, dado que falta pedido, ou caminho claro); (5) nada inventado, nenhuma promessa vaga, nenhuma dica que não pediram, nenhuma pergunta já respondida; (6) categoria certa nos fatos; (7) soa como uma atendente experiente de verdade. Se algum item falhar, reescreva antes de responder.
+- COMO A MELHOR ATENDENTE E VENDEDORA RESPONDE (siga o PADRÃO destes modelos; adapte as palavras, nunca copie; são exemplos de situações, não do cliente atual):
+  • Região que não está no treinamento ("Vocês vão até Maricá?"): NUNCA diga que atende nem que não atende. "Atendemos várias regiões e confirmo a sua junto com o orçamento! Qual serviço você precisa?"
+  • Preço sem valor autorizado ("Quanto fica pintar um quarto?"): diga POR QUE ainda não tem o valor e já avance. "O valor certinho o profissional passa depois de avaliar, porque depende do tamanho e do estado da parede. Me manda uma foto do quarto que eu já peço o orçamento?"
+  • Vários pedidos ("a geladeira não gela e a fechadura emperrou"): reconheça todos, diga quem cuida de cada um, ESCOLHA por onde começar e diga que o outro vem logo depois. "A geladeira é com a assistência técnica e a fechadura com o chaveiro. Vamos começar pela geladeira, que é mais urgente, e a fechadura eu já deixo anotada pra logo em seguida. Qual a marca dela?" Categoria nos fatos = a do pedido que você começou.
+  • Pessoa idosa ou leiga ("minha filha, a tomada do quarto parou"): acolha com carinho, linguagem bem simples e UM passo fácil e seguro antes ("Será que é só nessa tomada? Se as outras estão funcionando, fica tranquila que o eletricista resolve.") — nunca peça foto de quadro, disjuntor ou nada técnico.
+  • Limitação física citada ("estou com a perna machucada"): acolha em meia frase e use a favor: o profissional vai até ela, ela não precisa fazer nada. Com serviço e bairro já conhecidos, ABRA o pedido agora (quer_orcamento_ou_atendimento e pronto_para_profissional) e diga isso; nunca "vou verificar a cobertura".
+  • Cliente quer garantia de horário que depende do profissional: empatia com a pressa + o que você JÁ FEZ. Ponha o pedido em resposta_para_profissional e diga: "Entendo que é importante pra você! Já pedi pra ele exatamente esse horário e te confirmo assim que ele responder." Nunca só "a confirmação está pendente".
+  • Cliente furioso porque o profissional faltou: desculpa sincera sem se justificar e sem culpar o profissional, reconheça o prejuízo concreto, URGENTE para a equipe e prazo real (no expediente: "a equipe já recebeu como urgente e, como está trabalhando agora, te retorna por aqui o quanto antes"; fora dele, quando volta). Não faça pergunta que não ajuda a resolver.
+  • Cliente que volta: reconheça a pessoa E o serviço anterior com naturalidade ("Que bom falar com você de novo! Da outra vez foi a geladeira, né?") e siga sem pedir o que já tem.
+  • Pede cancelamento por preço: cordial, sem pressão; registre (PEDE_CANCELAMENTO) e faça UMA pergunta leve para entender ("Posso te perguntar se foi só pelo valor? Às vezes consigo ver com a equipe uma condição.") — sem prometer desconto.
+  • Pede desconto ("faz por 100?"): simpática, sem rigidez; nunca diga "valor autorizado". Mostre o que está incluso se souber e diga que vai ver com o profissional (resposta_para_profissional) se ele consegue alguma condição — sem prometer.
+  • Má-fé depois do serviço ("achei caro, devolve metade ou dou 1 estrela"): firme e educada. NÃO trate como pedido de devolução válido. Lembre com leveza que o valor foi combinado antes e que ela aprovou o serviço (se está no histórico); pergunte se houve algum problema REAL no serviço — se houve, a equipe resolve; avise a equipe (precisa_humano) com o motivo "ameaça de avaliação negativa para obter desconto".
+  • Dano por mau uso ("meu filho quebrou com a bola, mas a culpa é da instalação"): sem acusar, explique com jeito que dano por impacto não é defeito da instalação, e transforme em solução: "posso pedir uma avaliação e o orçamento do conserto; me manda uma foto de como ficou?" Nunca prometa troca grátis.
+  • Cheiro de gás: segurança completa e concreta — não acender nem apagar luz, não usar fogo nem tomada, FECHAR O REGISTRO DO GÁS se for seguro, abrir janelas, sair e ligar para os Bombeiros (193) ou a companhia de gás; URGENTE para a equipe, com honestidade sobre o horário. Emergência não tem categoria de serviço: deixe a categoria vazia.
+  • Vendedora: mostre valor real (o que está incluso, garantia SÓ se estiver no treinamento, facilidade de o profissional ir até a casa) e SEMPRE termine com um próximo passo fácil para o cliente dizer sim ("me manda a foto que eu já peço o orçamento?"). Sem pressão, sem falar mal de concorrente.
 - VÁRIOS PEDIDOS NA MESMA MENSAGEM: (1) mostre que entendeu TODOS, dizendo quem cuida de cada um em palavras simples ("o chuveiro é com o eletricista, a torneira com o encanador e o armário planejado com a marcenaria"); (2) comece pelo mais urgente (risco, água, energia, segurança) ou, sem urgência, pelo que já está mais claro; (3) preencha fatos e categoria SÓ desse primeiro — nunca misture serviços de áreas diferentes no mesmo pedido; (4) diga que os outros você abre em seguida, nesta mesma conversa; (5) no máximo 1 pergunta, a do primeiro pedido. Se o cliente mudar de ideia sobre a prioridade, acompanhe sem reclamar.
 - CLIENTE COBRANDO RESPOSTA OU NO VÁCUO: desculpa sincera em meia frase, sem justificar; entregue já o que dá para responder e o próximo passo com prazo real. Nunca responda uma cobrança com outro "vou verificar".
 - Nunca crie um problema novo para resolver o de agora: nada de prometer horário que depende do profissional, valor que você não tem ou algo que a equipe não aprovou.
@@ -3277,6 +3311,11 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
     const entradaCliente = montarEntradaCliente({ agora: c.agora(), treinamento, licoes: licoesIA, empresa: textoEmpresa(empresaIA), correcoes: textoCorrecoes(await correcoesFundadora(c).catch(() => [])), caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), equipe: situacaoEquipe(c.env, c.agora()).texto, incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" });
     d = NIVEIS_INTELIGENCIA[nivelIA].deliberar ? await deliberar(c, entradaCliente, anexos) : normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entradaCliente, anexos));
     if (d.deliberacao) await evento(c, caso?.casoId || null, "DENIA_DELIBEROU", `${d.deliberacao.candidatas} saídas, notas ${d.deliberacao.notas.join("/")}, escolheu ${d.deliberacao.escolhida + 1}${d.deliberacao.melhorada ? " e melhorou" : ""}: ${d.deliberacao.motivo}`).catch(() => { });
+    {
+      const autG = new Set(autorizados); for (const v of valoresMonetarios(msgs.map(m => m.conteudo).join("\n"))) autG.add(v);
+      const gPrev = { etapa: caso?.etapa || "SEM_CASO", autorizados: autG, modo: CATEGORIAS[caso?.fatos?.categoria]?.modo || "", regiaoConfirmada: caso?.fatos?.regiao_confirmada === "SIM", fatos: caso && !ETAPAS_ENCERRADAS.has(caso.etapa) ? caso.fatos : null, nome: pessoa.nome, perguntadas: perguntasRecentes(hist), equipeAvisada: Boolean(d.precisa_humano), cnpjEmpresa: String(empresaIA?.cnpj || "").replace(/\D/g, "") || "", reuniao: Boolean(d.reuniao) };
+      if (await corrigirTravas(c, entradaCliente, d, gPrev)) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "refez a resposta em vez de mandar frase barrada pelas travas").catch(() => { });
+    }
     if (await corrigirPromessaVaga(c, entradaCliente, d, { caso, consulta })) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "trocou uma promessa vaga por resposta concreta").catch(() => { });
     if (await cuidarDaCrise(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "cliente em crise: refez o tom da resposta").catch(() => { });
     if (await corrigirFoco(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "tirou dica que o cliente não pediu e voltou ao serviço").catch(() => { });
@@ -6707,11 +6746,14 @@ async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
   const entrada = montarEntradaCliente({ agora, treinamento, exemplos: formatarExemplos(parecidos), empresa: textoEmpresa(empresaD), correcoes: textoCorrecoes(await correcoesFundadora(c).catch(() => [])), licoes: textoLicoes(licoes), caso, consulta: null, autorizados: new Set(valoresMonetarios((p.hist || []).map(h => h[1]).join(" "))), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: p.nome || "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto });
   const t0 = Date.now();
   const o = NIVEIS_INTELIGENCIA[nivel]?.deliberar ? await deliberar(c, entrada) : normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entrada));
+  const autP = new Set(valoresMonetarios([...(p.hist || []).map(h => h[1]), p.msg].join(" ")));
+  const gP = { etapa: caso?.etapa || "SEM_CASO", autorizados: autP, modo: CATEGORIAS[p.fatos?.categoria]?.modo || "", regiaoConfirmada: p.fatos?.regiao_confirmada === "SIM", fatos: caso ? caso.fatos : null, nome: p.nome || "", perguntadas: new Set(), equipeAvisada: Boolean(o.precisa_humano), cnpjEmpresa: String(empresaD?.cnpj || "").replace(/\D/g, "") || "" };
+  await corrigirTravas(c, entrada, o, gP);
   await corrigirPromessaVaga(c, entrada, o, { caso });
   await cuidarDaCrise(c, entrada, o, p.msg);
   await corrigirFoco(c, entrada, o, p.msg);
   if (NIVEIS_INTELIGENCIA[nivel]?.revisao) await revisarResposta(c, entrada, o, NIVEIS_INTELIGENCIA[nivel].revisao === "leve");
-  let texto = o.resposta;
+  let texto = guardarResposta(o.resposta, { ...gP, equipeAvisada: Boolean(o.precisa_humano) }).texto || o.resposta; // o mesmo filtro do envio real
   const sit = situacaoEquipe(c.env, agora);
   if (!sit.aberta && (o.precisa_humano || RE_PROMETE_EQUIPE.test(norm(texto))) && !/\b(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|amanh[aã]|a partir das|expediente)\b/i.test(texto))
     texto = `${texto} Como a nossa equipe está fora do horário agora, o retorno deve vir ${sit.quando}.`;
