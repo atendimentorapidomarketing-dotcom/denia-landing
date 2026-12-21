@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## 34.43.0 (plataforma 3.99.0)
+- Lei do consumidor e proteção da empresa: a DENIA conhece garantia legal de serviço (30/90 dias, CDC art. 26), vício do serviço (art. 20), o que não é garantia (mau uso, dano de terceiro, prazo vencido, art. 14 §3º), orçamento prévio e validade de 10 dias (arts. 39 e 40), arrependimento em 7 dias (art. 49), cobrança sem constrangimento (art. 42) e LGPD. Nunca nega um direito nem inventa obrigação; não admite culpa nem promete reembolso antes da avaliação; com cliente de má-fé usa os fatos e o histórico, firme e educada; e sempre oferece um caminho de solução.
+- Prova: +3 situações (cliente de má-fé que ameaça 1 estrela, "o CDC obriga de graça" 8 meses depois, defeito por mau uso) — 28 no total — e duas competências novas no mapa: "Lei do consumidor e proteção da empresa" e "Naturalidade".
+- Teste cego de naturalidade: a avaliadora dá uma nota só ao jeito de escrever, como se não soubesse quem respondeu (10 = impossível distinguir de uma atendente experiente). O card da prova mostra em quantas respostas ela soou como uma pessoa. Dizer que é assistente virtual quando perguntada com sinceridade não tira ponto.
+- Arena: novo cliente de má-fé; a juíza também avalia lei, proteção da empresa e naturalidade.
+
 ## 34.42.0 (plataforma 3.98.0)
 - Cliente em crise (ameaça de processo, Procon, Reclame Aqui, xingamento, "nunca mais"): a DENIA nunca responde com "Claro!", "Perfeito!" ou emoji. Ela acolhe, pede desculpas sem admitir culpa jurídica, não discute a ameaça, avisa a equipe como URGENTE e já adianta a solução (qual serviço, o que está acontecendo, foto). Se a IA errar o tom, ela refaz; se errar de novo, sai uma resposta segura.
 - "Quero falar com um atendente" e "quero cancelar" deixam de ter texto fixo: a resposta é a da própria DENIA, pensada para a conversa (o texto fixo "Claro! Um atendente vai dar continuidade por aqui." soava como deboche numa reclamação).
