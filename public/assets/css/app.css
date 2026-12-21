@@ -1972,3 +1972,4 @@ body.modo-espera .avisos, body.modo-espera #avisos { z-index: 960; }
 .reuniao-palco:not(.ligada) .rosto-video { opacity: 1; }
 .reuniao-aparencia { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 16px; justify-content: center; }
 .reuniao-aparencia span { color: var(--texto-3); font-size: 14px; }
+.destaque-voz-video { border: 1px solid var(--borda-forte); border-radius: 12px; padding: 14px; background: var(--painel-forte); display: grid; gap: 6px; }

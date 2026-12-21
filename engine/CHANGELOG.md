@@ -1,5 +1,9 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.121.0 (motor 34.60.0)
+
+- DENIA por voz → Minha voz: botão **"Usar a voz do vídeo da DENIA"**. A voz do vídeo da gêmea digital já vem guardada na plataforma (dá para ouvir antes); com a confirmação de autorização, um toque cria a voz na ElevenLabs e a DENIA passa a falar com ela em tudo, inclusive na reunião por vídeo. Aparece assim que a conta da ElevenLabs estiver conectada.
+
 ## Plataforma 3.120.0 (motor 34.60.0)
 
 - DENIA realista com movimentos variados: o vídeo de 10 s vira 20,8 s (ida e volta) e, enquanto ela fala, a plataforma sorteia trechos de 2 a 5 s — para frente ou de trás para frente, em velocidades levemente diferentes — e cruza um no outro em 0,2 s. A primeira frase sempre começa da pose parada.
