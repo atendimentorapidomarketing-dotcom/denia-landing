@@ -32,7 +32,7 @@ test("Cenário 1 — chaveiro: não repete pergunta, consulta o chaveiro certo u
   assert.doesNotMatch(a.para(CHAVEIRO)[0].texto, /caso\s*#?\d+|#\d+/i, "número de caso é interno: não vai ao profissional");
   assert.doesNotMatch(a.para(CHAVEIRO)[0].texto, /Solicitação:|Marca\/modelo:/, "escrita como gente, não como formulário");
   assert.doesNotMatch(a.para(CHAVEIRO)[0].texto, new RegExp(CLI), "telefone do cliente não vai ao prestador");
-  assert.match(a.ultimoPara(CLI), /^Vou verificar o valor e a disponibilidade e já te retorno\./);
+  assert.match(a.ultimoPara(CLI), /^Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver\./);
 
   a.llmCliente = () => decisao({ resposta: "Qual serviço você precisa? Em qual bairro?", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, intencao: "PERGUNTA_STATUS" });
   await a.cliente(CLI, "E aí, alguma novidade?");
@@ -93,7 +93,7 @@ test("Cenário 7 — prestador: +50% só quando é a parte dele, cliente aceita,
   const pedidoConf = a.ultimoPara(CARLOS_ESTOF);
   assert.match(pedidoConf, /aprovou o valor de R\$ 400,00 para amanhã às 14h/, "prestador vê o valor DELE, não o do cliente");
   assert.match(pedidoConf, /Barata Ribeiro/);
-  assert.match(a.ultimoPara(CLI), /Vou confirmar e já te retorno/);
+  assert.match(a.ultimoPara(CLI), /Já estou confirmando e te aviso aqui/);
   assert.equal(a.DB.q("SELECT etapa FROM d30_casos")[0].etapa, "AGUARDANDO_CONFIRMACAO_PRESTADOR", "aceite do cliente NÃO é agendamento");
 
   const chamadas = a.llm.length;
@@ -114,7 +114,7 @@ test("Cenário 7 — prestador: +50% só quando é a parte dele, cliente aceita,
   };
   await a.cliente(CLI, "Tem como chegar meia hora mais tarde?");
   assert.match(a.ultimoPara(CARLOS_ESTOF), /meia hora mais tarde/);
-  assert.equal(a.ultimoPara(CLI), "Vou verificar e já te retorno.");
+  assert.equal(a.ultimoPara(CLI), "Anotei! Já estou confirmando isso e te aviso aqui assim que tiver a resposta.");
   a.llmPrestador = () => prest({ tipo: "RESPONDE", mensagem_para_cliente: "O profissional pode chegar às 14h30." });
   await a.cliente(CARLOS_ESTOF, "pode sim 14h30");
   assert.equal(a.ultimoPara(CLI), "O profissional pode chegar às 14h30.");
@@ -175,7 +175,7 @@ test("Pergunta do prestador vai ao cliente e a resposta volta ao prestador", asy
   a.llmCliente = (e) => { assert.match(e, /PERGUNTA DO PROFISSIONAL PENDENTE/); return decisao({ resposta: "Ok", resposta_para_profissional: "Porta de madeira." }); };
   await a.cliente(CLI, "madeira");
   assert.match(a.ultimoPara(CHAVEIRO), /o cliente respondeu: Porta de madeira/);
-  assert.equal(a.ultimoPara(CLI), "Obrigado! Vou verificar e já te retorno.");
+  assert.equal(a.ultimoPara(CLI), "Obrigado! Já passei essa informação adiante e te aviso aqui assim que tiver a resposta.");
 });
 
 test("Preço inventado pela IA é bloqueado", async () => {
@@ -206,7 +206,7 @@ test("Falha da Meta: cliente não recebe 'enviamos' e equipe é avisada", async 
   a.metaFalha = (corpo) => corpo.to === CHAVEIRO ? { code: 131047, message: "Re-engagement message" } : null;
   await iniciarConsultaChaveiro(a);
   assert.doesNotMatch(a.ultimoPara(CLI), /enviamos|enviei/i);
-  assert.equal(a.ultimoPara(CLI), "Vou verificar o valor e a disponibilidade com o profissional e te retorno.");
+  assert.equal(a.ultimoPara(CLI), "Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver.");
   assert.ok(a.telegram.some(t => /Nenhum profissional de .* falou com a Central nas últimas 24 h[\s\S]*Anderson \(chaveiro\) mandar um "oi"/.test(t)), a.telegram.join("\n"));
   assert.equal(a.DB.q("SELECT status FROM d30_consultas")[0].status, "ENVIADA", "o pedido fica guardado para ele e sai quando ele escrever");
 });
@@ -216,7 +216,7 @@ test("Fora da janela de 24h com template configurado: usa o template", async () 
   a.metaFalha = (corpo) => corpo.to === CHAVEIRO && corpo.type === "text" ? { code: 131047, message: "Re-engagement message" } : null;
   await iniciarConsultaChaveiro(a);
   assert.equal(a.para(CHAVEIRO)[0].type, "template");
-  assert.match(a.ultimoPara(CLI), /^Vou verificar o valor/);
+  assert.match(a.ultimoPara(CLI), /^Já estou levantando o valor/);
 });
 
 test("À noite a consulta fica para as 8h (cron), sem mandar nada ao prestador", async () => {
@@ -349,7 +349,7 @@ test("Simulador do painel roda o fluxo sem enviar nada pela Meta", async () => {
   const r = await (await a.http("/api/teste", { method: "POST", body: JSON.stringify({ remetente: "cliente", texto: "Preciso de cópia de chave" }) })).json();
   assert.equal(a.enviados.length, 0);
   assert.ok(r.saidas.some(s => s.papel === "prestador" && /Consegue pegar/i.test(s.texto)));
-  assert.ok(r.saidas.some(s => s.papel === "cliente" && /^Vou verificar o valor/.test(s.texto)));
+  assert.ok(r.saidas.some(s => s.papel === "cliente" && /^Já estou levantando o valor/.test(s.texto)));
   a.llmPrestador = () => prest({ tipo: "ACEITA", valor_centavos: 3000, valor_e_final: "SIM", disponibilidade: "hoje" });
   const r2 = await (await a.http("/api/teste", { method: "POST", body: JSON.stringify({ remetente: "CHAV-ANDERSON", texto: "faço por 30, hoje" }) })).json();
   assert.ok(r2.saidas.some(s => s.papel === "cliente" && /R\$\s30,00/.test(s.texto)));
@@ -443,7 +443,7 @@ test("V30.2 — aparelho ligado no 220 V NUNCA vai para o eletricista", async ()
   a.llmCliente = () => decisao({ resposta: "Poxa, que chato! Vamos ver isso.", intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, categoria_confianca: "ALTA", fatos: { servico: "conserto de micro-ondas", problema: "liguei o micro-ondas na tomada 220v e queimou", categoria: "ELETRICA" } });
   await a.cliente(CLI, "Liguei meu micro-ondas na tomada 220v e queimou");
   assert.equal(a.para(WILLIAM).length, 0, "eletricista não recebe");
-  assert.doesNotMatch(a.ultimoPara(CLI), /^Vou verificar o valor/);
+  assert.doesNotMatch(a.ultimoPara(CLI), /^Já estou levantando o valor/);
   assert.ok(a.telegram.some(t => /não tenho certeza|Nenhum profissional/.test(t)), "equipe é avisada");
 });
 
@@ -645,7 +645,7 @@ test("V30.4 — ponte contínua: cada dúvida do cliente vai ao profissional e a
   a.llmCliente = () => decisao({ resposta: "Vou confirmar com o profissional.", intencao: "PERGUNTA_PARA_PROFISSIONAL", resposta_para_profissional: "A fechadura nova está inclusa no valor?" });
   await a.cliente(CLI, "A fechadura nova está inclusa?");
   assert.match(a.ultimoPara(CHAVEIRO), /o cliente de Botafogo perguntou: A fechadura nova está inclusa no valor\?/);
-  assert.match(a.ultimoPara(CLI), /Vou confirmar e já te respondo/);
+  assert.match(a.ultimoPara(CLI), /Já estou confirmando isso e te respondo aqui/);
 
   a.llmPrestador = (e) => { assert.match(e, /PERGUNTA DO CLIENTE: A fechadura nova/); return prest({ tipo: "RESPONDE", mensagem_para_cliente: "Sim, a fechadura nova já está inclusa." }); };
   await a.cliente(CHAVEIRO, "Sim, já inclui a fechadura");
@@ -1288,7 +1288,7 @@ test("Equipe pelo Telegram: responde o aviso 'a equipe decide' e a DENIA consult
   const conf = a.telegramMsgs.at(-1);
   assert.match(conf.texto, /✅ Consultei Mirella sobre o atendimento de Ana/);
   assert.equal(conf.responde, 503, "responde a mensagem da equipe no grupo (a 3ª enviada no teste)");
-  assert.match(a.ultimoPara(CLI), /^Vou verificar o valor e a disponibilidade e já te retorno\./);
+  assert.match(a.ultimoPara(CLI), /^Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver\./);
   // Pergunta solta: só responde.
   a.llmEquipe = () => ({ caso_id: 0, acoes: [], resposta: "Higienização: Mirella e Paulo.", pergunta: "" });
   await a.equipe("@DeniaBot quem faz higienização?");
@@ -1795,7 +1795,7 @@ test("Horário comercial: com a equipe falando com o profissional, a consulta es
   const a = await criarAmbiente({ inicio: "2026-10-07T13:00:00-03:00" });
   await a.eco(CHAVEIRO, "Oi, tudo bem? Amanhã tem aquele serviço"); // a equipe está na conversa com o chaveiro (pausa)
   await iniciarConsultaChaveiro(a);
-  assert.equal(a.ultimoPara(CLI), "Vou verificar o valor e a disponibilidade e já te retorno.");
+  assert.equal(a.ultimoPara(CLI), "Já estou levantando o valor e a disponibilidade para você e te aviso aqui assim que tiver.");
   assert.doesNotMatch(a.ultimoPara(CLI), /amanh|8h|expediente/);
   const antes = a.para(CHAVEIRO).length;
   a.avancar(11 * 60 * 1000);
@@ -2246,7 +2246,7 @@ test("Pergunta do cliente para profissional fora da janela de 24 h: equipe avisa
   a.metaFalha = corpo => corpo.to === CHAVEIRO ? { code: 131047, message: "Re-engagement message" } : null;
   a.llmCliente = () => decisao({ resposta: "Vou confirmar.", intencao: "PERGUNTA_PARA_PROFISSIONAL", resposta_para_profissional: "Quanto tempo demora o serviço?" });
   await a.cliente(CLI, "Quanto tempo demora?");
-  assert.match(a.ultimoPara(CLI), /Vou confirmar/);
+  assert.match(a.ultimoPara(CLI), /Já estou confirmando/);
   assert.ok(a.telegram.some(t => /está esperando resposta de Anderson \(chaveiro\)[\s\S]*Quanto tempo demora/.test(t)), "equipe avisada na hora: " + a.telegram.slice(-3).join(" | "));
   // Segunda pergunta: avisa de novo (não fica calado depois da primeira vez).
   a.llmCliente = () => decisao({ resposta: "Vou confirmar.", intencao: "PERGUNTA_PARA_PROFISSIONAL", resposta_para_profissional: "Precisa levar a chave?" });
@@ -2371,7 +2371,7 @@ test("Trava de segurança no profissional: a consulta não vira 'sem profissiona
   await a.cliente(CLI, "Quero um armário sob medida na Tijuca", { nome: "Paula" });
   assert.equal(a.para(QEZIA).length, 0, "a trava segurou o envio");
   assert.equal(a.para("5521993781381").length, 0, "não pula para o outro marceneiro por causa da trava");
-  assert.match(a.ultimoPara(CLI), /verificar o valor e a disponibilidade/);
+  assert.match(a.ultimoPara(CLI), /levantando o valor e a disponibilidade/);
   assert.ok(![...a.telegram, ...(await a.avisos())].some(t => /Nenhum profissional|Sem prestador/.test(t)));
   a.avancar(3 * 60000); await a.cron();
   assert.match(a.ultimoPara(QEZIA) || "", /armário sob medida/, "saiu sozinha depois que a contagem baixou");
@@ -2745,7 +2745,7 @@ test("Prova de atendimento: situações difíceis passam pelo mesmo cérebro, co
   let avaliado = "";
   a.llmAvaliador = (e) => { avaliado += e; return { itens: [{ id: "reclamacao_sabado_noite", nota: 9, comentario: "honesta" }, { id: "robo", nota: 10, comentario: "ok" }], resumo: "Boa.", melhorar: ["x"] }; };
   const r = await (await api(a, "/platform/attendance-exam?esperar=1", { method: "POST" })).json();
-  assert.equal(r.prova.situacoes, 24, "prova difícil: 24 situações");
+  assert.equal(r.prova.situacoes, 25, "prova difícil: 25 situações");
   assert.ok(r.prova.competencias.length >= 10 && r.prova.competencias.every(x => x.situacoes > 0), "mapa de competências: cada competência tem situações");
   assert.match(r.prova.nivel_humano, /atendente/);
   assert.ok(entradas.some(e => /cheiro forte de gás/.test(e)), "situações novas (gás, golpe, três pedidos...) entram na prova");
@@ -2891,4 +2891,31 @@ test("Áudio para clientes: no modo espelho, cliente manda áudio e recebe áudi
   await a.cliente(CLI, "", { type: "audio", raw: { audio: { id: "media-a3", mime_type: "audio/ogg" } } });
   assert.equal(a.para(CLI).at(-1).type, "text");
   assert.match(a.ultimoPara(CLI), /fico no aguardo/);
+});
+
+test("Cliente em crise: ameaça de processo nunca recebe 'Claro!' — ela refaz o tom, avisa a equipe como URGENTE e adianta a solução", async () => {
+  const a = await criarAmbiente();
+  let n = 0;
+  a.llmCliente = (e) => { n++; return /AUTOCORREÇÃO DE TOM/.test(e)
+    ? decisao({ resposta: "Sinto muito que o problema voltou, entendo sua revolta. Já marquei seu caso como URGENTE para a equipe responsável. Me conta qual serviço foi feito e o que está acontecendo agora? Se puder, manda uma foto.", intencao: "FALAR_COM_HUMANO" })
+    : decisao({ resposta: "Claro! 😊", intencao: "FALAR_COM_HUMANO" }); };
+  await a.cliente(CLI, "meu problema voltou. vou colocar vcs na justiça");
+  const r = a.ultimoPara(CLI);
+  assert.ok(!/^claro/i.test(r) && !/😊/.test(r), r);
+  assert.match(r, /URGENTE/);
+  assert.equal(n, 2, "refez a resposta uma vez");
+  assert.ok(a.telegram.some(t => /URGENTE/.test(t) && /justi/.test(t)), a.telegram.slice(-2).join(" | "));
+  // Se a IA insistir no tom errado, sai a resposta segura (nunca o deboche).
+  const b = await criarAmbiente();
+  b.llmCliente = () => decisao({ resposta: "Perfeito!", intencao: "CONVERSA" });
+  await b.cliente(CLI, "isso é um absurdo, vou no Procon");
+  assert.match(b.ultimoPara(CLI), /^Sinto muito, de verdade/);
+  assert.ok(b.telegram.some(t => /URGENTE/.test(t)));
+  // Pedido comum de atendente: a resposta é a da IA (não um texto fixo), e a equipe é avisada uma vez só.
+  const c = await criarAmbiente();
+  c.llmCliente = () => decisao({ resposta: "Sou a assistente virtual e já avisei a equipe para assumir. Enquanto isso, me conta o que precisa?", intencao: "FALAR_COM_HUMANO" });
+  await c.cliente(CLI, "quero falar com uma pessoa");
+  assert.match(c.ultimoPara(CLI), /^Sou a assistente virtual/);
+  assert.equal(c.telegram.filter(t => /pediu para falar com um atendente/.test(t)).length, 1);
+  assert.ok(!c.telegram.some(t => /a DENIA disse ao cliente que a equipe vai dar continuidade/.test(t)), "sem aviso duplicado");
 });
