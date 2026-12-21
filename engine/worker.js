@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.56.0";
+const VERSAO = "34.57.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2521,6 +2521,18 @@ function portaAberta(d) {
   d.resposta = `${String(d.resposta).trim().replace(/\s*([😊🙂🙏💙]+)\s*$/u, "")} Qualquer coisa, é só me chamar! 😊`.replace(/([^.!?])\s+Qualquer/, "$1. Qualquer");
   return true;
 }
+// Rede de segurança do "não segura o pedido": cliente quer orçamento/atendimento, serviço e categoria claros, e a única
+// coisa que falta na resposta é foto/marca/modelo — isso não impede o profissional de ser chamado. Marca pronto e guarda
+// o pedido da foto para ir junto com o aviso de acionamento.
+function naoSegurarPedido(d) {
+  const f = d?.fatos || {};
+  if (!d || d.pronto || !d.quer || !(f.servico || f.problema) || !f.categoria || d.confianca === "BAIXA" || d.precisa_humano) return false;
+  const perguntas = frasesDe(String(d.resposta || "")).filter(x => /\?/.test(x));
+  if (!perguntas.length || !perguntas.every(x => /\b(foto|fotos|video|marca|modelo)\b/.test(norm(x)))) return false;
+  d.pronto = true; d.pronto_para_profissional = true;
+  d.pedirJunto = /\b(foto|fotos|video)\b/.test(norm(perguntas.join(" "))) ? "Se puder, me manda uma foto que eu já repasso pra ele." : "Se souber a marca e o modelo, me manda que eu já repasso pra ele.";
+  return true;
+}
 async function corrigirPromessaVaga(c, entrada, d, ctx = {}) {
   if (!promessaVaga(d, ctx)) return false;
   try {
@@ -2962,7 +2974,8 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
   • Pedido vago ("preciso de alguém pra porta"): UMA pergunta certeira e simpática sobre o que acontece ("Claro! O que está acontecendo com a porta?"), sem listar opções e sem pedir foto ainda.
   • Fora do expediente com algo que precisa da equipe (reclamação, garantia, urgência): diga com todas as letras que a equipe está fora do expediente agora e que uma pessoa da equipe te responde [quando volta, que está em EQUIPE], além do que você já fez (equipe avisada, fotos pedidas).
   • Agradecimento no fim: curto, caloroso e deixe a porta aberta ("Que bom que gostou! Qualquer coisa, é só me chamar."), sem oferecer outros serviços.
-  • Primeira pergunta de um pedido novo: o que DEFINE o serviço e o orçamento (foto, medida, marca/modelo, o que acontece) — o bairro só depois, quando for acionar o profissional. Ex.: instalação de armário → "Me manda uma foto do armário e da parede onde vai ficar? Assim o profissional já vê o que precisa."
+  • NUNCA SEGURE O PEDIDO: assim que você sabe O QUE fazer e EM QUAL item (ex.: "máquina de lavar não centrifuga", "instalar armário de banheiro"), marque quer_orcamento_ou_atendimento e pronto_para_profissional NA HORA — é isso que faz o sistema chamar o profissional. Foto, marca e modelo você pede JUNTO ("me manda uma foto que eu já repasso pra ele"), nunca como condição para chamar.
+  • Primeira pergunta de um pedido novo, quando ainda NÃO dá para saber o que fazer: o que define o serviço (o que acontece, foto, medida) — o bairro só depois, quando for acionar o profissional. Ex.: instalação de armário → "Me manda uma foto do armário e da parede onde vai ficar? Assim o profissional já vê o que precisa."
   • Pessoa idosa ou leiga ("minha filha, a luz do quarto apagou"): acolha com carinho, linguagem bem simples e UM passo fácil e seguro ANTES do profissional ("Pode ser só a lâmpada que queimou. Tem alguém aí que possa trocar com segurança, sem subir em nada? Se não resolver, eu chamo o eletricista pra você.") — nunca peça foto de quadro, disjuntor ou nada técnico.
   • Limitação física citada ("estou com a perna machucada"): acolha em meia frase e use a favor: o profissional vai até ela, ela não precisa fazer nada. Com serviço e bairro já conhecidos, ABRA o pedido agora (quer_orcamento_ou_atendimento e pronto_para_profissional) e diga com todas as letras: "Já estou chamando o eletricista pra ir até você em [bairro]; te aviso assim que ele responder." Nunca "levantando orçamento", nunca "verificar/confirmar a cobertura".
   • Cliente quer garantia de horário que depende do profissional: empatia com a pressa + a ação real. Ponha a pergunta em resposta_para_profissional (intenção PERGUNTA_PARA_PROFISSIONAL) e diga: "Entendo que é importante pra você! Estou perguntando agora pra ele se consegue amanhã às 8h, e só te confirmo quando ele responder." Nunca "deixei a preferência registrada" nem "a confirmação está pendente".
@@ -3392,6 +3405,7 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
     }
     if (await corrigirOrganizacao(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "organizou os vários pedidos (um por vez)").catch(() => { });
     portaAberta(d);
+    if (naoSegurarPedido(d)) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "não segurou o pedido esperando foto/marca: chamou o profissional e pediu junto").catch(() => { });
     { const sit = await corrigirSituacao(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" ")); if (sit) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "completou o essencial da situação: " + sit.join(", ")).catch(() => { }); }
     if (await corrigirPromessaVaga(c, entradaCliente, d, { caso, consulta })) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "trocou uma promessa vaga por resposta concreta").catch(() => { });
     if (await cuidarDaCrise(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "cliente em crise: refez o tom da resposta").catch(() => { });
@@ -3468,6 +3482,7 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   const acao = await decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote });
   let texto = acao.texto;
   // Profissional acionado: a frase de acolhimento que a DENIA escreveu ("Poxa, com o joelho assim...") vem antes do aviso.
+  if (acao.acionou && d.pedirJunto && !texto.includes(d.pedirJunto)) texto = `${texto} ${d.pedirJunto}`;
   if (acao.acionou) { const f = String(frasesDe(String(d.resposta || ""))[0] || "").trim(); if (f && f.length <= 160 && !/\?/.test(f) && /^(poxa|que pena|sinto|imagino|entendo|bom dia|boa tarde|boa noite|oi|ola|olá|claro, |fica tranquil)/i.test(f) && !/\b(cham|aciona|levant|verific|or[cç]amento|valor|pre[cç]o|hor[aá]rio)/i.test(f) && !fraseProibida(f, { autorizados: new Set(), etapa: "SEM_CASO" })) texto = `${f} ${texto}`; }
   if (!acao.fixa) {
     for (const v of valoresMonetarios([...msgs.map(m => m.conteudo), d.descricao_anexos || ""].join("\n"))) autorizados.add(v);
@@ -3711,6 +3726,8 @@ async function valorParaCliente(c, area, valorPrest) {
 const QUEM_ATENDE = { ELETRICA: "o eletricista", CHAVEIRO: "o chaveiro", ASSISTENCIA_TECNICA: "o técnico", REFORMA: "o profissional", MARCENARIA: "o marceneiro", ESTOFADOR: "o estofador", HIGIENIZACAO: "o profissional da higienização", PEQUENOS_REPAROS: "o profissional", ELETRODOMESTICO: "o técnico" };
 // Profissional acionado de verdade (consulta enviada/agendada): diz com todas as letras quem foi chamado.
 function textoAcionado(area, sufixo = " assim que ele responder com o valor e o horário") { return `Já chamei ${QUEM_ATENDE[area] || "o profissional"} para você e te aviso aqui${sufixo}.`; }
+// Pedido que ainda NÃO saiu (programado, trava de envio ou guardado até o profissional abrir a conversa): nada de "já chamei".
+function textoPedidoPronto(area, sufixo = " assim que ele responder com o valor e o horário") { return `Já deixei seu pedido pronto para ${QUEM_ATENDE[area] || "o profissional"} e te aviso aqui${sufixo}.`; }
 async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) {
   const area = escolhido?.area || caso.fatos.categoria;
   const nomeCli = pessoa.nome || caso.telefone;
@@ -3778,12 +3795,12 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     await atualizarConsulta(c, ins.id, { status: "AGENDADA_ENVIO" });
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
     await evento(c, caso.casoId, "CONSULTA_ADIADA_TRAVA", `${p.nome}: ${r.erro} — sai sozinha em alguns minutos`).catch(() => { });
-    return { texto: textoAcionado(area), fixa: true, acionou: true };
+    return { texto: textoPedidoPronto(area), fixa: true, acionou: true };
   }
   if (r.agendado) {
     await atualizarConsulta(c, ins.id, { status: "AGENDADA_ENVIO" });
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
-    return { texto: textoAcionado(area, quandoRetorna(c, r) || " assim que ele responder com o valor e o horário"), fixa: true, acionou: true };
+    return { texto: textoPedidoPronto(area, quandoRetorna(c, r) || " assim que ele responder com o valor e o horário"), fixa: true, acionou: true };
   }
   await atualizarConsulta(c, ins.id, { status: "FALHA" });
   const semTemplate = (foraDaJanela(r) || r.guardada) && !(await modeloMotor(c, "consulta"));
@@ -3801,7 +3818,7 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
     await evento(c, caso.casoId, "CONSULTA_GUARDADA", `${primeiro.prestador_nome}: sai quando ele escrever para a Central`).catch(() => { });
     await alertarEquipe(c, `Nenhum profissional de ${CATEGORIAS[area]?.rotulo || area} falou com a Central nas últimas 24 h, então o WhatsApp não deixa a DENIA mandar o pedido de ${nomeCli} (caso #${caso.casoId}): ${txt(caso.fatos.problema || caso.fatos.servico, 120)}${caso.fatos.bairro ? ", " + caso.fatos.bairro : ""}. Peça para ${primeiro.prestador_nome} mandar um "oi" para o número da Central — o pedido sai para ele na hora. Se em 1 h ninguém responder, eu aviso de novo.`, "janela-todos:" + caso.casoId, caso.casoId);
-    return { texto: textoAcionado(area), fixa: true, acionou: true };
+    return { texto: textoPedidoPronto(area), fixa: true, acionou: true };
   }
   await alertarEquipe(c, `Não consegui enviar a consulta do caso #${caso.casoId} para ${p.nome}: ${r.erro}`, "falha-consulta:" + ins.id, caso.casoId);
   return { texto: "Um momento, por favor.", fixa: true };
@@ -6530,7 +6547,16 @@ async function saude(c, { completo = false } = {}) {
     openai_configurado: Boolean(env.OPENAI_API_KEY), whatsapp_configurado: Boolean(env.WHATSAPP_TOKEN),
     verify_token_configurado: Boolean(env.WHATSAPP_VERIFY_TOKEN), assinatura_meta_verificada: Boolean(env.META_APP_SECRET),
     telegram_configurado: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
-    telegram_equipe: await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='telegram_equipe'").first().then(r => { try { return JSON.parse(r?.valor || "null"); } catch { return null; } }).catch(() => null), template_prestador_configurado: Boolean(await modeloMotor(c, "consulta").catch(() => "")), modelo_retomar_configurado: Boolean(await modeloMotor(c, "retomar").catch(() => "")),
+    telegram_equipe: await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='telegram_equipe'").first().then(r => { try { return JSON.parse(r?.valor || "null"); } catch { return null; } }).catch(() => null), template_prestador_configurado: Boolean(await modeloMotor(c, "consulta").catch(() => "")),
+    // Prova real de que a DENIA fala com os profissionais: pedidos de orçamento dos últimos 7 dias, por resultado.
+    pedidos_profissionais_7d: await (async () => {
+      const desde = c.agora() - 7 * 86400000;
+      const st = (await c.db.prepare("SELECT status, COUNT(*) n FROM d30_consultas WHERE criado_ms>=? GROUP BY status").bind(desde).all().catch(() => null))?.results || [];
+      const ev = (await c.db.prepare("SELECT tipo, COUNT(*) n FROM d30_eventos WHERE criado_ms>=? AND tipo IN ('CONSULTA_ENVIADA','CONSULTA_GUARDADA','PROFISSIONAL_FORA_DA_JANELA','RESPOSTA_PRESTADOR','PRESTADOR_RESPONDEU') GROUP BY tipo").bind(desde).all().catch(() => null))?.results || [];
+      const n = k => Number(st.find(x => x.status === k)?.n || 0), e = k => Number(ev.find(x => x.tipo === k)?.n || 0);
+      return { total: st.reduce((a, x) => a + Number(x.n || 0), 0), enviados: e("CONSULTA_ENVIADA"), guardados_sem_janela: e("CONSULTA_GUARDADA"), fora_da_janela: e("PROFISSIONAL_FORA_DA_JANELA"), falhas: n("FALHA"),
+        responderam: n("RESPONDIDA") + n("AGUARDANDO_CONFIRMACAO") + n("CONFIRMADA") + n("AGUARDANDO_COMPOSICAO"), sem_resposta: n("EXPIRADA"), recusaram: n("RECUSADA") };
+    })(), modelo_retomar_configurado: Boolean(await modeloMotor(c, "retomar").catch(() => "")),
     painel_protegido: Boolean(senhaPainel(env)), plataforma_cadastro_envio: Boolean(env.PLATAFORMA_API_URL), plataforma_cadastro_consulta: Boolean(env.CRM_CONSULTA_URL), janela_agrupamento_ms: janela(env), markup_percent: Number(env.MARKUP_PERCENT ?? 50)
   };
   try { await c.db.prepare("SELECT 1 AS ok").first(); r.d1 = { configurado: true, operacional: true }; }

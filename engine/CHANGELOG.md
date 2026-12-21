@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.57.0 (plataforma 3.113.0)
+
+Pedidos aos profissionais:
+- "Nunca segure o pedido": com serviço e item claros, a DENIA chama o profissional NA HORA; foto, marca e modelo são pedidos junto, nunca como condição. Rede de segurança no código: se ela só perguntou foto/marca/modelo com serviço e categoria claros, o profissional é chamado e o pedido da foto vai junto.
+- Texto honesto: "Já chamei o eletricista" só quando a mensagem saiu de verdade; quando o pedido ficou programado ou parado (profissional sem conversa aberta há 24 h e sem modelo aprovado), o cliente lê "Já deixei seu pedido pronto para o eletricista".
+- Conexão WhatsApp mostra os pedidos aos profissionais dos últimos 7 dias (enviados, responderam, parados, falharam) e avisa quando falta o modelo aprovado para falar com profissionais.
+
 ## 34.56.0 (plataforma 3.112.0)
 
 Quarta rodada a partir do diagnóstico (nível 1: 8,7 — meta de 8,5 alcançada):
