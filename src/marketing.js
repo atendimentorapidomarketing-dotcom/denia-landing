@@ -2123,7 +2123,7 @@ Quem está na chamada: você NÃO sabe quem é. Nunca chame a pessoa por um nome
 No fim, resuma em uma frase o que foi decidido e os próximos passos. Você é uma inteligência artificial: se perguntarem com sinceridade, confirme com naturalidade.`;
       const sessao = { type: "realtime", model: modelo, instructions: (video ? instructions.replace(NUCLEO_DENIA, REUNIAO.trim() + "\n\n" + NUCLEO_DENIA) : instructions) + (minhaVoz ? "\nSuas respostas serão lidas em voz alta: escreva como quem fala, frases curtas, sem listas nem símbolos." : ""), tools, tool_choice: "auto",
         ...(minhaVoz ? { output_modalities: ["text"] } : {}),
-        audio: { input: { transcription: { model: String(env.OPENAI_TRANSCRIPTION_MODEL || "gpt-4o-mini-transcribe"), language: idioma.slice(0, 2) }, turn_detection: { type: "semantic_vad", eagerness: "high" }, noise_reduction: { type: "near_field" } }, ...(minhaVoz ? {} : { output: { voice: cfgVoz.voz_openai } }) } };
+        audio: { input: { transcription: { model: String(env.OPENAI_TRANSCRIPTION_MODEL || "gpt-4o-mini-transcribe"), language: idioma.slice(0, 2) }, turn_detection: { type: "semantic_vad", eagerness: "high", interrupt_response: true }, noise_reduction: { type: "near_field" } }, ...(minhaVoz ? {} : { output: { voice: cfgVoz.voz_openai } }) } };
       const d = await openai(env, "realtime/client_secrets", { expires_after: { anchor: "created_at", seconds: 120 }, session: sessao }, { timeout: 20000 });
       const chaveTemp = d?.value || d?.client_secret?.value;
       if (!chaveTemp) return json({ erro: "A voz ao vivo não respondeu. Tente de novo." }, 502);

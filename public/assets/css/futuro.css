@@ -325,3 +325,10 @@ button.mapa-comp-linha:hover, button.mapa-comp-linha:focus-visible { background:
 .regua-legenda { display: flex; justify-content: space-between; gap: 12px; font-size: .78rem; opacity: .75; margin-top: 4px; }
 .regua-legenda span:last-child { text-align: right; }
 @media (max-width: 560px) { .regua-legenda { flex-direction: column; } .regua-legenda span:last-child { text-align: left; } }
+
+/* Voltar para a tela anterior (fica antes do título da página) */
+.voltar-tela { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; padding: 3px 10px 3px 6px; border-radius: 999px; border: 1px solid var(--borda, rgba(127,127,127,.3)); background: transparent; color: inherit; font: 500 .78rem/1.4 inherit; vertical-align: middle; cursor: pointer; opacity: .8; max-width: 180px; }
+.voltar-tela:hover, .voltar-tela:focus-visible { opacity: 1; background: rgba(127,127,127,.1); }
+.voltar-tela svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; flex: none; }
+.voltar-tela span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 560px) { .voltar-tela span { display: none; } .voltar-tela { padding: 4px 6px; margin-right: 6px; } }

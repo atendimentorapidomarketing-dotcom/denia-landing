@@ -1934,6 +1934,7 @@ body.fundo-travado-cheia .conteudo, .conteudo:has(.fin-tela-cheia) { animation: 
 .cerebro-holo-topo button { font: inherit; color: #fff; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.3); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
 .cerebro-mao { position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%; border: 2px solid #8fb1ff; box-shadow: 0 0 14px #5b7cff; pointer-events: none; transition: background .1s; }
 .cerebro-mao.pinca { background: rgba(143,177,255,.55); transform-origin: center; }
+.cerebro-mao.zoom { border-style: dashed; box-shadow: 0 0 0 6px rgba(143,177,255,.18), 0 0 18px rgba(143,177,255,.5); }
 .cerebro-camera { position: absolute; left: 12px; top: 12px; width: 150px; border-radius: 10px; transform: scaleX(-1); opacity: .8; border: 1px solid rgba(255,255,255,.2); pointer-events: none; }
 @media (max-width: 600px) { .cerebro-camera { width: 96px; } }
 .cerebro-camera { overflow: hidden; aspect-ratio: 4 / 3; }

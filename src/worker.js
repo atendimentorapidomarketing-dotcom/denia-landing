@@ -47,7 +47,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.114.0";
+const VERSAO = "3.115.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -882,7 +882,9 @@ async function kitZap(env, base) {
     ...kitBase(env), comIA, openai: openaiBruto, base: url,
     alertarEmail: async (orgId, assunto, texto) => { let ok = false; for (const para of await responsaveisDa(env, orgId)) if (await enviarEmail(env, para, assunto, texto)) ok = true; return ok; },
     enviarEmail: (para, assunto, texto, anexos) => enviarEmail(env, para, assunto, texto, anexos), emailConfigurado: () => emailConfigurado(env), emailValido,
-    responsaveis: orgId => responsaveisDa(env, orgId)
+    responsaveis: orgId => responsaveisDa(env, orgId),
+    // IA de atendimento completa (motor) da empresa: usada pelo "Testar" do WhatsApp no modo IA da DENIA.
+    motor: { conexao: orgId => conexaoDa(env, orgId), chamar: (con, metodo, caminho, corpo, params, op) => chamarEngine(con, metodo, caminho, corpo, params, op) }
   };
 }
 
