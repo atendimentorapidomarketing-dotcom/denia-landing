@@ -2095,8 +2095,15 @@
         } catch (er) { aviso(er.message, "erro"); b.disabled = false; b.textContent = "Fazer a prova agora"; }
       }, "btn-primario btn-pequeno");
       if (rodando) fazer.disabled = true;
-      const ver = pv ? botao("Ver cada situação", () => modal({ titulo: "Prova de atendimento — situação por situação", conteudo: h("ul", { class: "lista-saude" }, (pv.itens || []).map(x => h("li", {}, h("span", {},
-        h("strong", { text: `${x.nota}/10 · ${x.titulo}`, style: `color:${corN(x.nota)}` }), h("span", { class: "sub", text: "Cliente: " + x.cliente }), h("span", { class: "sub", text: "DENIA: " + x.resposta }),
+      const reguaInteligencia = pc => {
+        const enche = h("div", { class: "regua-enche" }); enche.style.width = pc + "%";
+        return h("div", { class: "regua-ia", title: "Régua linear de 0 a 100%" },
+          h("div", { class: "regua-topo" }, h("strong", { text: `Inteligência: ${String(pc).replace(".", ",")}%` }), h("span", { class: "sub", text: "50% = acima de qualquer atendente humana (nota 9,5)" })),
+          h("div", { class: "regua-barra" }, enche, h("div", { class: "regua-marca" }), h("div", { class: "regua-academico" })),
+          h("div", { class: "regua-legenda" }, h("span", { text: "0–50%: comparada a atendentes humanas" }), h("span", { text: "50–100% (até doutorado): precisa de prova acadêmica própria — esta prova de atendimento não mede" })));
+      };
+      const ver = pv ? botao("Ver cada situação", () => modal({ titulo: "Prova de atendimento — situação por situação", conteudo: h("ul", { class: "lista-saude" }, [...(pv.itens || [])].sort((a, b) => (a.nota ?? 99) - (b.nota ?? 99)).map(x => h("li", {}, h("span", {},
+        h("strong", { text: `${x.nota == null ? "sem nota" : x.nota + "/10"} · ${x.titulo}${x.divergencia >= 2 ? " (as duas avaliações divergiram)" : ""}`, style: `color:${corN(x.nota ?? 0)}` }), h("span", { class: "sub", text: "Cliente: " + x.cliente }), h("span", { class: "sub", text: "DENIA: " + x.resposta }),
         x.raciocinio ? h("span", { class: "sub", text: "O que ela pensou: " + x.raciocinio }) : null, x.comentario ? h("span", { class: "sub", text: "Avaliadora: " + x.comentario }) : null)))), confirmar: "Fechar", soInformar: true }), "btn-secundario btn-pequeno") : null;
       caixa.replaceChildren(h("section", { class: "cartao vidro" },
         h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Prova de atendimento (teste de inteligência)" }), h("div", { class: "acoes" }, ver, fazer)),
@@ -2108,6 +2115,8 @@
             pv.nivel_humano ? h("p", { class: "selo", style: "display:inline-block;margin:0 0 8px", text: "Hoje: " + pv.nivel_humano + (pv.licoes ? ` · ${pv.licoes} lições do treino` : "") }) : null,
             pv.turing ? h("p", { class: "sub", style: "margin:0 0 6px", title: "Teste cego: a avaliadora julga só o jeito de escrever, como se não soubesse quem respondeu", text: `Teste cego de naturalidade: soou como uma pessoa em ${pv.turing.humanas} de ${pv.turing.total} respostas (média ${pv.turing.media}/10).` }) : null,
             (pv.falhas || pv.caiu_rapido) ? h("p", { class: "sub", style: "margin:0 0 6px", text: `Atenção: ${pv.falhas ? pv.falhas + " situação(ões) não responderam" : ""}${pv.falhas && pv.caiu_rapido ? " e " : ""}${pv.caiu_rapido ? pv.caiu_rapido + " resposta(s) demoraram e saíram no modo rápido" : ""} — essa nota pode estar abaixo da real. Rode a prova de novo.` }) : null,
+            pv.margem != null ? h("p", { class: "sub", style: "margin:0 0 6px", text: `Cada situação foi avaliada ${pv.avaliacoes_por_situacao || 2} vezes; margem da nota: ±${pv.margem}${pv.sem_nota ? ` · ${pv.sem_nota} sem nota (fora da média)` : ""}.` }) : null,
+            pv.porcentagem != null ? reguaInteligencia(pv.porcentagem) : null,
             pv.resumo ? h("p", { class: "sub", style: "margin:0 0 6px", text: pv.resumo }) : null,
             (pv.melhorar || []).length ? h("ul", { class: "lista-saude" }, pv.melhorar.map(t => h("li", { text: "Melhorar: " + t }))) : null,
             h("p", { class: "sub", style: "margin:6px 0 0", text: `${p0.empresa || ""} · ${new Date(pv.em).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` })))

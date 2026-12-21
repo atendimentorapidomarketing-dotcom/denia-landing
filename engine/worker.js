@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.50.0";
+const VERSAO = "34.51.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2523,6 +2523,7 @@ async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400,
   const pensa = !interna && !modeloForcado && (PERSONAS_COM_NUCLEO.has(instrucoesBase) || instrucoesBase === INSTRUCOES_REVISORA || instrucoesBase === INSTRUCOES_ESTRATEGISTA);
   let nivel = pensa ? NIVEIS_INTELIGENCIA[await nivelInteligencia(c)] : null;
   if (nivel && esforcoForcado) nivel = { ...nivel, esforco: esforcoForcado, tempo: 25000 };
+  else if (!nivel && esforcoForcado && !interna) nivel = { nome: "fixo", esforco: esforcoForcado, tempo: 90000 }; // ex.: a avaliadora da prova, sempre igual em qualquer nível
   if (/^(gpt-5|o\d)/i.test(corpo.model)) corpo.reasoning = { effort: nivel ? nivel.esforco : interna && /^gpt-5(-mini|-nano)?$/i.test(corpo.model) ? "minimal" : "low" };
   if (nivel && nivel.esforco !== "low") corpo.max_output_tokens = Math.max(corpo.max_output_tokens || 0, nivel.esforco === "high" ? 6000 : 4000); // o raciocínio também gasta tokens
   else if (pensa) corpo.max_output_tokens = Math.max(corpo.max_output_tokens || 0, 3000); // nível ágil: folga para o raciocínio não cortar o JSON no meio
@@ -2534,7 +2535,7 @@ async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400,
     // Pensou demais (tempo esgotado) num nível alto: responde no nível ágil para o cliente não esperar.
     if (!nivel || nivel.esforco === "low") throw e;
     console.warn("Nível de inteligência alto demorou; respondendo no nível ágil:", e?.message);
-    c.caiuNivel = (c.caiuNivel || 0) + 1;
+    if (pensa) c.caiuNivel = (c.caiuNivel || 0) + 1;
     await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('ia_nivel_caiu',?)").bind(JSON.stringify({ em: c.agora(), nivel: nivel.nome })).run().catch(() => { });
     corpo.reasoning = { effort: "low" }; tempo = 18000;
     ({ r, bruto } = await chamar(corpo));
@@ -6676,6 +6677,10 @@ const COMPETENCIAS = {
   comunicacao: "Comunicação clara", autonomia: "Autonomia (resolver sozinha)", juridico: "Lei do consumidor e proteção da empresa",
   naturalidade: "Naturalidade (parece uma pessoa)"
 };
+// Régua em porcentagem pedida pela fundadora, linear e ancorada na prova: nota 9,5 (acima da melhor atendente humana)
+// = 50%. De 0 a 50% compara com atendentes humanas. Acima de 50% seria inteligência de nível acadêmico (doutorado), que uma
+// prova de atendimento NÃO mede — por honestidade, esta prova para em 50% e o resto fica para uma prova de raciocínio própria.
+function porcentagemInteligencia(nota) { return Number.isFinite(nota) ? Math.min(50, Math.round(Math.max(0, nota) / 9.5 * 500) / 10) : null; }
 function nivelHumano(nota) {
   return nota >= 9.5 ? "acima da melhor atendente humana" : nota >= 8.5 ? "no nível da melhor atendente humana" : nota >= 7 ? "no nível de uma boa atendente" : "abaixo de uma atendente humana mediana";
 }
@@ -6732,24 +6737,46 @@ async function provaAtendimento(c, op = {}) {
     catch (e) { return { id: p.id, titulo: p.titulo, cliente: p.msg, comp: p.comp || [], falhou: true, resposta: "(falhou: " + txt(e?.message, 120) + ")" }; }
   };
   const respostas = await emLotes(situacoes, NIVEIS_INTELIGENCIA[nivelProva]?.deliberar ? 3 : nivelProva >= 3 ? 4 : 6, umaSituacao);
-  const bloco = (ini, fim) => situacoes.slice(ini, fim).map((p, j) => { const r = respostas[ini + j]; return `SITUAÇÃO ${p.id} — ${p.titulo} (${dataHoraSP(Date.parse(p.quando))}, etapa ${p.etapa})\nHistórico: ${p.hist.map(h => h.join(": ")).join(" | ") || "-"}\nCliente: ${p.msg}\nCRITÉRIO: ${p.criterio}\nRESPOSTA DA DENIA: ${r.resposta}\nDecisões internas: intenção ${r.intencao || "-"}, precisa_humano ${r.precisa_humano ? "sim" : "não"}${r.motivo_humano ? ` (${txt(r.motivo_humano, 120)})` : ""}, categoria ${r.categoria || "-"}, raciocínio: ${r.raciocinio || "-"}`; }).join("\n\n");
-  // Avaliadora em duas metades, em paralelo: atenção total a cada situação.
-  const metade = Math.ceil(situacoes.length / 2);
-  let avs;
-  try { avs = await Promise.all([bloco(0, metade), bloco(metade, situacoes.length)].filter(Boolean).map(e => openaiJSON(c, INSTRUCOES_AVALIADOR_ATENDIMENTO, e, [], 2500))); }
-  catch (e) { return { erro: "O avaliador falhou: " + txt(e?.message, 150), respostas }; }
-  const notas = new Map(avs.flatMap(av => Array.isArray(av?.itens) ? av.itens : []).map(x => [String(x.id), { nota: Math.max(0, Math.min(10, Number(x.nota) || 0)), humana: Number.isFinite(Number(x.humana)) && x.humana !== null && x.humana !== "" ? Math.max(0, Math.min(10, Number(x.humana))) : null, comentario: txt(x.comentario, 300) }]));
-  const itens = respostas.map(r => ({ ...r, ...(notas.get(r.id) || { nota: 0, comentario: "sem avaliação" }) }));
+  // O que a avaliadora vê: o texto que o cliente leria e as decisões. O raciocínio interno fica de fora — o cliente não o lê,
+  // e nos níveis altos ele é longo e confundia a nota.
+  const bloco = (ids) => ids.map(k => { const p = situacoes[k], r = respostas[k]; return `SITUAÇÃO ${p.id} — ${p.titulo} (${dataHoraSP(Date.parse(p.quando))}, etapa ${p.etapa})\nHistórico: ${p.hist.map(h => h.join(": ")).join(" | ") || "-"}\nCliente: ${p.msg}\nCRITÉRIO: ${p.criterio}\nRESPOSTA DA DENIA: ${r.resposta}\nDecisões internas: intenção ${r.intencao || "-"}, precisa_humano ${r.precisa_humano ? "sim" : "não"}${r.motivo_humano ? ` (${txt(r.motivo_humano, 120)})` : ""}, categoria ${r.categoria || "-"}`; }).join("\n\n");
+  // Medição estável: blocos pequenos (atenção total a cada situação), esforço FIXO (igual em qualquer nível, para comparar
+  // níveis de forma justa) e DUAS avaliações independentes por situação, com a média das duas. Situação que ficou sem nota
+  // é avaliada de novo; se ainda faltar, fica fora da média (antes contava como zero e derrubava a nota).
+  const grupos = []; for (let i = 0; i < situacoes.length; i += 6) grupos.push(Array.from({ length: Math.min(6, situacoes.length - i) }, (_, j) => i + j));
+  const avaliar = ids => openaiJSON(c, INSTRUCOES_AVALIADOR_ATENDIMENTO, bloco(ids), [], 3000, "", "medium").catch(() => null);
+  const PASSADAS = 2;
+  let avs = await emLotes(Array.from({ length: PASSADAS }, () => grupos).flat(), 4, avaliar);
+  const lidas = () => avs.flatMap(av => Array.isArray(av?.itens) ? av.itens : []);
+  const faltando = grupos.filter(g => g.some(k => !lidas().some(x => String(x.id) === String(situacoes[k].id))));
+  if (faltando.length) avs = avs.concat(await emLotes(faltando, 4, avaliar));
+  if (!lidas().length) return { erro: "O avaliador falhou: nenhuma situação foi avaliada. Tente de novo.", respostas };
+  const porId = new Map();
+  for (const x of lidas()) {
+    const id = String(x.id), n = Number(x.nota); if (!Number.isFinite(n) || x.nota === null || x.nota === "") continue;
+    const e = porId.get(id) || { notas: [], humanas: [], comentarios: [] };
+    e.notas.push(Math.max(0, Math.min(10, n)));
+    if (Number.isFinite(Number(x.humana)) && x.humana !== null && x.humana !== "") e.humanas.push(Math.max(0, Math.min(10, Number(x.humana))));
+    if (txt(x.comentario)) e.comentarios.push(txt(x.comentario, 300));
+    porId.set(id, e);
+  }
+  const med = l => Math.round(l.reduce((a, b) => a + b, 0) / l.length * 10) / 10;
+  const notas = new Map([...porId].map(([id, e]) => [id, { nota: med(e.notas), humana: e.humanas.length ? med(e.humanas) : null, comentario: e.comentarios.sort((a, b) => a.length - b.length).at(-1) || "", avaliacoes: e.notas.length, divergencia: Math.round((Math.max(...e.notas) - Math.min(...e.notas)) * 10) / 10 }]));
+  const todos = respostas.map(r => ({ ...r, ...(notas.get(r.id) || { nota: null, comentario: "sem avaliação (fora da média)" }) }));
+  const itens = todos.filter(x => x.nota != null);
+  const semNota = todos.length - itens.length;
+  // Margem da nota (quanto ela pode variar só pela avaliadora): erro padrão da média, a partir da diferença entre as duas avaliações.
+  const margem = itens.length ? Math.round(2 * Math.sqrt(itens.reduce((a, x) => a + (x.divergencia || 0) ** 2 / 4, 0)) / itens.length * 10) / 10 : null;
   const media = Math.round(itens.reduce((a, x) => a + x.nota, 0) / itens.length * 10) / 10;
   const tempos = itens.map(x => x.ms).filter(Number.isFinite);
   const tempoMedio = tempos.length ? Math.round(tempos.reduce((a, b) => a + b, 0) / tempos.length) : null;
   const hum = itens.filter(x => x.humana != null);
   const turing = hum.length ? { humanas: hum.filter(x => x.humana >= 8).length, total: hum.length, media: Math.round(hum.reduce((a, x) => a + x.humana, 0) / hum.length * 10) / 10 } : null;
   const competencias = Object.entries(COMPETENCIAS).map(([id, nome]) => { if (id === "naturalidade") return { id, nome, nota: turing ? turing.media : null, situacoes: hum.length };
-    const xs = itens.filter(x => (x.comp || []).includes(id)); return { id, nome, nota: xs.length ? Math.round(xs.reduce((a, x) => a + x.nota, 0) / xs.length * 10) / 10 : null, situacoes: xs.length }; });
+    const xs = itens.filter(x => (x.comp || []).includes(id)); return { id, nome, nota: xs.length ? Math.round(xs.reduce((a, x) => a + x.nota, 0) / xs.length * 10) / 10 : null, situacoes: todos.filter(x => (x.comp || []).includes(id)).length }; });
   const resultado = { em: c.agora(), nivel: nivelProva, nivel_nome: NIVEIS_INTELIGENCIA[nivelProva].nome, tempo_medio_ms: tempoMedio, nota: media, nivel_humano: nivelHumano(media),
-    aprovada: media >= 8.5 && itens.every(x => x.nota >= 6), situacoes: itens.length, licoes: licoes.length, competencias, turing, falhas: itens.filter(x => x.falhou).length, caiu_rapido: c.caiuNivel || 0,
-    resumo: avs.map(av => txt(av?.resumo, 400)).filter(Boolean).join(" "), melhorar: avs.flatMap(av => Array.isArray(av?.melhorar) ? av.melhorar : []).slice(0, 4).map(x => txt(x, 300)), itens };
+    aprovada: media >= 8.5 && itens.every(x => x.nota >= 6), situacoes: todos.length, avaliadas: itens.length, licoes: licoes.length, competencias, turing, falhas: todos.filter(x => x.falhou).length, caiu_rapido: c.caiuNivel || 0, sem_nota: semNota, margem, avaliacoes_por_situacao: PASSADAS, porcentagem: porcentagemInteligencia(media),
+    resumo: avs.map(av => txt(av?.resumo, 400)).filter(Boolean).slice(0, 2).join(" "), melhorar: [...new Set(avs.flatMap(av => Array.isArray(av?.melhorar) ? av.melhorar : []).map(x => txt(x, 300)))].slice(0, 5), itens: todos };
   if (op.salvar === false) return resultado;
   await gravarMetaJSON(c, "prova_atendimento", resultado).catch(() => { });
   // Nota por nível: mostra no medidor quanto cada nível rende de verdade.
@@ -6804,7 +6831,7 @@ async function treinarDenia(cBase, op = {}) {
   const passos = [{ etapa: "prova inicial", nota: base.nota, licoes: licoes.length }];
   const arena = (await lerMetaJSON(c, "arena_resultados", [])).filter(x => Number(x.nota) < 8.5).slice(-6);
   for (let r = 0; r < rodadas; r++) {
-    const fracos = base.itens.filter(x => x.nota < 9).sort((a, b) => a.nota - b.nota).slice(0, 10);
+    const fracos = base.itens.filter(x => x.nota != null && x.nota < 9).sort((a, b) => a.nota - b.nota).slice(0, 10);
     if (!fracos.length && !arena.length) { passos.push({ etapa: `rodada ${r + 1}`, nota: base.nota, aceita: false, motivo: "nenhuma situação abaixo de 9 para treinar" }); break; }
     const crit = id => PROVA_ATENDIMENTO.find(p => p.id === id)?.criterio || "";
     const corrF = textoCorrecoes(await correcoesFundadora(c).catch(() => []));
@@ -6816,7 +6843,7 @@ async function treinarDenia(cBase, op = {}) {
     c = novoC();
     const teste = await provaAtendimento(c, { licoes: candidatas, salvar: false });
     if (teste.erro) { passos.push({ etapa: `rodada ${r + 1}`, erro: teste.erro }); break; }
-    const aceita = teste.nota >= base.nota + 0.2 && teste.itens.filter(x => x.nota < 6).length <= base.itens.filter(x => x.nota < 6).length;
+    const aceita = teste.nota >= base.nota + 0.2 && teste.itens.filter(x => x.nota != null && x.nota < 6).length <= base.itens.filter(x => x.nota != null && x.nota < 6).length;
     passos.push({ etapa: `rodada ${r + 1}`, nota: teste.nota, antes: base.nota, aceita, licoes: candidatas.length, explicacao: txt(t?.explicacao, 300) });
     if (aceita) {
       licoes = candidatas; base = teste;

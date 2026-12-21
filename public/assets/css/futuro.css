@@ -314,3 +314,14 @@ body::before { transition: background 2s ease; }
 .lab-aprendeu { color: var(--verde, #22c55e); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; text-align: center; }
 button.mapa-comp-linha { width: 100%; background: none; border: 0; color: inherit; font: inherit; text-align: left; padding: 3px 4px; border-radius: 8px; cursor: pointer; }
 button.mapa-comp-linha:hover, button.mapa-comp-linha:focus-visible { background: rgba(var(--neon, 34, 211, 238), .08); }
+
+/* Régua de inteligência em porcentagem (prova de atendimento) */
+.regua-ia { margin: 4px 0 10px; }
+.regua-topo { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 6px; }
+.regua-barra { position: relative; height: 12px; border-radius: 999px; background: rgba(127,127,127,.18); overflow: hidden; }
+.regua-enche { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #3b82f6, #22d3ee); border-radius: 999px; transition: width .6s ease; }
+.regua-academico { position: absolute; inset: 0 0 0 50%; background: repeating-linear-gradient(45deg, rgba(127,127,127,.14) 0 6px, transparent 6px 12px); }
+.regua-marca { position: absolute; top: -2px; bottom: -2px; left: 50%; width: 2px; background: currentColor; opacity: .55; }
+.regua-legenda { display: flex; justify-content: space-between; gap: 12px; font-size: .78rem; opacity: .75; margin-top: 4px; }
+.regua-legenda span:last-child { text-align: right; }
+@media (max-width: 560px) { .regua-legenda { flex-direction: column; } .regua-legenda span:last-child { text-align: left; } }
