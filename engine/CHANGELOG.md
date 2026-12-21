@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.122.0 (motor 34.60.0)
+
+- **Voz parecida com a do vídeo, grátis (sem ElevenLabs).** Em DENIA por voz → Voz da DENIA, um botão faz a plataforma testar as vozes femininas naturais da OpenAI com a mesma frase, medir a altura e a faixa de entonação de cada uma, comparar com a voz do vídeo da gêmea digital (193 Hz, 154–271 Hz) e escolher a mais parecida, corrigindo a altura no afinador e gravando o jeito de falar do vídeo. Vale para qualquer frase, na DENIA por voz e na reunião por vídeo. Custo: alguns centavos de OpenAI, uma vez.
+- O "jeito de falar" escolhido agora vale também na conversa ao vivo (antes só na fala gravada).
+
 ## Plataforma 3.121.0 (motor 34.60.0)
 
 - DENIA por voz → Minha voz: botão **"Usar a voz do vídeo da DENIA"**. A voz do vídeo da gêmea digital já vem guardada na plataforma (dá para ouvir antes); com a confirmação de autorização, um toque cria a voz na ElevenLabs e a DENIA passa a falar com ela em tudo, inclusive na reunião por vídeo. Aparece assim que a conta da ElevenLabs estiver conectada.

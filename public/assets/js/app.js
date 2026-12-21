@@ -12733,6 +12733,20 @@ Botão só com texto = resposta.` })),
       trocar(caixa,
         h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Voz da DENIA" }), ouvir),
         h("p", { style: "margin:0" }, "Voz atual: ", h("strong", { text: atual })),
+        h("div", { class: "destaque-voz-video" },
+          h("strong", { text: "Voz parecida com a do vídeo — grátis" }),
+          h("p", { class: "sub", style: "margin:4px 0 8px", text: "A DENIA mede a voz do vídeo da gêmea digital (altura, faixa de entonação e jeito de falar), testa as vozes naturais, escolhe a mais parecida e ajusta a altura no afinador. Vale para qualquer frase, na DENIA por voz e na reunião por vídeo, sem ElevenLabs. Fica parecida, não idêntica: copiar a voz exata só com clonagem." }),
+          h("audio", { controls: true, src: "/assets/audio/voz-denia.mp3", preload: "none", style: "width:100%" }),
+          h("div", { class: "acoes" }, botao("Deixar a voz parecida com a do vídeo", async (_e, b) => {
+            b.textContent = "Ouvindo e comparando as vozes…"; b.disabled = true;
+            try {
+              const r = await mk("voz/igualar-video", { metodo: "POST", corpo: {} });
+              cfg = r.config; ajusteVozDe = null; await carregarAjusteVoz(true);
+              const nome = (cfg.vozes_openai.find(v => v[0] === r.voz) || [r.voz, r.voz])[1].split(" — ")[0];
+              aviso(`Pronto! Escolhi a voz ${nome}${r.tom ? `, ${r.tom > 0 ? "um pouco mais aguda" : "um pouco mais grave"} (${r.tom > 0 ? "+" : ""}${String(r.tom).replace(".", ",")} semitom)` : ""}, com o jeito de falar do vídeo. Toque em "Ouvir a DENIA" para conferir.`, "ok");
+              desenhar();
+            } catch (e) { aviso(e.message, "erro"); b.textContent = "Deixar a voz parecida com a do vídeo"; b.disabled = false; }
+          }, "btn-primario"))),
         afinadorVoz(cfg, true, novo => { cfg = { ...cfg, ...novo }; ajusteVozDe = estado.org.id; }),
         h("details", { open: cfg.provedor !== "elevenlabs" }, h("summary", { text: "Vozes naturais (prontas)" }),
           h("div", { class: "formulario", style: "margin-top:10px" }, campo("Voz", selVoz), campo("Jeito de falar (opcional)", estilo, "Ex.: carioca, animada, fala devagar e sorrindo."), h("div", { class: "acoes" }, salvarNatural))),
@@ -13496,7 +13510,7 @@ Botão só com texto = resposta.` })),
         h("li", { text: "No computador, toque em \"Compartilhar tela\" para ela ver a sua tela (uma planilha, um site, o painel) e analisar junto com você." }),
         h("li", { text: "Reuniões de até 30 minutos. Custo aproximado: de US$ 1 a US$ 6 por reunião, na conta da OpenAI (aparece em Consumo e custos)." }),
         h("li", { text: "A DENIA é uma inteligência artificial e confirma isso se você perguntar." })),
-      h("p", { class: "sub", style: "margin:10px 0 0" }, "Para ela falar com a voz do vídeo: ", h("a", { href: "#/denia", text: "DENIA por voz → Minha voz" }), ".")));
+      h("p", { class: "sub", style: "margin:10px 0 0" }, "Para ela falar com uma voz parecida com a do vídeo (grátis): ", h("a", { href: "#/denia", text: "DENIA por voz → Voz da DENIA" }), ".")));
     if (reuniao.camera) reuniao.mostrarCamera();
     reuniao.desenhar();
   }
