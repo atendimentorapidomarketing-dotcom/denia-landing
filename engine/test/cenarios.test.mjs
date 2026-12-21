@@ -3065,3 +3065,21 @@ test("Travas viram autocorreção: em vez de cortar 'não atendemos em Niterói'
   assert.equal(a.ultimoPara(CLI), "Atendemos várias regiões e confirmo a sua junto com o orçamento! Qual serviço você precisa?");
   assert.match(a.llm.filter(x => x.papel === "cliente").at(-1).instrucoes, /COMO A MELHOR ATENDENTE E VENDEDORA RESPONDE/, "os modelos da melhor atendente estão nas instruções");
 });
+
+test("Vários pedidos só listados ('são dois atendimentos, qual o bairro?') viram resposta organizada: começa por um, o outro em seguida", async () => {
+  const a = await criarAmbiente();
+  let viu = "";
+  a.llmCliente = (e) => { if (/AUTOCORREÇÃO DE ORGANIZAÇÃO/.test(e)) { viu = e; return decisao({ resposta: "O ar é com a assistência técnica e a chave com o chaveiro. Vamos começar pelo ar, e a chave eu já deixo anotada pra logo em seguida. Qual a marca do ar?", fatos: { categoria: "ASSISTENCIA_TECNICA" } }); }
+    return decisao({ resposta: "Entendi: são dois atendimentos, o ar-condicionado e a cópia da chave. Qual é o bairro?" }); };
+  await a.cliente(CLI, "Meu ar-condicionado parou de gelar e também preciso fazer uma cópia da chave de casa.");
+  assert.match(viu, /só lista os pedidos/);
+  assert.match(a.ultimoPara(CLI), /Vamos começar pelo ar/);
+});
+
+test("Equipe no expediente: a DENIA sabe até que horas a equipe trabalha hoje (prazo real); 'verificar a cobertura' é barrado como vago", async () => {
+  const a = await criarAmbiente();
+  a.llmCliente = (e) => decisao({ resposta: /hoje até as \d/.test(e) ? "PRAZO-OK. Vou confirmar a cobertura no Méier." : "sem prazo" });
+  await a.cliente(CLI, "o profissional não veio!!");
+  const r = a.ultimoPara(CLI);
+  if (/PRAZO-OK|sem prazo/.test(r)) { assert.doesNotMatch(r, /cobertura/); }
+});

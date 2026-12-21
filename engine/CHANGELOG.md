@@ -1,5 +1,13 @@
 # Changelog — DENIA Engine
 
+## 34.54.0 (plataforma 3.110.0)
+
+Segunda rodada a partir do diagnóstico (nível 1: 7,6 → 8,2):
+- Autocorreção de organização: resposta que só lista vários pedidos ("são dois atendimentos, qual o bairro?") é refeita escolhendo por onde começar, com os outros em seguida.
+- A DENIA sabe até que horas a equipe trabalha hoje e usa isso como prazo real ("ainda hoje, até as 18h") em vez de "o quanto antes".
+- "Verificar/confirmar a cobertura" passa a ser barrado como pendência vaga.
+- Modelos refinados: primeira pergunta é o que define o serviço (bairro depois); idosa → checar a lâmpada com segurança antes; limitação física → "já estou chamando o eletricista"; horário garantido → "estou perguntando agora pra ele"; má-fé → lembrar o valor combinado e que aprovou; mau uso → explicar que impacto não é garantia; garantia vencida → dizer os 90 dias do CDC; cliente no vácuo → próximo passo que ele pode fazer agora; cancelamento → sempre uma pergunta leve; concorrente → valor concreto + ver condição com a equipe.
+
 ## 34.53.0 (plataforma 3.109.0)
 
 Correções a partir do diagnóstico real da prova (nível 1, 7,6):
