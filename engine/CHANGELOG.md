@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.44.0 (plataforma 3.100.0)
+- Arena ao vivo: a conversa de cada cliente simulado aparece no Laboratório enquanto acontece (atualiza a cada 2,5 s), com "cliente digitando", "DENIA pensando", o que ela pensou, a categoria, se avisou a equipe e a nota da juíza no fim.
+- Dados oficiais da empresa (Laboratório → Empresa): nome, razão social, CNPJ, endereço, site, Instagram, perfil no Google, telefone oficial, como funciona o pagamento, região, garantia. A DENIA informa ao cliente quando ele pede; o CNPJ da empresa deixa de ser apagado pelo filtro de documento pessoal (outros CNPJs continuam bloqueados).
+- Quando falta um dado ou ela não tem acesso: informa o que tem, dá um jeito de o cliente confirmar sozinho, resolve a preocupação de fundo com o que sabe de verdade e só chama a equipe se for indispensável. Problema de outra empresa ou fora do que a Central faz não vira problema dela.
+- Cliente desconfiado de golpe: dá razão à cautela, mostra os dados oficiais, nunca pede pix, código, senha ou documento e não pressiona.
+- Juíza da arena não penaliza a falta de um dado que a DENIA não tem; avalia se ela resolveu a preocupação sem inventar.
+
 ## 34.43.0 (plataforma 3.99.0)
 - Lei do consumidor e proteção da empresa: a DENIA conhece garantia legal de serviço (30/90 dias, CDC art. 26), vício do serviço (art. 20), o que não é garantia (mau uso, dano de terceiro, prazo vencido, art. 14 §3º), orçamento prévio e validade de 10 dias (arts. 39 e 40), arrependimento em 7 dias (art. 49), cobrança sem constrangimento (art. 42) e LGPD. Nunca nega um direito nem inventa obrigação; não admite culpa nem promete reembolso antes da avaliação; com cliente de má-fé usa os fatos e o histórico, firme e educada; e sempre oferece um caminho de solução.
 - Prova: +3 situações (cliente de má-fé que ameaça 1 estrela, "o CDC obriga de graça" 8 meses depois, defeito por mau uso) — 28 no total — e duas competências novas no mapa: "Lei do consumidor e proteção da empresa" e "Naturalidade".

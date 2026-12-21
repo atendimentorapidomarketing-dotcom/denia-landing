@@ -298,3 +298,13 @@ body::before { transition: background 2s ease; }
 .lab-ponto { fill: var(--fundo, #0b1020); stroke: rgb(var(--neon, 34, 211, 238)); stroke-width: 2; }
 .lab-ponto.treino { stroke: #a78bfa; }
 .lab-ultimo { fill: var(--texto, #e2e8f0); font: 700 12px "JetBrains Mono", ui-monospace, monospace; }
+/* Arena ao vivo */
+.lab-vivo-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
+.lab-vivo-grade:empty { display: none; }
+.lab-vivo { border: 1px solid rgba(var(--neon, 34, 211, 238), .35); border-radius: 12px; padding: 10px; display: grid; gap: 6px; min-width: 0; }
+.lab-vivo-cabeca { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lab-vivo-ponto { width: 9px; height: 9px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 8px #ef4444; animation: lab-pulsa 1.2s ease-in-out infinite; }
+.lab-vivo-ponto.fim { background: var(--texto-2, #94a3b8); box-shadow: none; animation: none; }
+.lab-vivo-perfil { margin: 0; font-size: 12px; }
+.lab-chat-vivo { max-height: 380px; min-height: 120px; }
+.lab-digitando { animation: lab-pulsa 1.2s ease-in-out infinite; }

@@ -2848,6 +2848,9 @@ test("Arena: um cliente difícil simulado conversa com o cérebro real da DENIA 
   assert.match(vistas[1], /QUERO FALAR COM UM HUMANO/, "a DENIA lembra do que já foi dito");
   const g = await (await api(a, "/platform/arena")).json();
   assert.equal(g.resultados.length, 1); assert.ok(g.personas.length >= 10);
+  assert.equal(g.ao_vivo.length, 1, "a conversa fica visível ao vivo");
+  assert.equal(g.ao_vivo[0].fim, true); assert.equal(g.ao_vivo[0].nota, 9);
+  assert.match(g.ao_vivo[0].conversa[0].texto, /QUERO FALAR COM UM HUMANO/);
   assert.equal(a.para(CLI).length, 0, "nada sai para o WhatsApp");
 });
 
@@ -2921,4 +2924,22 @@ test("Cliente em crise: ameaça de processo nunca recebe 'Claro!' — ela refaz 
   assert.match(c.ultimoPara(CLI), /^Sou a assistente virtual/);
   assert.equal(c.telegram.filter(t => /pediu para falar com um atendente/.test(t)).length, 1);
   assert.ok(!c.telegram.some(t => /a DENIA disse ao cliente que a equipe vai dar continuidade/.test(t)), "sem aviso duplicado");
+});
+
+test("Dados oficiais da empresa: a DENIA informa CNPJ e site ao cliente desconfiado (o CNPJ da empresa não é apagado como documento pessoal)", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  const s = await (await api(a, "/platform/company-data", { method: "POST", body: JSON.stringify({ nome: "Central Rápida", cnpj: "12345678000190", site: "https://central.example" }) })).json();
+  assert.equal(s.dados.cnpj, "12.345.678/0001-90", "CNPJ formatado");
+  let entrada = "";
+  a.llmCliente = (e) => { entrada = e; return decisao({ resposta: "Faz muito bem em conferir! Somos a Central Rápida, CNPJ 12.345.678/0001-90, e você pode ver tudo em https://central.example. Aqui nada é pago adiantado." }); };
+  await a.cliente(CLI, "Isso é golpe? Qual o CNPJ de vocês?");
+  assert.match(entrada, /DADOS OFICIAIS DA EMPRESA[\s\S]*CNPJ: 12\.345\.678\/0001-90/);
+  assert.match(entrada, /QUANDO FALTA UM DADO/);
+  assert.match(a.ultimoPara(CLI), /12\.345\.678\/0001-90/, "o CNPJ da empresa chega ao cliente");
+  // CNPJ que não é o da empresa continua bloqueado.
+  a.llmCliente = () => decisao({ resposta: "Tudo certo. O CNPJ do fornecedor é 98.765.432/0001-10." });
+  await a.cliente(CLI, "e do fornecedor?");
+  assert.doesNotMatch(a.ultimoPara(CLI) || "", /98\.765/);
+  const g = await (await api(a, "/platform/company-data")).json();
+  assert.equal(g.dados.nome, "Central Rápida"); assert.ok(g.campos.cnpj);
 });
