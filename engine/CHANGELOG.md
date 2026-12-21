@@ -1,5 +1,9 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.119.0 (motor 34.60.0)
+
+- Reunião por vídeo com a **DENIA realista** (a gêmea digital, em vídeo): parada, ela fica olhando para a câmera e respirando de leve; quando fala, entra o vídeo dela falando, com transição suave, e volta ao parado na pausa. A aparência ilustrada continua disponível no seletor "Aparência" abaixo da chamada.
+
 ## Plataforma 3.118.0 (motor 34.60.0)
 
 - Reunião por vídeo: botão **Compartilhar tela** — a DENIA vê a sua tela (planilha, site, painel), diz o que está vendo e analisa junto; a imagem é atualizada enquanto vocês conversam e para quando você encerra o compartilhamento.

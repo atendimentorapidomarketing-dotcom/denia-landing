@@ -12987,6 +12987,66 @@ Botão só com texto = resposta.` })),
   // Geometria do retrato da DENIA (coordenadas do retrato de 1254 px), gerada a partir da imagem:
   // contorno de cada olho, íris recortadas (denia-iris.png) e colunas das sobrancelhas [x, topo, base, limite].
   const GEO_DENIA = {"olhos":{"e":{"c":[554.5,386.0],"r":31.5,"cima":[[481,372],[490,365],[503,360],[518,357],[533,356],[548,356],[563,357],[576,361],[587,368],[595,380],[599,396]],"baixo":[[481,372],[487,388],[497,401],[512,411],[530,418],[550,421],[568,421],[584,417],[594,409],[599,396]],"sx":0,"w":72,"h":72,"x":518,"y":350},"d":{"c":[743.5,390.5],"r":32.5,"cima":[[689,399],[694,386],[703,374],[714,367],[728,364],[744,363],[760,364],[774,367],[786,372],[795,382],[798,398]],"baixo":[[689,399],[697,411],[710,419],[726,424],[744,426],[762,425],[778,420],[790,412],[798,398]],"sx":76,"w":74,"h":74,"x":707,"y":353}},"sobrancelhas":{"e":[[458,255,281,297],[460,254,280,294],[462,252,278,292],[464,250,277,289],[466,276,296,302],[468,274,295,301],[470,272,293,301],[472,270,292,301],[474,268,291,301],[476,266,291,301],[478,264,290,300],[480,263,289,300],[482,262,288,300],[484,260,287,300],[486,259,286,300],[488,258,285,300],[490,256,285,300],[492,255,284,300],[494,253,283,299],[496,252,282,298],[498,251,282,298],[500,250,281,297],[502,249,281,297],[504,248,281,297],[506,247,280,296],[508,246,280,296],[510,245,280,296],[512,244,279,295],[514,243,279,295],[516,243,279,295],[518,242,278,294],[520,241,278,294],[522,241,278,294],[524,240,278,294],[526,239,277,293],[528,239,277,293],[530,238,277,293],[532,238,277,293],[534,238,277,293],[536,237,277,293],[538,237,277,293],[540,237,277,293],[542,236,277,293],[544,236,277,293],[546,236,277,293],[548,236,277,293],[550,236,277,293],[552,236,277,293],[554,235,278,294],[556,235,278,294],[558,235,278,294],[560,236,278,294],[562,236,278,294],[564,236,279,295],[566,236,279,295],[568,236,279,295],[570,237,279,295],[572,237,280,296],[574,237,280,296],[576,237,280,296],[578,238,281,297],[580,238,281,297],[582,238,281,297],[584,239,282,298],[586,239,282,298],[588,239,283,299],[590,240,283,299],[592,240,283,299],[594,241,284,300],[596,241,284,300],[598,242,284,300],[600,243,284,300],[602,243,285,301],[604,244,285,301],[606,245,285,301],[608,247,285,301],[610,248,285,301],[612,251,284,300],[614,254,283,299],[616,258,279,295]],"d":[[693,263,289,305],[695,259,291,307],[697,257,291,307],[699,255,291,307],[701,253,291,307],[703,252,291,307],[705,251,291,307],[707,250,290,306],[709,249,290,306],[711,248,290,306],[713,247,289,305],[715,246,289,305],[717,246,288,304],[719,245,288,304],[721,245,287,303],[723,244,287,303],[725,244,287,303],[727,243,286,302],[729,243,286,302],[731,243,285,301],[733,242,285,301],[735,242,285,301],[737,242,284,300],[739,242,284,300],[741,242,284,300],[743,242,284,300],[745,242,283,299],[747,242,283,299],[749,242,283,299],[751,243,283,299],[753,243,283,299],[755,243,283,299],[757,243,283,299],[759,244,282,298],[761,244,282,298],[763,245,283,299],[765,245,283,299],[767,245,283,299],[769,246,283,299],[771,247,283,299],[773,247,284,300],[775,248,284,300],[777,249,284,300],[779,250,284,300],[781,251,285,301],[783,252,285,301],[785,253,285,301],[787,255,286,302],[789,256,286,302],[791,258,287,303],[793,259,288,304],[795,246,289,305],[797,249,290,306],[799,251,291,307],[801,254,292,308]]}};
+  // Rosto realista em vídeo (a gêmea digital): parada, ela fica no primeiro quadro do vídeo (boca fechada, olhando
+  // para a câmera) respirando de leve; quando a voz dela sai, o vídeo dela falando entra por cima com transição
+  // suave e volta ao quadro parado quando ela termina. O vídeo é baixado inteiro antes (blob), o que também faz
+  // funcionar no Safari. Mesmo jeito de usar que o rosto ilustrado (ouvir, modo, falando...).
+  function rostoDeniaVideo() {
+    const caixa = h("div", { class: "rosto-denia rosto-video", role: "img", "aria-label": "DENIA" });
+    const parada = h("img", { class: "rv-parada", src: "/assets/img/denia-parada.webp", alt: "" });
+    const fala = h("video", { class: "rv-fala", muted: true, loop: true, playsinline: true, preload: "auto" });
+    fala.muted = true; fala.setAttribute("muted", ""); fala.setAttribute("playsinline", "");
+    caixa.append(parada, fala);
+    fetch("/assets/video/denia-fala.mp4").then(r => r.ok ? r.blob() : Promise.reject()).then(b => { fala.src = URL.createObjectURL(b); }).catch(() => { fala.src = "/assets/video/denia-fala.mp4"; });
+    const r = { nivel: 0, alvoFixo: 0, analisador: null, dados: null, ativo: true, visto: false, falandoDesde: 0, caladaDesde: 0, mostrando: false, quadro: 0 };
+    const mostrar = sim => {
+      if (sim === r.mostrando) return;
+      r.mostrando = sim;
+      // Cada fala começa do início (mesma pose do quadro parado): a troca fica invisível.
+      if (sim) { try { fala.currentTime = 0; } catch { /* ainda carregando */ } fala.play().catch(() => { }); }
+      caixa.classList.toggle("falando", sim);
+      if (!sim) setTimeout(() => { if (!r.mostrando) fala.pause(); }, 320);
+    };
+    function passo() {
+      if (!r.ativo) return;
+      if (caixa.isConnected) r.visto = true; else if (r.visto) { r.ativo = false; fala.pause(); return; }
+      r.quadro = requestAnimationFrame(passo);
+      let alvo = r.alvoFixo || 0;
+      if (r.analisador) {
+        r.analisador.getByteTimeDomainData(r.dados);
+        let soma = 0; for (let i = 0; i < r.dados.length; i++) { const v = (r.dados[i] - 128) / 128; soma += v * v; }
+        alvo = Math.min(1, Math.max(0, (Math.sqrt(soma / r.dados.length) - 0.01) * 7));
+      }
+      r.nivel += (alvo - r.nivel) * (alvo > r.nivel ? 0.5 : 0.28);
+      const agora = performance.now();
+      // Entra rápido quando a voz começa; espera uma pausa de verdade (0,45 s) antes de fechar a boca.
+      if (r.nivel > 0.05) { r.caladaDesde = 0; mostrar(true); }
+      else if (r.mostrando) { if (!r.caladaDesde) r.caladaDesde = agora; else if (agora - r.caladaDesde > 450) mostrar(false); }
+    }
+    r.quadro = requestAnimationFrame(passo);
+    return caixa.rosto = {
+      el: caixa,
+      ouvir(fluxo) {
+        try {
+          const ac = reuniao.audioCtx || (reuniao.audioCtx = new (window.AudioContext || window.webkitAudioContext)());
+          if (ac.state === "suspended") ac.resume();
+          const an = ac.createAnalyser(); an.fftSize = 512; an.smoothingTimeConstant = 0.3;
+          ac.createMediaStreamSource(fluxo).connect(an);
+          r.analisador = an; r.dados = new Uint8Array(an.fftSize);
+        } catch { /* sem análise de áudio */ }
+      },
+      soltar() { r.analisador = null; mostrar(false); },
+      modo(m) { caixa.dataset.modo = m; if (m === "parada" || m === "ouvindo") mostrar(false); },
+      alegrar() { },
+      falando() { return r.nivel > 0.04; },
+      simular(nivel) { r.alvoFixo = nivel; },
+      piscar() { },
+      parar() { r.ativo = false; cancelAnimationFrame(r.quadro); fala.pause(); }
+    };
+  }
+  // Aparência na reunião: "realista" (vídeo da gêmea digital, padrão) ou "ilustrada" (o desenho animado).
+  function aparenciaReuniao() { try { return localStorage.getItem("denia_aparencia") === "ilustrada" ? "ilustrada" : "realista"; } catch { return "realista"; } }
+
   function rostoDeniaFoto() {
     const caixa = h("div", { class: "rosto-denia rosto-foto" });
     // Quadro de chamada 16:9 (1914x1077): o retrato fica 330 px para dentro; as laterais são o escritório desfocado.
@@ -13321,7 +13381,8 @@ Botão só com texto = resposta.` })),
 
   async function paginaReuniao(el) {
     if (reuniao.rosto) reuniao.rosto.parar();
-    const rosto = rostoDeniaFoto();
+    const realista = aparenciaReuniao() === "realista";
+    const rosto = realista ? rostoDeniaVideo() : rostoDeniaFoto();
     reuniao.rosto = rosto;
     if (reuniao.fluxoDenia) rosto.ouvir(reuniao.fluxoDenia);
     const botao = (id, rotulo, icone, acao, classe) => { const b = h("button", { class: "reuniao-btn " + (classe || ""), id, type: "button", title: rotulo, "aria-label": rotulo, onclick: acao }); b.appendChild(svgDe(icone)); b.appendChild(h("span", { text: rotulo })); return b; };
@@ -13342,8 +13403,8 @@ Botão só com texto = resposta.` })),
       await Promise.all([cam, espera]);
       if (aoVivo.ativo) { reuniao.comecou(); reuniao.estado(""); }
     };
-    const palco = h("section", { class: "reuniao-palco", id: "reuniao-palco" },
-      fundoDaReuniao(),
+    const palco = h("section", { class: "reuniao-palco" + (realista ? " palco-realista" : ""), id: "reuniao-palco" },
+      realista ? null : fundoDaReuniao(),
       rosto.el,
       h("div", { class: "reuniao-nome" }, h("strong", { text: "DENIA" }), h("span", { text: "Inteligência artificial" })),
       h("div", { class: "reuniao-tempo", id: "reuniao-tempo", text: "00:00" }),
@@ -13360,6 +13421,9 @@ Botão só com texto = resposta.` })),
       botao("reuniao-btn-sair", "Encerrar", ICONE_SAIR, () => pararAoVivo(), "perigo"));
     el.appendChild(palco);
     el.appendChild(controles);
+    el.appendChild(h("div", { class: "reuniao-aparencia", role: "radiogroup", "aria-label": "Aparência da DENIA" }, h("span", { text: "Aparência:" }),
+      [["realista", "Realista (vídeo)"], ["ilustrada", "Ilustrada"]].map(([v, n]) => h("button", { type: "button", class: "btn btn-pequeno " + (aparenciaReuniao() === v ? "btn-primario" : "btn-secundario"), "aria-pressed": String(aparenciaReuniao() === v), disabled: aoVivo.ativo || aoVivo.conectando,
+        onclick: () => { try { localStorage.setItem("denia_aparencia", v); } catch { /* vale até recarregar */ } el.replaceChildren(); paginaReuniao(el); } }, n))));
     // O escritório já faz parte do retrato da DENIA: não há fundo para trocar.
     el.appendChild(h("section", { class: "cartao vidro reuniao-info" },
       h("h3", { text: "Como funciona" }),
