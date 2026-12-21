@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.59.0 (plataforma 3.115.0)
+
+- Testar do WhatsApp: novo seletor "O que testar" com Chatbot, Botões + IA e **IA da DENIA (atendimento completo)**, que responde ao vivo com o mesmo cérebro que atende os clientes, sem enviar nada, e mostra os bastidores (serviço, se chamaria o profissional ou a equipe).
+- Conversa por voz: sessão e microfone abrem em paralelo (conecta mais rápido); se a pessoa fala primeiro, a DENIA não solta a saudação por cima; na voz própria (ElevenLabs) o microfone pausa enquanto ela fala, para ela não se interromper com o próprio eco, e respostas atrasadas são descartadas.
+- Cérebro 3D: zoom com as mãos — mão aberta (aproxima/afasta a palma) ou pinça com as duas mãos.
+- Navegação: botão "voltar" com o nome da tela anterior (ex.: de uma opção do WhatsApp volta para o WhatsApp, não só para o menu principal).
+
 ## 34.58.0 (plataforma 3.114.0)
 
 Marcenaria como combinado:

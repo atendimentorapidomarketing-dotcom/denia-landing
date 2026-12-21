@@ -338,7 +338,13 @@
     const rolagem = estado.ultimaTela === chaveTela ? guardarRolagem($("conteudo")) : null;
     estado.ultimaTela = chaveTela;
     const id = ++estado.render;
-    $("titulo-pagina").replaceChildren(rota.superAdmin ? h("span", { class: "migalha", text: "Plataforma DENIA / " }) : estado.org ? h("span", { class: "migalha", text: estado.org.nome + " / " }) : "", rota.titulo);
+    // Voltar para a tela anterior (ex.: de uma opção do WhatsApp de volta ao menu do WhatsApp), não só ao menu principal.
+    const pilha = estado.pilhaTelas || (estado.pilhaTelas = []);
+    if (pilha.length > 1 && pilha[pilha.length - 2].hash === location.hash) pilha.pop();
+    else if (!pilha.length || pilha[pilha.length - 1].hash !== location.hash) { pilha.push({ hash: location.hash, titulo: rota.titulo }); if (pilha.length > 30) pilha.shift(); }
+    const anterior = pilha.length > 1 ? pilha[pilha.length - 2] : null;
+    const botaoVoltar = anterior ? h("button", { type: "button", class: "voltar-tela", title: "Voltar para " + anterior.titulo, "aria-label": "Voltar para " + anterior.titulo, onclick: () => { location.hash = anterior.hash; } }, (() => { const sv = document.createElementNS("http://www.w3.org/2000/svg", "svg"); sv.setAttribute("viewBox", "0 0 24 24"); sv.setAttribute("aria-hidden", "true"); const pa = document.createElementNS("http://www.w3.org/2000/svg", "path"); pa.setAttribute("d", "M15 18l-6-6 6-6"); sv.appendChild(pa); return sv; })(), h("span", { text: anterior.titulo })) : null;
+    $("titulo-pagina").replaceChildren(botaoVoltar || "", rota.superAdmin ? h("span", { class: "migalha", text: "Plataforma DENIA / " }) : estado.org ? h("span", { class: "migalha", text: estado.org.nome + " / " }) : "", rota.titulo);
     document.title = rota.titulo + " — DENIA";
     fecharMenu();
     barraApp(nome, param);
@@ -1890,7 +1896,7 @@
         caixaCamera.classList.remove("oculto");
         mao.ativo = true; auto = false; controles.querySelectorAll("button.ativo").forEach(b => b.classList.remove("ativo")); btn.classList.add("ativo"); btn.textContent = "✋ Mão ligada";
         [mao.fx, mao.fy, mao.px, mao.py].forEach(f => f.reset()); mao.cur = null;
-        aviso("Mão ligada: aponte com o indicador, faça pinça rápida para abrir uma parte e pinça segurando para girar.", "ok");
+        aviso("Mão ligada: aponte com o indicador, pinça rápida abre uma parte, pinça segurando gira. Zoom: abra a mão e aproxime ou afaste da câmera (ou faça pinça com as duas mãos e afaste/aproxime).", "ok");
         agendarLeitura();
       } catch (e) {
         pararMaos(); btn.textContent = "✋ Mão";
@@ -1928,15 +1934,24 @@
       if (!maos.length) { cursorMao.classList.add("oculto"); mao.pinca = null; mao.zoomIni = null; mao.estado = false; mao.votos = 0; [mao.fx, mao.fy, mao.px, mao.py].forEach(f => f.reset()); mao.cur = null; return; }
       const info = maos.map(l => {
         const tam = ((d2(l[0], l[9]) + d2(l[5], l[17]) * 1.4) / 2) || 0.1;
-        return { razao: d2(l[4], l[8]) / tam, x: 1 - l[8].x, y: l[8].y, mx: 1 - (l[4].x + l[8].x) / 2, my: (l[4].y + l[8].y) / 2 };
+        // Mão aberta (os 4 dedos esticados): ponta do dedo bem mais longe do punho que a junta do meio.
+        const aberta = [[8, 6], [12, 10], [16, 14], [20, 18]].every(([pt, jt]) => d2(l[pt], l[0]) > d2(l[jt], l[0]) * 1.12) && d2(l[4], l[8]) / tam > 0.5;
+        return { razao: d2(l[4], l[8]) / tam, tam, aberta, x: 1 - l[8].x, y: l[8].y, mx: 1 - (l[4].x + l[8].x) / 2, my: (l[4].y + l[8].y) / 2 };
       });
-      // Duas mãos em pinça: zoom pela distância entre elas.
-      if (info.length > 1 && info[0].razao < 0.32 && info[1].razao < 0.32) {
+      // Duas mãos em pinça: zoom pela distância entre elas (com histerese: depois de começar, segue até soltar de vez).
+      const limiteZoom = mao.zoomIni && mao.zoomIni.modo === "duas" ? 0.55 : 0.4;
+      if (info.length > 1 && info[0].razao < limiteZoom && info[1].razao < limiteZoom) {
         const d = Math.hypot((info[0].mx - info[1].mx) * asp, info[0].my - info[1].my);
-        if (!mao.zoomIni) mao.zoomIni = { d, z: zoom }; else zoom = Math.max(0.6, Math.min(2.2, zoom + (mao.zoomIni.z * d / Math.max(0.05, mao.zoomIni.d) - zoom) * 0.35));
-        mao.pinca = null; parado = Date.now(); return;
+        if (!mao.zoomIni || mao.zoomIni.modo !== "duas") mao.zoomIni = { modo: "duas", d, z: zoom }; else zoom = Math.max(0.6, Math.min(2.2, zoom + (mao.zoomIni.z * d / Math.max(0.05, mao.zoomIni.d) - zoom) * 0.35));
+        mao.pinca = null; parado = Date.now(); cursorMao.classList.add("zoom"); return;
       }
-      mao.zoomIni = null;
+      // Uma mão aberta: aproxime a palma da câmera para dar zoom, afaste para diminuir (o tamanho da mão na imagem).
+      if (info.length === 1 && info[0].aberta) {
+        if (!mao.zoomIni || mao.zoomIni.modo !== "palma") mao.zoomIni = { modo: "palma", tam: info[0].tam, z: zoom, n: 0 };
+        else if (++mao.zoomIni.n > 3) zoom = Math.max(0.6, Math.min(2.2, zoom + (mao.zoomIni.z * Math.pow(info[0].tam / Math.max(0.02, mao.zoomIni.tam), 1.6) - zoom) * 0.3));
+        mao.pinca = null; mao.estado = false; parado = Date.now(); cursorMao.classList.add("zoom"); return;
+      }
+      mao.zoomIni = null; cursorMao.classList.remove("zoom");
       const m = info[0];
       // Pinça com histerese (fecha < 0,30, abre > 0,45) e confirmação em 2 quadros: não pisca entre pinça e solta.
       const quer = mao.estado ? m.razao < 0.45 : m.razao < 0.30;
@@ -4936,10 +4951,30 @@ Botão só com texto = resposta.` })),
     const entrada = h("input", { class: "entrada", placeholder: "Escreva como um cliente…", maxlength: "500" });
     const balao = (t, cli) => h("div", { class: "msg " + (cli ? "msg-entrada" : "msg-saida") }, t);
     const historico = [];
+    // Como testar: o chatbot (botões), botões + IA do chatbot, ou a IA de atendimento completa da DENIA (o mesmo cérebro
+    // que atende os clientes de verdade — responde ao vivo, sem enviar nada).
+    const modoTeste = h("select", { class: "entrada", "aria-label": "O que testar", style: "max-width:320px" },
+      h("option", { value: "", text: "Chatbot (como está configurado)" }), h("option", { value: "MISTO", text: "Botões + IA" }), h("option", { value: "DENIA", text: "IA da DENIA (atendimento completo)" }));
+    let iaNova = true;
+    modoTeste.addEventListener("change", () => { tela.replaceChildren(); historico.length = 0; iaNova = true; });
+    const enviarIA = async texto => {
+      tela.appendChild(balao(texto, true));
+      const pensando = balao("DENIA está pensando…", false); pensando.classList.add("pensando"); tela.appendChild(pensando); tela.scrollTop = tela.scrollHeight;
+      try {
+        const r = await zap("testar-ia", { metodo: "POST", corpo: { texto, nova: iaNova } });
+        iaNova = false; pensando.remove();
+        if (!(r.respostas || []).length) tela.appendChild(h("div", { class: "msg msg-saida", text: "(a DENIA não mandaria nada ao cliente agora)" }));
+        for (const x of r.respostas || []) tela.appendChild(balao((x.audio ? "🔊 (em áudio) " : "") + x.texto, false));
+        const b = r.bastidores || {};
+        if (b.categoria || b.equipe || b.profissional) tela.appendChild(h("p", { class: "sub", style: "margin:2px 0 8px", text: ["Bastidores:", b.categoria ? "serviço " + b.categoria : "", b.profissional ? "chamaria o profissional" : "", b.equipe ? "avisaria a equipe" : ""].filter(Boolean).join(" · ") }));
+      } catch (e) { pensando.remove(); aviso(e.message, "erro"); }
+      tela.scrollTop = tela.scrollHeight;
+    };
     const enviar = async (texto, acao, rotulo) => {
+      if (modoTeste.value === "DENIA") return enviarIA(rotulo || texto);
       tela.appendChild(balao(rotulo || texto, true));
       try {
-        const r = await zap("testar", { metodo: "POST", corpo: { texto, acao, historico: historico.slice(-20) } });
+        const r = await zap("testar", { metodo: "POST", corpo: { texto, acao, historico: historico.slice(-20), ...(modoTeste.value ? { modo: modoTeste.value } : {}) } });
         historico.push({ cliente: true, texto: rotulo || texto }, ...(r.respostas || []).map(x => ({ cliente: false, texto: x.texto })));
         for (const x of r.respostas || []) {
           const it = x.interativo;
@@ -4963,8 +4998,9 @@ Botão só com texto = resposta.` })),
     const mandar = () => { const t = entrada.value.trim(); if (!t) return; entrada.value = ""; enviar(t, ""); };
     entrada.addEventListener("keydown", e => { if (e.key === "Enter") mandar(); });
     trocar(area, h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Testar como cliente" }),
-      h("p", { class: "sub", text: "Simula a conversa: nada é enviado pelo WhatsApp e nada entra nas métricas. No modo Botões + IA, o que você escrever pode usar a IA (centavos)." }),
-      h("div", { class: "acoes", style: "margin:8px 0" }, botao("Começar (oi)", () => enviar("oi", "", "oi"), "btn-primario btn-pequeno"), botao("Limpar", () => { tela.replaceChildren(); historico.length = 0; }, "btn-secundario btn-pequeno")),
+      h("p", { class: "sub", text: "Simula a conversa: nada é enviado pelo WhatsApp e nada entra nas métricas. Escolha testar o chatbot, os botões com IA ou a IA da DENIA completa, que responde ao vivo como responderia ao cliente (a IA usa centavos por mensagem)." }),
+      h("label", { class: "campo", style: "margin:8px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap" }, h("span", { text: "O que testar" }), modoTeste),
+      h("div", { class: "acoes", style: "margin:8px 0" }, botao("Começar (oi)", () => enviar("oi", "", "oi"), "btn-primario btn-pequeno"), botao("Limpar", () => { tela.replaceChildren(); historico.length = 0; iaNova = true; }, "btn-secundario btn-pequeno")),
       tela, h("div", { class: "compor" }, entrada, botao("Enviar", mandar, "btn-primario"))));
   }
 
@@ -12078,12 +12114,14 @@ Botão só com texto = resposta.` })),
     if (!forcar && ajusteVozDe === estado.org.id) return;
     try { const c = await mk("voz/config", { fresco: true }); window.DeniaVoz.definir({ ...window.DeniaVoz.NEUTRO, ...(c.ajuste || {}) }); ajusteVozDe = estado.org.id; } catch { /* sem ajuste: voz normal */ }
   }
-  async function falar(texto, aoVivoRapido) {
+  async function falar(texto, aoVivoRapido, aindaVale) {
     estadoAssistente("Falando…");
     try {
       const r = await fetch(`/api/orgs/${estado.org.id}/assistente/falar`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", "x-denia": "1", "x-denia-idioma": IDIOMA }, body: JSON.stringify({ texto: texto.slice(0, 1500), ao_vivo: Boolean(aoVivoRapido) }) });
       if (!r.ok) throw new Error("voz indisponível");
-      const url = URL.createObjectURL(await r.blob());
+      const blob = await r.blob();
+      if (aindaVale && !aindaVale()) { estadoAssistente(); return; } // chegou atrasada: já existe uma fala mais nova
+      const url = URL.createObjectURL(blob);
       if (assistente.audio) assistente.audio.pause();
       const audio = new Audio(url);
       assistente.audio = audio;
@@ -12187,10 +12225,14 @@ Botão só com texto = resposta.` })),
     pararFala();
     aoVivo.conectando = true; marcarAoVivo(); estadoAssistente("Conectando a voz ao vivo…");
     try {
+      // Microfone e sessão em paralelo (antes era um depois do outro): a conexão fica pronta bem mais rápido.
+      const pedidoSessao = api(`/api/orgs/${estado.org.id}/assistente/ao-vivo`, { metodo: "POST", corpo: aoVivo.video ? { video: true } : {} });
+      pedidoSessao.catch(() => { });
       const fluxo = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
         .catch(() => { throw new Error("Permita o uso do microfone para conversar com a DENIA (no cadeado ao lado do endereço do site)."); });
       aoVivo.fluxo = fluxo;
-      const s = await api(`/api/orgs/${estado.org.id}/assistente/ao-vivo`, { metodo: "POST", corpo: aoVivo.video ? { video: true } : {} });
+      aoVivo.falouAntes = false; aoVivo.falaSeq = 0;
+      const s = await pedidoSessao;
       aoVivo.modelo = s.modelo || "";
       aoVivo.minhaVoz = Boolean(s.minha_voz); // a conversa ao vivo devolve texto e o painel fala com a voz da pessoa
       if (!aoVivo.conectando) { fluxo.getTracks().forEach(t => t.stop()); return; }
@@ -12211,11 +12253,12 @@ Botão só com texto = resposta.` })),
       const dc = pc.createDataChannel("oai-events");
       aoVivo.dc = dc;
       dc.onmessage = e => { try { eventoAoVivo(JSON.parse(e.data)); } catch { /* evento desconhecido */ } };
-      dc.onopen = () => {
-        // A DENIA começa cumprimentando, como numa ligação.
+      dc.onopen = () => setTimeout(() => {
+        // A DENIA começa cumprimentando, como numa ligação — mas se a pessoa já começou a falar, ela escuta em vez de falar por cima.
+        if (aoVivo.falouAntes) return;
         enviarAoVivo({ type: "response.create", response: { instructions: aoVivo.video ? "Você acabou de entrar na reunião por vídeo. Você não sabe quem está do outro lado: cumprimente de acordo com a hora do dia, sem dizer nenhum nome, apresente-se em poucas palavras e pergunte com quem está falando. Depois que a pessoa responder, dê um briefing executivo de no máximo 20 segundos: os 2 ou 3 pontos mais importantes da conta agora (o que precisa de atenção, uma boa notícia e uma oportunidade), com números reais dos DADOS DO PAINEL, e pergunte por onde ela quer começar." : "Cumprimente em uma frase curta e pergunte como pode ajudar." } });
         if (aoVivo.video) setTimeout(() => reuniao.enviarQuadro(false), 400);
-      };
+      }, 350);
       pc.onconnectionstatechange = () => { if (["failed", "closed", "disconnected"].includes(pc.connectionState) && aoVivo.ativo) { mostrarMsg("erro", "A conversa ao vivo caiu. Toque no microfone para voltar."); pararAoVivo(); } };
       const oferta = await pc.createOffer();
       await pc.setLocalDescription(oferta);
@@ -12261,9 +12304,15 @@ Botão só com texto = resposta.` })),
   }
   function eventoAoVivo(ev) {
     const t = ev.type || "";
-    if (t === "input_audio_buffer.speech_started") { if (aoVivo.minhaVoz) pararFala(); estadoAssistente("Ouvindo…"); return; }
+    if (t === "input_audio_buffer.speech_started") { aoVivo.falouAntes = true; if (aoVivo.minhaVoz) { aoVivo.falaSeq++; pararFala(); } estadoAssistente("Ouvindo…"); return; }
     if (aoVivo.minhaVoz && (t === "response.output_text.done" || t === "response.text.done") && ev.text) {
-      assistente.msgs.push({ papel: "denia", texto: ev.text }); mostrarMsg("denia", ev.text); falar(ev.text, true); return;
+      assistente.msgs.push({ papel: "denia", texto: ev.text }); mostrarMsg("denia", ev.text);
+      // Só a resposta mais nova é falada; enquanto ela fala, o microfone fica em pausa para ela não ouvir a própria voz
+      // (era isso que a fazia "passar por cima" dela mesma). Tocar no microfone interrompe.
+      const seq = ++aoVivo.falaSeq, trilha = aoVivo.fluxo && aoVivo.fluxo.getAudioTracks()[0];
+      if (trilha) trilha.enabled = false;
+      falar(ev.text, true, () => seq === aoVivo.falaSeq).finally(() => { if (seq === aoVivo.falaSeq && trilha && aoVivo.ativo) trilha.enabled = true; });
+      return;
     }
     if (aoVivo.video) reuniao.evento(ev);
     if (t === "input_audio_buffer.speech_stopped") { estadoAssistente("Pensando…"); return; }

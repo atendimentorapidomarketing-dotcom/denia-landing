@@ -1676,6 +1676,18 @@ export async function rotasZap(request, env, k, orgId, papel, resto) {
       return json({ plano: limparPlano(o?.plano || o, k) });
     } catch (e) { return json({ erro: "A IA não conseguiu montar agora: " + e.message }, 502); }
   }
+  // Testar a IA de atendimento completa (o mesmo cérebro que atende os clientes de verdade), ao vivo e sem enviar nada.
+  if (r === "testar-ia" && metodo === "POST") {
+    const { corpo, erro } = await ler(); if (erro) return erro;
+    const con = k.motor ? await k.motor.conexao(orgId).catch(() => null) : null;
+    if (!con) return json({ sem_motor: true, erro: "Esta empresa ainda não tem a IA de atendimento completa conectada. Use o modo \"Botões + IA\" para testar a IA do chatbot." }, 404);
+    const rr = await k.motor.chamar(con, "POST", "simulate", { texto: k.txt(corpo.texto, 1000), nova: Boolean(corpo.nova), hora: k.txt(corpo.hora, 40) || undefined }, null, { timeoutMs: 110000 })
+      .catch(e => ({ status: 502, dados: { erro: "A IA não respondeu: " + String(e?.message || e).slice(0, 120) } }));
+    if (rr.status !== 200) return json({ erro: rr.dados?.erro || "A IA não respondeu agora." }, rr.status || 502);
+    const d = rr.dados || {};
+    return json({ respostas: (d.saidas || []).filter(x => x.para === "cliente").map(x => ({ texto: String(x.texto || "").replace(/^\[audio\]\s*/, ""), audio: x.canal === "whatsapp-midia" })),
+      bastidores: { categoria: d.decisao?.categoria || "", equipe: Boolean(d.decisao?.precisa_humano), raciocinio: k.txt(d.decisao?.raciocinio, 400), profissional: (d.saidas || []).some(x => x.para && x.para !== "cliente" && x.para !== "equipe") } });
+  }
   // Testar como cliente: nada vai para o WhatsApp e nada entra nas métricas.
   if (r === "testar" && metodo === "POST") {
     const { corpo, erro } = await ler(); if (erro) return erro;
