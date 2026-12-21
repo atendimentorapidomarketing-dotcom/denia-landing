@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## 34.49.0 (plataforma 3.105.0)
+
+- Prova de atendimento: as 29 situações agora rodam poucas por vez (3 no nível Estrategista, 4 nos níveis altos, 6 nos demais). Todas juntas congestionavam a OpenAI e os níveis altos estouravam o tempo e caíam para o modo rápido — por isso o nível 5 tirava nota menor que o nível 2.
+- A prova informa quantas respostas falharam ou caíram no modo rápido, avisando que a nota pode estar abaixo da real.
+- Estrategista: passa a pensar no esforço do nível (antes julgava no modo rápido), com critérios iguais aos da avaliadora; as candidatas são duas versões normais e a "atendente experiente" (saiu a dica "resolva AGORA", que fazia acionar antes da hora); só reescreve a resposta quando todas as candidatas ficam abaixo de 7.
+
 ## 34.48.0 (plataforma 3.104.0)
 - Causa provável da queda das notas: no nível 1 a resposta da IA tinha limite de 1.400 tokens, e o raciocínio interno também gasta desse limite; com a checagem antes de enviar, respostas eram cortadas no meio e viravam "falhou". Agora o atendimento tem folga de 3.000 tokens, e uma resposta cortada é refeita uma vez com o dobro. O raciocínio escrito ficou limitado a 3 frases.
 - Nível 5 "Estrategista" no medidor: para cada mensagem ela pensa em 3 saídas ao mesmo tempo (a normal, uma que resolve o máximo agora e uma da atendente mais experiente), uma estrategista dá nota a cada uma pelo Curso da DENIA e envia a melhor; se nenhuma chegar a 9, envia a versão melhorada. Os bastidores da Área de teste mostram as notas e qual foi escolhida.

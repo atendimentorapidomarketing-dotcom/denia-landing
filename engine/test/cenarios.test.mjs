@@ -2996,8 +2996,12 @@ test("Nível 5 Estrategista: pensa em 3 saídas ao mesmo tempo, dá nota a cada 
   assert.match(viu, /\[0\][\s\S]*\[1\][\s\S]*\[2\]/, "a estrategista vê as três");
   assert.match(viu, /Resolver: Cada resposta faz o serviço andar|RESPOSTAS CANDIDATAS/);
   assert.equal(a.ultimoPara(CLI), "Poxa, sinto muito! Já estou chamando o eletricista.");
-  // Nenhuma chega a 9: vai a versão melhorada.
-  a.llmEstrategista = () => ({ notas: [6, 7, 8], escolhida: 1, motivo: "a melhor das três", melhorada: "Poxa, que chato ficar sem banho quente! Já estou acionando o eletricista para o Méier." });
+  // Uma boa (8) é enviada como está — reescrever atrapalhava; só reescreve quando todas são ruins (< 7).
+  a.llmEstrategista = () => ({ notas: [6, 8, 5], escolhida: 1, motivo: "boa", melhorada: "Texto reescrito que não deve ir." });
+  await a.cliente(CLI, "ainda tá aí?");
+  assert.notEqual(a.ultimoPara(CLI), "Texto reescrito que não deve ir.");
+  assert.ok(!vistas.slice(-3).some(e => /resolva o máximo possível AGORA/.test(e)), "sem a dica que fazia acionar antes da hora");
+  a.llmEstrategista = () => ({ notas: [5, 6, 4], escolhida: 1, motivo: "a melhor das três", melhorada: "Poxa, que chato ficar sem banho quente! Já estou acionando o eletricista para o Méier." });
   await a.cliente(CLI, "e é urgente viu");
   assert.equal(a.ultimoPara(CLI), "Poxa, que chato ficar sem banho quente! Já estou acionando o eletricista para o Méier.");
   const g = await (await api(a, "/platform/self-training")).json();
