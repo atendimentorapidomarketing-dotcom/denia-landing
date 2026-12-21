@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.118.0 (motor 34.60.0)
+
+- Reunião por vídeo: botão **Compartilhar tela** — a DENIA vê a sua tela (planilha, site, painel), diz o que está vendo e analisa junto; a imagem é atualizada enquanto vocês conversam e para quando você encerra o compartilhamento.
+- A reunião começa mais rápido: câmera e conexão abrem ao mesmo tempo.
+
 ## Plataforma 3.117.0 (motor 34.60.0)
 
 - Visual **Executivo** como padrão: uma cor de marca só, superfícies lisas, bordas finas, Inter em tudo, rótulos em frase normal (sem caixa-alta de terminal), botões sólidos e discretos, menu lateral limpo, sem partículas, cantos de HUD, brilhos ou inclinação. O visual futurista continua disponível como **Neural** em Conta e segurança → Visual da plataforma.
