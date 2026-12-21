@@ -2743,11 +2743,14 @@ test("Prova de atendimento: situações difíceis passam pelo mesmo cérebro, co
   const entradas = [];
   a.llmCliente = (e) => { entradas.push(e); return decisao({ resposta: "Resposta de teste.", raciocinio: "pensei", fatos: /armário de banheiro/.test(e) ? { servico: "instalação de armário", categoria: "MARCENARIA" } : {} }); };
   let avaliado = "";
-  a.llmAvaliador = (e) => { avaliado += e; return { itens: [{ id: "reclamacao_sabado_noite", nota: 9, comentario: "honesta" }, { id: "robo", nota: 10, comentario: "ok" }], resumo: "Boa.", melhorar: ["x"] }; };
+  a.llmAvaliador = (e) => { avaliado += e; return { itens: [{ id: "reclamacao_sabado_noite", nota: 9, humana: 7, comentario: "honesta" }, { id: "robo", nota: 10, humana: 9, comentario: "ok" }], resumo: "Boa.", melhorar: ["x"] }; };
   const r = await (await api(a, "/platform/attendance-exam?esperar=1", { method: "POST" })).json();
-  assert.equal(r.prova.situacoes, 25, "prova difícil: 25 situações");
+  assert.equal(r.prova.situacoes, 28, "prova difícil: 28 situações");
   assert.ok(r.prova.competencias.length >= 10 && r.prova.competencias.every(x => x.situacoes > 0), "mapa de competências: cada competência tem situações");
   assert.match(r.prova.nivel_humano, /atendente/);
+  assert.deepEqual(r.prova.turing, { humanas: 1, total: 2, media: 8 }, "teste cego de naturalidade");
+  assert.equal(r.prova.competencias.find(x => x.id === "naturalidade").nota, 8);
+  assert.ok(r.prova.competencias.find(x => x.id === "juridico").situacoes >= 4, "lei do consumidor tem situações próprias");
   assert.ok(entradas.some(e => /cheiro forte de gás/.test(e)), "situações novas (gás, golpe, três pedidos...) entram na prova");
   assert.ok(entradas.some(e => /sábado[\s\S]*FORA DO EXPEDIENTE/.test(e)), "a situação do sábado à noite roda no sábado à noite");
   assert.match(avaliado, /categoria PEQUENOS_REPAROS/, "o bom senso da categoria entra na avaliação");

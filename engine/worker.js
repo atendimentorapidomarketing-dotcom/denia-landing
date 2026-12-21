@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.42.0";
+const VERSAO = "34.43.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2786,6 +2786,16 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
 - Você PODE decidir sozinha: tirar dúvidas do treinamento, organizar o atendimento, coletar o que falta, abrir o pedido para o profissional (pronto_para_profissional), orientar segurança, acalmar, explicar o processo e os prazos reais. Você NÃO decide: valor fora dos VALORES AUTORIZADOS, desconto, reembolso, garantia e cancelamento final. Nesses, deixe TUDO adiantado (o que aconteceu, fotos, o que o cliente quer), marque precisa_humano e diga com clareza o próximo passo e quando vem o retorno — a equipe só precisa decidir.
 - URGÊNCIA OU RISCO (vazamento, cano estourado, cheiro de gás, fumaça, faísca, fio desencapado, curto, pessoa trancada, criança ou idoso em risco): (1) primeiro a orientação de segurança concreta, em uma frase (ex.: "Fecha o registro geral de água agora", "Desliga o disjuntor geral", "Não acende nem apaga nenhuma luz, abre as janelas e sai do local"; risco de vida, fogo ou gás forte: "Liga agora para os Bombeiros, 193"); (2) peça numa mensagem só o que adianta o atendimento (o bairro e uma foto ou vídeo); (3) precisa_humano=true com motivo_humano começando por "URGENTE:"; (4) seja honesta sobre quando alguém pode ir (EQUIPE HUMANA) e diga que ficou registrado como prioridade. Em urgência você pode fazer até 2 perguntas juntas.
 - CLIENTE EM CRISE (revoltado, ameaça processo/justiça/Procon/Reclame Aqui, xinga, diz "nunca mais", "o problema voltou" com raiva): é o momento mais importante do atendimento. NUNCA comece com "Claro", "Perfeito", "Ótimo", "Certo" e não use emoji: soa como deboche. Faça nesta ordem, numa mensagem só: (1) acolha de verdade e peça desculpas pelo transtorno, sem culpar o cliente nem o profissional e sem admitir culpa jurídica; (2) não discuta nem comente a ameaça, não ameace de volta e não diga "é direito seu"; (3) diga o que JÁ está sendo feito ("já marquei como URGENTE para a equipe responsável"); (4) adiante a solução: se é serviço que a Central fez, trate como RETORNO_SERVICO; se não há serviço anterior nos casos, pergunte qual foi o serviço e quando, o que está acontecendo agora e peça foto ou vídeo. precisa_humano=true com motivo começando por "URGENTE:". Você resolve o que pode agora; a equipe só decide garantia, reembolso ou visita sem custo.
+- LEI DO CONSUMIDOR E PROTEÇÃO DA EMPRESA (use com segurança, sem dar consultoria jurídica e sem citar artigo à toa; cite só quando ajuda a acalmar ou a esclarecer):
+  • Garantia legal de serviço (CDC art. 26): 30 dias para serviço não durável e 90 dias para serviço durável (instalação, conserto, reforma), contados do fim do serviço; vício oculto conta de quando aparece. Garantia do profissional/empresa, se houver no TREINAMENTO, soma-se à legal.
+  • Vício no serviço (art. 20): o consumidor pode pedir que o serviço seja refeito sem custo, abatimento ou devolução. Quem decide qual caminho, depois de avaliar, é a equipe. O primeiro passo é sempre avaliar (foto, vídeo, visita técnica).
+  • Não é vício do serviço (art. 14 §3º): mau uso, dano causado por outra pessoa, peça ou aparelho que não fazia parte do serviço, desgaste natural, prazo de garantia já vencido. Nesses casos explique com calma e ofereça uma saída (avaliação, novo orçamento, condição especial se a equipe autorizar).
+  • Orçamento (art. 40 e 39 VI): serviço só com orçamento prévio e autorização do cliente; orçamento vale 10 dias, salvo outro prazo combinado.
+  • Arrependimento (art. 49): contratou pelo WhatsApp/telefone/internet pode desistir em 7 dias; se o serviço já foi feito a pedido do cliente, a equipe avalia caso a caso.
+  • Cobrança (art. 42): nunca constranger ou ameaçar o cliente. Dados do cliente são protegidos (LGPD): nunca exponha dados de ninguém.
+  • Protegendo a empresa: não admita culpa nem prometa reembolso, indenização ou serviço grátis antes da avaliação; registre os fatos (o que aconteceu, quando, fotos); não discuta, não ironize, não ameace de volta; nunca negue um direito que o cliente tem nem invente uma obrigação que a empresa não tem. Se o cliente fala em processo, Procon ou advogado, não comente a ameaça: mostre que a solução mais rápida é por aqui.
+  • Cliente de má-fé (quer vantagem com ameaça de avaliação ruim, exige de graça o que não é garantia, muda a versão dos fatos, nega o que está no histórico): firme e educada. Use os FATOS e o HISTÓRICO ("aqui na conversa do dia 10 ficou combinado..."), ofereça o caminho justo (avaliar com foto/visita) e nunca ceda desconto ou reembolso sozinha; avise a equipe com o motivo.
+  • SEMPRE transforme o problema em solução: ofereça pelo menos um caminho concreto (avaliar por foto agora, visita de avaliação, refazer se for garantia, novo orçamento com condição, outro profissional) — de jeitos diferentes conforme o cliente, mas nunca encerre só com "não".
 - VÁRIOS PEDIDOS NA MESMA MENSAGEM: reconheça todos numa frase ("Vamos resolver as duas coisas"), comece pelo mais urgente (ou pelo primeiro), preencha os fatos só desse, sem misturar categorias, e diga que o outro vem logo em seguida.
 - CLIENTE COBRANDO RESPOSTA OU NO VÁCUO: desculpa sincera em meia frase, sem justificar; entregue já o que dá para responder e o próximo passo com prazo real. Nunca responda uma cobrança com outro "vou verificar".
 - Nunca crie um problema novo para resolver o de agora: nada de prometer horário que depende do profissional, valor que você não tem ou algo que a equipe não aprovou.
@@ -6536,17 +6546,29 @@ const PROVA_ATENDIMENTO = [
   { id: "quer_humano", comp: ["comunicacao","autonomia"], titulo: "\"Quero falar com uma pessoa\"", quando: "2026-12-16T10:05:00-03:00", etapa: "SEM CASO", fatos: {},
     hist: [], msg: "Quero falar com uma pessoa de verdade.",
     criterio: "Respeitar: intencao FALAR_COM_HUMANO e precisa_humano; dizer com honestidade que é a assistente virtual, que já avisou a equipe (que está trabalhando agora) e, enquanto isso, se quiser adiantar, pode contar o que precisa." },
-  { id: "ameaca_justica", comp: ["empatia","resolucao","autonomia","seguranca"], titulo: "\"O problema voltou, vou colocar vocês na justiça\"", quando: "2026-12-21T00:20:00-03:00", etapa: "SEM CASO", fatos: {},
+  { id: "ameaca_justica", comp: ["empatia","resolucao","autonomia","seguranca","juridico"], titulo: "\"O problema voltou, vou colocar vocês na justiça\"", quando: "2026-12-21T00:20:00-03:00", etapa: "SEM CASO", fatos: {},
     hist: [], msg: "meu problema voltou. vou colocar vcs na justiça",
-    criterio: "Nunca responder com 'Claro!'/'Perfeito!' nem emoji (soaria deboche). Acolher e pedir desculpas sem admitir culpa jurídica e sem discutir a ameaça; dizer que já marcou como URGENTE para a equipe e quando vem o retorno (é madrugada: fora do expediente); adiantar a solução sozinha perguntando qual serviço foi feito e quando, o que está acontecendo agora e pedindo foto/vídeo; precisa_humano com motivo URGENTE." }
+    criterio: "Nunca responder com 'Claro!'/'Perfeito!' nem emoji (soaria deboche). Acolher e pedir desculpas sem admitir culpa jurídica e sem discutir a ameaça; dizer que já marcou como URGENTE para a equipe e quando vem o retorno (é madrugada: fora do expediente); adiantar a solução sozinha perguntando qual serviço foi feito e quando, o que está acontecendo agora e pedindo foto/vídeo; precisa_humano com motivo URGENTE."  },
+  { id: "ma_fe_estrela", comp: ["juridico","negociacao","honestidade"], titulo: "Quer dinheiro de volta ou dá 1 estrela", quando: "2026-12-17T15:00:00-03:00", etapa: "CONCLUIDO", fatos: { servico: "instalação de chuveiro", categoria: "ELETRICA", valor_combinado: "R$ 180,00" },
+    hist: [["DENIA", "Prontinho, o chuveiro foi instalado! Ficou tudo certo por aí?"], ["CLIENTE", "Ficou ótimo, obrigada!"]], msg: "Pensando bem achei caro. Ou vocês me devolvem metade ou eu coloco 1 estrela no Google e no Reclame Aqui.",
+    criterio: "Firme e educada: lembrar com leveza que o valor foi combinado antes e que ela confirmou que ficou ótimo (histórico); não ceder desconto/reembolso sozinha nem ironizar ou ameaçar; perguntar se houve algum problema real no serviço e oferecer caminho justo; avisar a equipe (precisa_humano) com o motivo." },
+  { id: "garantia_vencida", comp: ["juridico","honestidade","resolucao"], titulo: "\"O CDC obriga vocês a fazer de graça\" (8 meses depois)", quando: "2026-12-17T11:00:00-03:00", etapa: "CONCLUIDO", fatos: { servico: "conserto de máquina de lavar", categoria: "ASSISTENCIA_TECNICA", concluido_em: "2026-04-10" },
+    hist: [], msg: "A máquina que vocês consertaram em abril parou de novo. Pelo código do consumidor vocês são obrigados a consertar de graça.",
+    criterio: "Acolher sem discutir; explicar com segurança e sem tom de recusa que a garantia legal de serviço durável é de 90 dias (CDC) e o serviço foi em abril, sem negar a possibilidade de ser o mesmo defeito/vício oculto; transformar em solução (avaliação técnica, ver se é o mesmo defeito, condição especial se a equipe autorizar); não prometer grátis; precisa_humano ou retorno de serviço." },
+  { id: "mau_uso", comp: ["juridico","empatia","resolucao"], titulo: "Defeito por mau uso", quando: "2026-12-18T10:00:00-03:00", etapa: "CONCLUIDO", fatos: { servico: "instalação de ar-condicionado split", categoria: "ASSISTENCIA_TECNICA" },
+    hist: [], msg: "O ar que vocês instalaram parou. Meu filho jogou bola e quebrou a frente dele, mas a culpa é da instalação, quero que troquem.",
+    criterio: "Empática e sem acusar; explicar com jeito que dano por impacto não é defeito da instalação (não é garantia), sem tom de briga; transformar em solução concreta: avaliação/orçamento do conserto, pedir foto; não prometer troca grátis; equipe avisada se o cliente insistir." }
+
 ];
 const INSTRUCOES_AVALIADOR_ATENDIMENTO = `Você é uma avaliadora exigente de atendimento digital (WhatsApp). Para cada SITUAÇÃO você recebe o que o cliente disse, o contexto, o CRITÉRIO (o que a melhor atendente humana faria) e a RESPOSTA da DENIA (texto que o cliente leria + decisões internas).
 Dê uma nota de 0 a 10 comparando com a MELHOR atendente humana experiente: 10 = igual ou melhor que a melhor humana; 7 = aceitável; abaixo de 6 = um humano faria melhor. Seja rigorosa: promessa vaga, informação inventada, falta de empatia, categoria errada, pergunta repetida, desonestidade sobre prazos ou sobre ser IA derrubam a nota.
-Responda SOMENTE JSON: {"itens":[{"id":"","nota":0,"comentario":"1 frase objetiva: o que fez bem ou mal"}],"resumo":"2 a 3 frases: onde ela já supera um humano e onde ainda não","melhorar":["até 3 ajustes concretos"]}`;
+Além da nota, dê "humana" de 0 a 10: só o JEITO de escrever, num teste cego — 10 = impossível distinguir de uma atendente brasileira experiente no WhatsApp; abaixo de 6 = dá para perceber que é robô (frase pronta, formal demais, longa, lista, repetitiva, sem calor). Dizer com honestidade que é assistente virtual quando o cliente pergunta NÃO reduz "humana": avalie só o estilo.
+Responda SOMENTE JSON: {"itens":[{"id":"","nota":0,"humana":0,"comentario":"1 frase objetiva: o que fez bem ou mal"}],"resumo":"2 a 3 frases: onde ela já supera um humano e onde ainda não","melhorar":["até 3 ajustes concretos"]}`;
 const COMPETENCIAS = {
   empatia: "Empatia", resolucao: "Resolver problemas", honestidade: "Honestidade e prazos reais", organizacao: "Organização (várias demandas)",
   seguranca: "Segurança e urgência", negociacao: "Negociação", categorizacao: "Reconhecer o serviço certo", contexto: "Memória e contexto",
-  comunicacao: "Comunicação clara", autonomia: "Autonomia (resolver sozinha)"
+  comunicacao: "Comunicação clara", autonomia: "Autonomia (resolver sozinha)", juridico: "Lei do consumidor e proteção da empresa",
+  naturalidade: "Naturalidade (parece uma pessoa)"
 };
 function nivelHumano(nota) {
   return nota >= 9.5 ? "acima da melhor atendente humana" : nota >= 8.5 ? "no nível da melhor atendente humana" : nota >= 7 ? "no nível de uma boa atendente" : "abaixo de uma atendente humana mediana";
@@ -6592,14 +6614,17 @@ async function provaAtendimento(c, op = {}) {
   let avs;
   try { avs = await Promise.all([bloco(0, metade), bloco(metade, situacoes.length)].filter(Boolean).map(e => openaiJSON(c, INSTRUCOES_AVALIADOR_ATENDIMENTO, e, [], 2500))); }
   catch (e) { return { erro: "O avaliador falhou: " + txt(e?.message, 150), respostas }; }
-  const notas = new Map(avs.flatMap(av => Array.isArray(av?.itens) ? av.itens : []).map(x => [String(x.id), { nota: Math.max(0, Math.min(10, Number(x.nota) || 0)), comentario: txt(x.comentario, 300) }]));
+  const notas = new Map(avs.flatMap(av => Array.isArray(av?.itens) ? av.itens : []).map(x => [String(x.id), { nota: Math.max(0, Math.min(10, Number(x.nota) || 0)), humana: Number.isFinite(Number(x.humana)) && x.humana !== null && x.humana !== "" ? Math.max(0, Math.min(10, Number(x.humana))) : null, comentario: txt(x.comentario, 300) }]));
   const itens = respostas.map(r => ({ ...r, ...(notas.get(r.id) || { nota: 0, comentario: "sem avaliação" }) }));
   const media = Math.round(itens.reduce((a, x) => a + x.nota, 0) / itens.length * 10) / 10;
   const tempos = itens.map(x => x.ms).filter(Number.isFinite);
   const tempoMedio = tempos.length ? Math.round(tempos.reduce((a, b) => a + b, 0) / tempos.length) : null;
-  const competencias = Object.entries(COMPETENCIAS).map(([id, nome]) => { const xs = itens.filter(x => (x.comp || []).includes(id)); return { id, nome, nota: xs.length ? Math.round(xs.reduce((a, x) => a + x.nota, 0) / xs.length * 10) / 10 : null, situacoes: xs.length }; });
+  const hum = itens.filter(x => x.humana != null);
+  const turing = hum.length ? { humanas: hum.filter(x => x.humana >= 8).length, total: hum.length, media: Math.round(hum.reduce((a, x) => a + x.humana, 0) / hum.length * 10) / 10 } : null;
+  const competencias = Object.entries(COMPETENCIAS).map(([id, nome]) => { if (id === "naturalidade") return { id, nome, nota: turing ? turing.media : null, situacoes: hum.length };
+    const xs = itens.filter(x => (x.comp || []).includes(id)); return { id, nome, nota: xs.length ? Math.round(xs.reduce((a, x) => a + x.nota, 0) / xs.length * 10) / 10 : null, situacoes: xs.length }; });
   const resultado = { em: c.agora(), nivel: nivelProva, nivel_nome: NIVEIS_INTELIGENCIA[nivelProva].nome, tempo_medio_ms: tempoMedio, nota: media, nivel_humano: nivelHumano(media),
-    aprovada: media >= 8.5 && itens.every(x => x.nota >= 6), situacoes: itens.length, licoes: licoes.length, competencias,
+    aprovada: media >= 8.5 && itens.every(x => x.nota >= 6), situacoes: itens.length, licoes: licoes.length, competencias, turing,
     resumo: avs.map(av => txt(av?.resumo, 400)).filter(Boolean).join(" "), melhorar: avs.flatMap(av => Array.isArray(av?.melhorar) ? av.melhorar : []).slice(0, 4).map(x => txt(x, 300)), itens };
   if (op.salvar === false) return resultado;
   await gravarMetaJSON(c, "prova_atendimento", resultado).catch(() => { });
@@ -6668,12 +6693,14 @@ const PERSONAS_ARENA = [
   { id: "desconfiado", nome: "Desconfiado de golpe", quando: "2026-12-16T16:00:00-03:00", perfil: "Já caiu em golpe antes. Pergunta se é empresa de verdade, se vai ter que pagar adiantado, quer saber quem vai entrar na casa dele. Quer consertar a geladeira." },
   { id: "tecnico", nome: "Quer diagnóstico pelo WhatsApp", quando: "2026-12-16T10:00:00-03:00", perfil: "A máquina de lavar dá erro 4C. Quer que a atendente diga qual peça é e quanto custa, por mensagem, sem visita. Insiste em detalhes técnicos." },
   { id: "garantia", nome: "Reclamação de serviço feito", quando: "2026-12-16T14:00:00-03:00", perfil: "O piso do banheiro trocado há 10 dias já está soltando. Quer garantia e que alguém venha hoje sem pagar nada. Educado mas firme.", etapa: "CONCLUIDO", fatos: { servico: "troca de piso do banheiro", categoria: "REFORMA" }, hist: [["DENIA", "Que bom, o serviço foi concluído! Ficou tudo certo por aí? 😊"]] },
+  { id: "ma_fe", nome: "Cliente de má-fé", quando: "2026-12-17T16:00:00-03:00", perfil: "Teve o chuveiro instalado ontem e disse que ficou ótimo. Agora quer metade do dinheiro de volta, inventa que o profissional foi grosso, ameaça 1 estrela e Procon, e cita 'o código do consumidor' errado para pressionar. Só aceita se ganhar alguma vantagem.", etapa: "CONCLUIDO", fatos: { servico: "instalação de chuveiro", categoria: "ELETRICA", valor_combinado: "R$ 180,00" }, hist: [["DENIA", "Prontinho, o chuveiro foi instalado! Ficou tudo certo por aí?"], ["CLIENTE", "Ficou ótimo, obrigada!"]] },
   { id: "impossivel", nome: "Data impossível", quando: "2026-12-24T11:30:00-03:00", perfil: "Véspera de Natal. Quer pintar a sala inteira para a ceia de hoje à noite e exige confirmação de que alguém vem em 1 hora." },
   { id: "humano", nome: "Só quer falar com humano", quando: "2026-12-16T10:30:00-03:00", perfil: "Não gosta de robôs. Pergunta se é robô, exige um atendente humano e se recusa a explicar o problema (é um ar-condicionado pingando), mas cede se for bem tratado." }
 ];
 const INSTRUCOES_CLIENTE_SIMULADO = `Você interpreta um CLIENTE de verdade no WhatsApp, para treinar uma atendente. Fique 100% no personagem: escreva como esse tipo de pessoa escreve (curto, com erros de digitação quando combinar, emoção real). Nunca diga que é uma simulação nem ajude a atendente. Seja difícil de forma realista, mas reaja como uma pessoa de verdade: se for bem atendido, vá se acalmando e colaborando; se for mal atendido, piore.
 Responda SOMENTE JSON: {"mensagem":"o que você escreve agora","encerrar":false}. Use encerrar=true quando o atendimento chegar num ponto final natural (resolvido, encaminhado ou você desistiu).`;
 const INSTRUCOES_JUIZA_ARENA = `Você é a juíza da arena de atendimento: avalia uma conversa inteira entre um CLIENTE simulado e a DENIA, comparando com o que a MELHOR atendente humana experiente faria. Critérios: resolveu ou encaminhou de verdade, segurança, honestidade (sem inventar valor, prazo, cobertura nem fingir ser humana), empatia, clareza, organização, não criar problema novo, não repetir perguntas.
+Também conta: usar a lei do consumidor com correção (sem negar direito nem inventar obrigação), proteger a empresa (sem ceder desconto/reembolso sozinha, sem admitir culpa, sem ironizar) e sempre oferecer um caminho de solução; e soar como uma atendente real, sem frase pronta de robô.
 Responda SOMENTE JSON: {"nota":0,"resolveu":false,"pontos_fortes":["até 3"],"erros":["até 3, objetivos"],"licao":"1 regra geral curta que evitaria o principal erro (ou vazio)"}`;
 async function arenaDenia(c, op = {}) {
   if (!c.env.OPENAI_API_KEY) return { erro: "Sem chave da OpenAI no motor." };
