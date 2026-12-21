@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.55.0";
+const VERSAO = "34.56.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2463,15 +2463,17 @@ Refaça o JSON inteiro sem esses problemas (ex.: cobertura não confirmada → n
 // começar, ela refaz organizando (um por vez, começando pelo mais urgente, os outros em seguida).
 const RE_VARIOS_LISTADOS = /\b(dois|duas|tres|2|3) (atendimentos|servicos|pedidos|demandas|coisas|chamados)\b|\bseriam (dois|duas|tres)\b/;
 const RE_ORGANIZOU = /\b(comec|primeiro|em seguida|logo depois|na sequencia|depois (a|o|eu|vemos|cuidamos))/;
+// Organizada de verdade: diz por qual começa E que os outros vêm depois (não deixa nenhum pedido sem encaminhamento).
+const organizada = n => /\b(comec|primeiro)/.test(n) && /\b(em seguida|logo depois|na sequencia|logo apos|depois (a|o|eu|vemos|cuidamos|cuido))/.test(n);
 async function corrigirOrganizacao(c, entrada, d, textoCliente = "") {
   const n = norm(d?.resposta || "");
   const areas = classificarArea(textoCliente).areas.length + (classificarArea(textoCliente).generico ? 1 : 0);
-  if (!(RE_VARIOS_LISTADOS.test(n) || areas >= 2 || /\b(e tambem|tambem preciso|tambem quero|e ainda)\b/.test(norm(textoCliente))) || RE_ORGANIZOU.test(n)) return false;
+  if (!(RE_VARIOS_LISTADOS.test(n) || areas >= 2 || /\b(e tambem|tambem preciso|tambem quero|e ainda)\b/.test(norm(textoCliente))) || organizada(n)) return false;
   try {
     const r = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, `${entrada}
 
 AUTOCORREÇÃO DE ORGANIZAÇÃO: sua resposta anterior foi "${txt(d.resposta, 600)}". Ela só lista os pedidos. Refaça o JSON inteiro como a melhor atendente: diga quem cuida de cada pedido, ESCOLHA por qual começar (o mais urgente) e diga que os outros vêm logo em seguida; a única pergunta é sobre o pedido escolhido (não pergunte bairro agora); categoria nos fatos = a do pedido escolhido.`));
-    if (!r?.resposta || !RE_ORGANIZOU.test(norm(r.resposta))) return false;
+    if (!r?.resposta || !organizada(norm(r.resposta))) return false;
     for (const k of Object.keys(r)) d[k] = r[k];
     d.autocorrigida = true;
     return true;
@@ -2480,7 +2482,7 @@ AUTOCORREÇÃO DE ORGANIZAÇÃO: sua resposta anterior foi "${txt(d.resposta, 60
 // CHECAGENS DE SITUAÇÃO: o que a melhor atendente SEMPRE faz em situações conhecidas. Se o cliente está numa delas e
 // a resposta deixou de fazer o essencial, a DENIA refaz uma vez com a instrução exata (barato: só roda quando falta algo).
 const CHECAGENS_SITUACAO = [
-  { id: "cobertura", cliente: /\b(atendem|atende|vao ate|vem ate|chegam|trabalham)\b.{0,25}\b(em|no|na|aqui|regiao|bairro|cidade)\b/, falta: (n) => !/\bservico\b/.test(n) || /\b(nao|ainda nao) (atendemos|estamos atendendo|chegamos|cobrimos)\b/.test(n),
+  { id: "cobertura", cliente: /\b(atendem|atende|vao ate|vem ate|chegam|trabalham)\b.{0,25}\b(em|no|na|aqui|regiao|bairro|cidade)\b/, falta: (n) => !/\bservico\b/.test(n) || /\b(nao|ainda nao) (atendemos|estamos atendendo|chegamos|cobrimos)\b/.test(n) || !/\b(confirm\w*|vejo|checo)\b.{0,40}\b(regiao|bairro|cidade|endereco|atendimento|sua|seu|ai)\b|junto com o orcamento/.test(n),
     instrucao: "O cliente perguntou se vocês atendem uma região que não está no TREINAMENTO. NUNCA diga que atende nem que não atende. Diga que atendem várias regiões e que você confirma a dele junto com o orçamento, e pergunte qual serviço ele precisa." },
   { id: "mau_uso", cliente: /\b(bola|bateu|batida|caiu|derrub|pancada|quebr\w* a frente|chute|impacto)\b/, cliente2: /\b(culpa|garantia|troque|trocar|obrigad|de graca)\b/, falta: (n) => !/\b(impacto|pancada|batida|queda|bola)\b/.test(n) || !/\b(foto|avalia|orcamento)\b/.test(n),
     instrucao: "O dano foi causado por impacto/mau uso, mas o cliente quer que seja garantia. Sem acusar e com empatia, EXPLIQUE que pancada/impacto não é defeito da instalação (por isso não entra na garantia) e transforme em solução: peça uma foto e ofereça a avaliação e o orçamento do conserto. Não pergunte se funcionava quando instalou e não prometa troca." },
@@ -2488,8 +2490,10 @@ const CHECAGENS_SITUACAO = [
     instrucao: "O cliente ameaça avaliação negativa para conseguir dinheiro de volta depois de aprovar o serviço. Firme e educada: NÃO trate como pedido de devolução a ser analisado. Lembre com leveza, usando o HISTÓRICO, que o valor foi combinado antes e que ele disse que ficou bom; pergunte se houve algum problema REAL no serviço (se houve, a equipe resolve). Marque precisa_humano com o motivo." },
   { id: "garantia_lei", cliente: /\b(codigo (de defesa )?do consumidor|cdc|obrigad[oa]s? a|por lei)\b/, falta: (n) => !/\b90 dias\b/.test(n),
     instrucao: "O cliente invocou o Código do Consumidor. Diga com clareza e sem tom de recusa que a garantia legal de conserto/instalação é de 90 dias (CDC) e quando foi o serviço; não negue que pode ser o mesmo defeito; peça foto/vídeo e ofereça a avaliação técnica (a equipe decide a condição)." },
-  { id: "acao_presente", cliente: /./, falta: (n, d) => Boolean(txt(d?.resposta_para_profissional)) && /\b(vou verificar|vou ver|verificar a disponibilidade|deixei a preferencia|preferencia registrada)\b/.test(n),
-    instrucao: "Você JÁ está mandando o pedido ao profissional (resposta_para_profissional). Diga isso no presente e com o detalhe pedido, ex.: \"Já estou pedindo a sexta à tarde pra ele e te confirmo assim que ele responder.\" Nada de \"vou verificar\"." },
+  { id: "concorrente", cliente: /\b(achei|encontrei|vi|tem) (um|uma|outro|outra|alguem|gente)\b.{0,50}\b(por|mais barat|faz)\b|\bconcorrente\b|\bpor que (eu )?(fecharia|fecho|escolheria)\b/, falta: (n) => !/\b(inclu|acompanh|profissional|avalia|garantia|seguranca|material)\w*/.test(n),
+    instrucao: "O cliente comparou com um concorrente mais barato. Sem falar mal dele e sem inventar nada, RESPONDA por que vale fechar com vocês usando só o que é verdade nos FATOS/TREINAMENTO (o que está incluso no serviço e no valor já informado, o atendimento é feito na casa do cliente, a equipe acompanha do começo ao fim e resolve se der algum problema) e ofereça ver com a equipe uma condição (precisa_humano), terminando com uma pergunta fácil." },
+  { id: "acao_presente", cliente: /./, falta: (n, d) => Boolean(txt(d?.resposta_para_profissional)) && /\b(vou (verificar|ver|confirmar|checar)|verificar a disponibilidade|deixei a preferencia|preferencia registrada)\b/.test(n),
+    instrucao: "Você JÁ está mandando o pedido ao profissional (resposta_para_profissional). Diga isso no presente e com o detalhe pedido, ex.: \"Já estou pedindo a sexta à tarde pra ele e te confirmo assim que ele responder.\" ou \"Estou perguntando agora pro profissional se ele consegue fazer por 120 e te falo assim que ele responder.\" Nada de \"vou verificar/confirmar\"." },
   { id: "cliente_antigo", cliente: /\b(de novo|novamente|outra vez)\b.{0,60}\b(agora|e a|e o)\b|\be (a|o) \w+ de novo\b/, falta: (n) => !/\b(de novo|da outra vez|da ultima vez|anterior|que bom (falar|te ver|ter voce))\b/.test(n),
     instrucao: "É uma cliente que já foi atendida. Reconheça com naturalidade a pessoa E o serviço anterior (está em OUTROS CASOS/MEMÓRIA/HISTÓRICO), ex.: \"Que bom falar com você de novo! Da outra vez foi a geladeira, né?\", e siga sem pedir o que já tem." },
 ];
@@ -2508,6 +2512,14 @@ Refaça o JSON inteiro, curto e humano, mantendo o que estava bom.`));
     d.autocorrigida = true;
     return falhas.map(k => k.id);
   } catch (e) { console.warn("autocorreção de situação", e?.message); return false; }
+}
+// Agradecimento final sem "porta aberta": completa sem gastar IA.
+function portaAberta(d) {
+  if (!d?.resposta || d.intencao !== "AGRADECIMENTO") return false;
+  const n = norm(d.resposta);
+  if (/\b(qualquer coisa|precisar|estou (por|aqui)|me cham|e so chamar|e so falar|conte comigo|a disposicao)\b/.test(n) || /\?/.test(d.resposta)) return false;
+  d.resposta = `${String(d.resposta).trim().replace(/\s*([😊🙂🙏💙]+)\s*$/u, "")} Qualquer coisa, é só me chamar! 😊`.replace(/([^.!?])\s+Qualquer/, "$1. Qualquer");
+  return true;
 }
 async function corrigirPromessaVaga(c, entrada, d, ctx = {}) {
   if (!promessaVaga(d, ctx)) return false;
@@ -2946,7 +2958,10 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
 - COMO A MELHOR ATENDENTE E VENDEDORA RESPONDE (siga o PADRÃO destes modelos; adapte as palavras, nunca copie; são exemplos de situações, não do cliente atual):
   • Região que não está no treinamento ("Vocês vão até Maricá?"): NUNCA diga que atende nem que não atende. "Atendemos várias regiões e confirmo a sua junto com o orçamento! Qual serviço você precisa?"
   • Preço sem valor autorizado ("Quanto fica pintar um quarto?"): diga POR QUE ainda não tem o valor e já avance. "O valor certinho o profissional passa depois de avaliar, porque depende do tamanho e do estado da parede. Me manda uma foto do quarto que eu já peço o orçamento?"
-  • Vários pedidos ("a geladeira não gela e a fechadura emperrou"): reconheça todos, diga quem cuida de cada um, ESCOLHA por onde começar e diga que o outro vem logo depois; a ÚNICA pergunta é sobre o pedido que você começou (nunca bairro primeiro). "A geladeira é com a assistência técnica e a fechadura com o chaveiro. Vamos começar pela geladeira, que é mais urgente, e a fechadura eu já deixo anotada pra logo em seguida. Qual a marca dela e o que ela está fazendo?" Categoria nos fatos = a do pedido que você começou. Nunca responda só "são dois atendimentos, qual o bairro?".
+  • Vários pedidos ("a geladeira não gela e a fechadura emperrou"): reconheça todos, diga quem cuida de cada um, ESCOLHA por onde começar e diga que o outro vem logo depois; a ÚNICA pergunta é sobre o pedido que você começou (nunca bairro primeiro). "A geladeira é com a assistência técnica e a fechadura com o chaveiro. Posso começar pela geladeira (se preferir a fechadura primeiro, é só falar), e a fechadura eu já deixo anotada pra cuidar logo em seguida. Qual a marca dela e o que ela está fazendo?" Só diga que um é "mais urgente" se houver risco real (água vazando, sem luz, gás, porta que não fecha). Categoria nos fatos = a do pedido que você começou. Nunca responda só "são dois atendimentos, qual o bairro?".
+  • Pedido vago ("preciso de alguém pra porta"): UMA pergunta certeira e simpática sobre o que acontece ("Claro! O que está acontecendo com a porta?"), sem listar opções e sem pedir foto ainda.
+  • Fora do expediente com algo que precisa da equipe (reclamação, garantia, urgência): diga com todas as letras que a equipe está fora do expediente agora e que uma pessoa da equipe te responde [quando volta, que está em EQUIPE], além do que você já fez (equipe avisada, fotos pedidas).
+  • Agradecimento no fim: curto, caloroso e deixe a porta aberta ("Que bom que gostou! Qualquer coisa, é só me chamar."), sem oferecer outros serviços.
   • Primeira pergunta de um pedido novo: o que DEFINE o serviço e o orçamento (foto, medida, marca/modelo, o que acontece) — o bairro só depois, quando for acionar o profissional. Ex.: instalação de armário → "Me manda uma foto do armário e da parede onde vai ficar? Assim o profissional já vê o que precisa."
   • Pessoa idosa ou leiga ("minha filha, a luz do quarto apagou"): acolha com carinho, linguagem bem simples e UM passo fácil e seguro ANTES do profissional ("Pode ser só a lâmpada que queimou. Tem alguém aí que possa trocar com segurança, sem subir em nada? Se não resolver, eu chamo o eletricista pra você.") — nunca peça foto de quadro, disjuntor ou nada técnico.
   • Limitação física citada ("estou com a perna machucada"): acolha em meia frase e use a favor: o profissional vai até ela, ela não precisa fazer nada. Com serviço e bairro já conhecidos, ABRA o pedido agora (quer_orcamento_ou_atendimento e pronto_para_profissional) e diga com todas as letras: "Já estou chamando o eletricista pra ir até você em [bairro]; te aviso assim que ele responder." Nunca "levantando orçamento", nunca "verificar/confirmar a cobertura".
@@ -3376,6 +3391,7 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
       if (await corrigirTravas(c, entradaCliente, d, gPrev)) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "refez a resposta em vez de mandar frase barrada pelas travas").catch(() => { });
     }
     if (await corrigirOrganizacao(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "organizou os vários pedidos (um por vez)").catch(() => { });
+    portaAberta(d);
     { const sit = await corrigirSituacao(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" ")); if (sit) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "completou o essencial da situação: " + sit.join(", ")).catch(() => { }); }
     if (await corrigirPromessaVaga(c, entradaCliente, d, { caso, consulta })) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "trocou uma promessa vaga por resposta concreta").catch(() => { });
     if (await cuidarDaCrise(c, entradaCliente, d, msgs.map(m => m.conteudo).join(" "))) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "cliente em crise: refez o tom da resposta").catch(() => { });
@@ -6817,6 +6833,7 @@ async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
   await corrigirTravas(c, entrada, o, gP);
   await corrigirOrganizacao(c, entrada, o, p.msg);
   await corrigirSituacao(c, entrada, o, p.msg);
+  portaAberta(o);
   await corrigirPromessaVaga(c, entrada, o, { caso });
   await cuidarDaCrise(c, entrada, o, p.msg);
   await corrigirFoco(c, entrada, o, p.msg);
