@@ -2095,6 +2095,14 @@
         } catch (er) { aviso(er.message, "erro"); b.disabled = false; b.textContent = "Fazer a prova agora"; }
       }, "btn-primario btn-pequeno");
       if (rodando) fazer.disabled = true;
+      // Diagnóstico em texto: as situações abaixo de 8,5 com a resposta e o comentário da avaliadora, para colar e analisar.
+      const copiar = pv ? botao("Copiar diagnóstico", async () => {
+        const fr = [...(pv.itens || [])].filter(x => x.nota == null || x.nota < 8.5).sort((a, b) => (a.nota ?? -1) - (b.nota ?? -1));
+        const t = [`Prova DENIA — nota ${pv.nota}/10 (nível ${pv.nivel || "-"}${pv.nivel_nome ? " " + pv.nivel_nome : ""}, margem ±${pv.margem ?? "-"}) — ${new Date(pv.em).toLocaleString(LOCALE)}`, `Situações abaixo de 8,5: ${fr.length}`, "",
+          ...fr.map(x => `[${x.nota ?? "sem nota"}] ${x.titulo} (${x.id})\nCliente: ${x.cliente}\nDENIA: ${x.resposta}\nDecisões: intenção ${x.intencao || "-"}, humano ${x.precisa_humano ? "sim" : "não"}, categoria ${x.categoria || "-"}\nAvaliadora: ${x.comentario || "-"}\n`)].join("\n");
+        try { await navigator.clipboard.writeText(t); aviso("Diagnóstico copiado. É só colar na conversa.", "ok"); }
+        catch { const ta = h("textarea", { class: "entrada", rows: "14", readonly: true }); ta.value = t; modal({ titulo: "Diagnóstico", conteudo: ta, confirmar: "Fechar", soInformar: true }); }
+      }, "btn-secundario btn-pequeno") : null;
       const reguaInteligencia = pc => {
         const enche = h("div", { class: "regua-enche" }); enche.style.width = pc + "%";
         return h("div", { class: "regua-ia", title: "Régua linear de 0 a 100%" },
@@ -2106,7 +2114,7 @@
         h("strong", { text: `${x.nota == null ? "sem nota" : x.nota + "/10"} · ${x.titulo}${x.divergencia >= 2 ? " (as duas avaliações divergiram)" : ""}`, style: `color:${corN(x.nota ?? 0)}` }), h("span", { class: "sub", text: "Cliente: " + x.cliente }), h("span", { class: "sub", text: "DENIA: " + x.resposta }),
         x.raciocinio ? h("span", { class: "sub", text: "O que ela pensou: " + x.raciocinio }) : null, x.comentario ? h("span", { class: "sub", text: "Avaliadora: " + x.comentario }) : null)))), confirmar: "Fechar", soInformar: true }), "btn-secundario btn-pequeno") : null;
       caixa.replaceChildren(h("section", { class: "cartao vidro" },
-        h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Prova de atendimento (teste de inteligência)" }), h("div", { class: "acoes" }, ver, fazer)),
+        h("div", { class: "cabeca-grafico" }, h("h3", { style: "margin:0", text: "Prova de atendimento (teste de inteligência)" }), h("div", { class: "acoes" }, ver, copiar, fazer)),
         h("p", { class: "sub", text: "29 situações difíceis e reais (senhora com chuveiro frio e joelho ruim, reclamação no sábado à noite, ameaça de processo, cliente de má-fé, garantia vencida e o \"código do consumidor\", mau uso, cliente no vácuo, cheiro de gás, golpe do pix por fora, três pedidos num áudio, cliente furioso, concorrente mais barato, \"você é robô?\", garantia, urgência no domingo…). Cada uma passa pelo mesmo cérebro que atende os clientes, e uma avaliadora compara com o que a MELHOR atendente humana faria. Aprovada = média 8,5 ou mais e nenhuma situação abaixo de 6. Acima de 9,5 = acima da melhor atendente humana." }),
         pv ? h("div", { class: "cerebro-exame" },
           h("div", { class: "cerebro-nota", style: `--cor:${corN(pv.nota)}` }, h("strong", { text: String(pv.nota) }), h("span", { text: "de 10" })),
@@ -2332,11 +2340,11 @@
     async function abaTreino(corpo) {
       let r;
       try { r = await api("/api/cerebro/lab/treino"); } catch (e) { corpo.replaceChildren(h("p", { class: "nota nota-alerta", text: e.message })); return; }
-      const treinar = rodadas => async (_e, b) => {
+      const treinar = (rodadas, meta) => async (_e, b) => {
         b.disabled = true; b.textContent = "Treinando… (pode levar alguns minutos)";
         try {
-          await api("/api/cerebro/lab/treino", { metodo: "POST", corpo: { rodadas } });
-          for (let i = 0; i < 80; i++) { await new Promise(ok => setTimeout(ok, 8000)); if (!corpo.isConnected) return; const n = await api("/api/cerebro/lab/treino").catch(() => null); if (n && !n.rodando) { const t = (n.treinos || []).at(-1); aviso(t ? `Treino concluído: ${t.inicial} → ${t.final}` : "Treino concluído.", "ok"); return abaTreino(corpo); } }
+          await api("/api/cerebro/lab/treino", { metodo: "POST", corpo: meta ? { rodadas, meta } : { rodadas } });
+          for (let i = 0; i < 160; i++) { await new Promise(ok => setTimeout(ok, 8000)); if (!corpo.isConnected) return; const n = await api("/api/cerebro/lab/treino").catch(() => null); if (n && !n.rodando) { const t = (n.treinos || []).at(-1); aviso(t ? `Treino concluído: ${t.inicial} → ${t.final}` : "Treino concluído.", "ok"); return abaTreino(corpo); } }
           aviso("O treino continua rodando. Volte mais tarde.", "erro");
         } catch (e) { aviso(e.message, "erro"); b.disabled = false; }
       };
@@ -2344,11 +2352,13 @@
       auto.addEventListener("change", async () => { try { await api("/api/cerebro/lab/treino", { metodo: "POST", corpo: { autotreino: auto.checked } }); aviso(auto.checked ? "Autoaprimoramento semanal ligado." : "Autoaprimoramento semanal desligado.", "ok"); } catch (e) { aviso(e.message, "erro"); auto.checked = !auto.checked; } });
       const b1 = botao(r.rodando ? "Treinando agora…" : "Treinar (1 rodada)", treinar(1), "btn-primario");
       const b3 = botao("Treino intensivo (3 rodadas)", treinar(3), "btn-secundario");
-      if (r.rodando) { b1.disabled = true; b3.disabled = true; }
+      const bMeta = botao("Treinar até 8,5 (até 6 rodadas)", treinar(6, 8.5), "btn-secundario");
+      bMeta.title = "Repete o ciclo prova → lições → prova até a nota chegar a 8,5 ou acabarem as 6 rodadas. Cada rodada custa cerca de duas provas.";
+      if (r.rodando) { b1.disabled = true; b3.disabled = true; bMeta.disabled = true; }
       corpo.replaceChildren(
         h("p", { class: "sub", text: "Como ela treina de verdade: faz a prova, uma treinadora estuda cada erro (e os da arena) e escreve lições gerais; ela refaz a prova com as lições e SÓ fica com elas se a nota subir. As lições entram em todo atendimento real. Cada rodada custa cerca de duas provas de IA." }),
         evolucaoProvas(r.provas || []),
-        h("div", { class: "acoes" }, b1, b3, h("label", { class: "lembrar" }, auto, " Autoaprimoramento toda segunda de madrugada (1 rodada + arena)")),
+        h("div", { class: "acoes" }, b1, b3, bMeta, h("label", { class: "lembrar" }, auto, " Autoaprimoramento toda segunda de madrugada (1 rodada + arena)")),
         blocoHumanos(r.humanos || {}, () => abaTreino(corpo)),
         listaCorrecoes(),
         h("h4", { style: "margin:12px 0 6px", text: `Lições do treino automático (${r.licoes.length})` }),

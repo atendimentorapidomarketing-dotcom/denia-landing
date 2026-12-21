@@ -3041,3 +3041,16 @@ test("Prova: cada situação é avaliada duas vezes (média) em blocos pequenos;
   assert.ok(r.prova.nota >= 9 && r.prova.nota <= 10); assert.equal(typeof r.prova.margem, "number");
   assert.ok(r.prova.porcentagem <= 50);
 });
+
+test("Treinar até a meta: repete as rodadas, aprende com as lições recusadas e para quando a nota chega à meta", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  a.llmCliente = (e) => decisao({ resposta: /LIÇÃO-BOA/.test(e) ? "Resposta excelente." : "Resposta fraca." });
+  a.llmAvaliador = (e) => { const ids = [...e.matchAll(/SITUAÇÃO (\S+) —/g)].map(m => m[1]); const boa = /Resposta excelente/.test(e); return { itens: ids.map(id => ({ id, nota: boa ? 9 : 7, humana: 8, comentario: "x" })), resumo: "", melhorar: [] }; };
+  const vistas = []; let n = 0;
+  a.llmTreinadora = (e) => { vistas.push(e); n++; return { licoes: [n === 1 ? "Lição que não ajuda em nada aqui." : "LIÇÃO-BOA: diga exatamente o próximo passo."], explicacao: "x" }; };
+  const r = await (await api(a, "/platform/self-training?esperar=1", { method: "POST", body: JSON.stringify({ rodadas: 6, meta: 8.5 }) })).json();
+  assert.equal(r.treino.inicial, 7); assert.equal(r.treino.final, 9);
+  assert.match(vistas[1], /NÃO MELHORARAM[\s\S]*Lição que não ajuda/, "a treinadora vê o que já falhou");
+  assert.equal(n, 2, "parou ao chegar na meta");
+  assert.match(r.treino.passos.at(-1).motivo, /meta 8.5/);
+});

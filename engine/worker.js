@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.51.0";
+const VERSAO = "34.52.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -5853,9 +5853,10 @@ async function platformApi(request, env, caminho, metodo) {
     } else if (metodo === "POST" && typeof corpo?.autotreino === "boolean") {
       await gravarMetaJSON(c, "autotreino", { ligado: corpo.autotreino });
     } else if (metodo === "POST") {
-      const rodadas = Math.max(1, Math.min(3, Number(corpo?.rodadas) || 1));
-      if (new URL(request.url).searchParams.get("esperar") === "1") return json({ sucesso: true, treino: await treinarDenia(c, { rodadas }) });
-      const iniciou = await emSegundoPlano(c, "treino_rodando", async () => { const k = criarContexto(c.env); await garantirSchema(k); await treinarDenia(k, { rodadas }); }, 40);
+      const rodadas = Math.max(1, Math.min(6, Number(corpo?.rodadas) || 1));
+      const meta = Math.max(0, Math.min(10, Number(corpo?.meta) || 0));
+      if (new URL(request.url).searchParams.get("esperar") === "1") return json({ sucesso: true, treino: await treinarDenia(c, { rodadas, meta }) });
+      const iniciou = await emSegundoPlano(c, "treino_rodando", async () => { const k = criarContexto(c.env); await garantirSchema(k); await treinarDenia(k, { rodadas, meta }); }, 90);
       return json({ sucesso: true, iniciado: iniciou, rodando: true });
     }
     return json({ sucesso: true, licoes: await licoesTreino(c), treinos: (await lerMetaJSON(c, "treinos_historico", [])).slice(-8), provas: (await lerMetaJSON(c, "provas_historico", [])).slice(-20),
@@ -6821,7 +6822,9 @@ Nunca escreva lição que contrarie as regras dela: não inventar valor, prazo o
 Mantenha as lições atuais que continuam úteis, junte as repetidas e remova as que não ajudam. No máximo 12 lições no total.
 Responda SOMENTE JSON: {"licoes":["..."],"explicacao":"1 frase: o que você mudou e por quê"}`;
 async function treinarDenia(cBase, op = {}) {
-  const rodadas = Math.max(1, Math.min(3, Number(op.rodadas) || 1));
+  const rodadas = Math.max(1, Math.min(6, Number(op.rodadas) || 1));
+  const meta = Number(op.meta) || 0; // "treinar até a meta": para quando a nota chega lá
+  const recusadas = []; // lições que já foram testadas e NÃO melhoraram: a treinadora aprende com elas também
   const novoC = () => { const k = criarContexto(cBase.env); k.nivelIA = cBase.nivelIA; return k; };
   let c = novoC();
   await garantirSchema(c);
@@ -6831,11 +6834,12 @@ async function treinarDenia(cBase, op = {}) {
   const passos = [{ etapa: "prova inicial", nota: base.nota, licoes: licoes.length }];
   const arena = (await lerMetaJSON(c, "arena_resultados", [])).filter(x => Number(x.nota) < 8.5).slice(-6);
   for (let r = 0; r < rodadas; r++) {
+    if (meta && base.nota >= meta) { passos.push({ etapa: `rodada ${r + 1}`, nota: base.nota, aceita: false, motivo: `meta ${meta} alcançada` }); break; }
     const fracos = base.itens.filter(x => x.nota != null && x.nota < 9).sort((a, b) => a.nota - b.nota).slice(0, 10);
     if (!fracos.length && !arena.length) { passos.push({ etapa: `rodada ${r + 1}`, nota: base.nota, aceita: false, motivo: "nenhuma situação abaixo de 9 para treinar" }); break; }
     const crit = id => PROVA_ATENDIMENTO.find(p => p.id === id)?.criterio || "";
     const corrF = textoCorrecoes(await correcoesFundadora(c).catch(() => []));
-    const entrada = `${corrF ? `CORREÇÕES DA FUNDADORA (já valem sempre; nunca escreva lição que as contradiga):\n${corrF}\n\n` : ""}LIÇÕES ATUAIS:\n${textoLicoes(licoes) || "(nenhuma)"}\n\nSITUAÇÕES EM QUE ELA FOI MAL:\n${fracos.map(x => `- ${x.titulo} (nota ${x.nota})\n  Cliente: ${x.cliente}\n  Critério: ${crit(x.id)}\n  Resposta dela: ${x.resposta}\n  Avaliadora: ${x.comentario}`).join("\n")}\n\nERROS NA ARENA (conversas simuladas):\n${arena.map(a => `- ${a.persona} (nota ${a.nota}): ${(a.erros || []).join("; ")}${a.licao ? " | sugestão: " + a.licao : ""}`).join("\n") || "(nenhum)"}`;
+    const entrada = `${corrF ? `CORREÇÕES DA FUNDADORA (já valem sempre; nunca escreva lição que as contradiga):\n${corrF}\n\n` : ""}LIÇÕES ATUAIS:\n${textoLicoes(licoes) || "(nenhuma)"}\n\nSITUAÇÕES EM QUE ELA FOI MAL:\n${fracos.map(x => `- ${x.titulo} (nota ${x.nota})\n  Cliente: ${x.cliente}\n  Critério: ${crit(x.id)}\n  Resposta dela: ${x.resposta}\n  Avaliadora: ${x.comentario}`).join("\n")}\n\nERROS NA ARENA (conversas simuladas):\n${arena.map(a => `- ${a.persona} (nota ${a.nota}): ${(a.erros || []).join("; ")}${a.licao ? " | sugestão: " + a.licao : ""}`).join("\n") || "(nenhum)"}${recusadas.length ? `\n\nLIÇÕES JÁ TESTADAS QUE NÃO MELHORARAM A NOTA (não repita; tente outra abordagem — mais concreta, dizendo exatamente o que escrever ao cliente):\n${recusadas.slice(-12).map(x => "- " + x).join("\n")}` : ""}`;
     let t;
     try { t = await openaiJSON(c, INSTRUCOES_TREINADORA, entrada, [], 1800); } catch (e) { passos.push({ etapa: `rodada ${r + 1}`, erro: txt(e?.message, 150) }); break; }
     const candidatas = (Array.isArray(t?.licoes) ? t.licoes : []).map(x => txt(x, 260)).filter(x => x.length > 15).slice(0, 12).map(texto => ({ texto, em: cBase.agora(), origem: "treino" }));
@@ -6845,6 +6849,7 @@ async function treinarDenia(cBase, op = {}) {
     if (teste.erro) { passos.push({ etapa: `rodada ${r + 1}`, erro: teste.erro }); break; }
     const aceita = teste.nota >= base.nota + 0.2 && teste.itens.filter(x => x.nota != null && x.nota < 6).length <= base.itens.filter(x => x.nota != null && x.nota < 6).length;
     passos.push({ etapa: `rodada ${r + 1}`, nota: teste.nota, antes: base.nota, aceita, licoes: candidatas.length, explicacao: txt(t?.explicacao, 300) });
+    if (!aceita) recusadas.push(...candidatas.filter(x => !licoes.some(l => l.texto === x.texto)).map(x => x.texto));
     if (aceita) {
       licoes = candidatas; base = teste;
       await gravarMetaJSON(c, "licoes_treino", licoes);

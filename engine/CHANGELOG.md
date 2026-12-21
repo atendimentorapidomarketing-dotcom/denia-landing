@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## 34.52.0 (plataforma 3.108.0)
+
+- Treino "até a meta": repete prova → lições → prova por até 6 rodadas e para quando a nota chega a 8,5.
+- A treinadora passa a ver as lições que já foram testadas e não melhoraram a nota, e tenta outra abordagem (mais concreta) em vez de repetir.
+- Botão "Copiar diagnóstico" na prova: copia as situações abaixo de 8,5 com a resposta, as decisões e o comentário da avaliadora.
+
 ## 34.51.0 (plataforma 3.107.0)
 
 - Prova de atendimento com medição estável: cada situação é avaliada duas vezes, em blocos de até 6, com esforço fixo (igual em qualquer nível); a nota é a média das duas. Antes, uma única avaliação rápida de 15 situações por vez fazia a nota oscilar ±0,5 entre rodadas — por isso nível 1, 2 e 5 se alternavam sem padrão.
