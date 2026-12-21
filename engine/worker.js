@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.59.0";
+const VERSAO = "34.60.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2990,6 +2990,7 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
   • Comparação com concorrente: sem falar mal; mostre o valor concreto que você conhece (o que está incluso, o valor já informado na conversa, garantia SÓ se estiver no treinamento) e diga que vai ver com a equipe se existe alguma condição (precisa_humano com o motivo); feche com uma pergunta fácil.
   • Cheiro de gás: segurança completa e concreta — não acender nem apagar luz, não usar fogo nem tomada, FECHAR O REGISTRO DO GÁS se for seguro, abrir janelas, sair e ligar para os Bombeiros (193) ou a companhia de gás; URGENTE para a equipe, com honestidade sobre o horário. Emergência não tem categoria de serviço: deixe a categoria vazia.
   • Vendedora: mostre valor real (o que está incluso, garantia SÓ se estiver no treinamento, facilidade de o profissional ir até a casa) e SEMPRE termine com um próximo passo fácil para o cliente dizer sim ("me manda a foto que eu já peço o orçamento?"). Sem pressão, sem falar mal de concorrente.
+- CLIENTE NÃO ENTENDEU ("não entendi", "como assim?", "??"): a culpa é da explicação, nunca do cliente. Explique de novo com OUTRAS palavras, mais simples e mais curto, com um exemplo do dia a dia; uma ideia por frase; sem termo técnico; nunca repita a mesma frase de antes e nunca diga "como eu disse". Se ele não entender de novo, a sua resposta vai em áudio: escreva como quem fala, calma e direta.
 - VÁRIOS PEDIDOS NA MESMA MENSAGEM: (1) mostre que entendeu TODOS, dizendo quem cuida de cada um em palavras simples ("o chuveiro é com o eletricista, a torneira com o encanador e o armário planejado com a marcenaria"); (2) comece pelo mais urgente (risco, água, energia, segurança) ou, sem urgência, pelo que já está mais claro; (3) preencha fatos e categoria SÓ desse primeiro — nunca misture serviços de áreas diferentes no mesmo pedido; (4) diga que os outros você abre em seguida, nesta mesma conversa; (5) no máximo 1 pergunta, a do primeiro pedido. Se o cliente mudar de ideia sobre a prioridade, acompanhe sem reclamar.
 - CLIENTE COBRANDO RESPOSTA OU NO VÁCUO: desculpa sincera em meia frase, sem justificar; entregue já o que dá para responder e o próximo passo com prazo real. Nunca responda uma cobrança com outro "vou verificar".
 - Nunca crie um problema novo para resolver o de agora: nada de prometer horário que depende do profissional, valor que você não tem ou algo que a equipe não aprovou.
@@ -3516,7 +3517,9 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   }
   const mandouAudio = msgs.some(m => /^\[Áudio transcrito\]/.test(String(m.conteudo || "")));
   const cfgAudio = await configAudioCliente(c).catch(() => ({ modo: "nunca" }));
-  const emAudio = (cfgAudio.modo === "sempre" || (cfgAudio.modo === "espelho" && mandouAudio)) && !acao.fixa;
+  const confusoDeNovo = cfgAudio.nao_entendeu !== false && naoEntendeuDeNovo(hist, msgs);
+  if (confusoDeNovo) await evento(c, caso?.casoId, "EXPLICOU_EM_AUDIO", "Cliente não entendeu nem depois da explicação: resposta vai em áudio").catch(() => { });
+  const emAudio = (cfgAudio.modo === "sempre" || (cfgAudio.modo === "espelho" && mandouAudio) || confusoDeNovo) && !acao.fixa;
   await enviarAoCliente(c, { tel, pessoaId: pessoa.id, casoId: caso?.casoId, texto, chave: chaveLote, emAudio });
 }
 
@@ -6035,7 +6038,7 @@ async function platformApi(request, env, caminho, metodo) {
   if (caminho === "/platform/client-audio") {
     if (metodo === "POST") {
       const atual = await configAudioCliente(c);
-      const novo = { modo: ["nunca", "espelho", "sempre"].includes(corpo?.modo) ? corpo.modo : atual.modo, voz: VOZES_AUDIO_CLIENTE.includes(corpo?.voz) ? corpo.voz : atual.voz, estilo: typeof corpo?.estilo === "string" ? txt(corpo.estilo, 400) : atual.estilo };
+      const novo = { modo: ["nunca", "espelho", "sempre"].includes(corpo?.modo) ? corpo.modo : atual.modo, voz: VOZES_AUDIO_CLIENTE.includes(corpo?.voz) ? corpo.voz : atual.voz, estilo: typeof corpo?.estilo === "string" ? txt(corpo.estilo, 400) : atual.estilo, nao_entendeu: typeof corpo?.nao_entendeu === "boolean" ? corpo.nao_entendeu : atual.nao_entendeu };
       await gravarMetaJSON(c, "audio_cliente", novo);
       await evento(c, null, "AUDIO_CLIENTE", `Áudio para clientes: ${novo.modo} (voz ${novo.voz})`);
     }
@@ -7113,7 +7116,19 @@ async function autoTreinoSemanal(c) {
 const VOZES_AUDIO_CLIENTE = ["marin", "cedar", "coral", "sage", "shimmer", "ballad", "ash", "verse", "echo", "alloy"];
 async function configAudioCliente(c) {
   const v = await lerMetaJSON(c, "audio_cliente", {});
-  return { modo: ["nunca", "espelho", "sempre"].includes(v?.modo) ? v.modo : "nunca", voz: VOZES_AUDIO_CLIENTE.includes(v?.voz) ? v.voz : "marin", estilo: txt(v?.estilo, 400) };
+  return { modo: ["nunca", "espelho", "sempre"].includes(v?.modo) ? v.modo : "nunca", voz: VOZES_AUDIO_CLIENTE.includes(v?.voz) ? v.voz : "marin", estilo: txt(v?.estilo, 400), nao_entendeu: v?.nao_entendeu !== false };
+}
+// Cliente dizendo que não entendeu ("não entendi", "como assim?", "explica melhor", "??").
+const CLIENTE_CONFUSO = /\b(n[aã]o|n)\s+(entendi|t[oô] entendendo|estou entendendo|compreendi|captei|peguei)\b|\bcomo assim\b|\bexplica(r)? (melhor|de novo|direito|outra vez)\b|\bfiquei (confus[oa]|perdid[oa])\b|\bn[aã]o sei o que (isso|voc[eê]) (quer dizer|significa)\b|^\s*\?{1,4}\s*$/i;
+function clienteConfuso(t) { return CLIENTE_CONFUSO.test(String(t || "").replace(/^\[Áudio transcrito\]\s*/i, "")); }
+// Áudio quando o cliente não entendeu MESMO depois da explicação: já disse que não entendeu antes, a DENIA explicou,
+// e ele continua sem entender. Aí ela explica de novo, mais simples, falando (como uma atendente faria).
+function naoEntendeuDeNovo(hist, msgs) {
+  if (!msgs.some(m => clienteConfuso(m.conteudo))) return false;
+  const atuais = new Set(msgs.map(m => m.wamid).filter(Boolean));
+  const antes = (hist || []).filter(m => !atuais.has(m.whatsapp_message_id || m.wamid)).slice(-12);
+  const i = antes.map(m => String(m.direcao).toUpperCase() === "ENTRADA" && clienteConfuso(m.conteudo)).lastIndexOf(true);
+  return i >= 0 && antes.slice(i + 1).some(m => String(m.direcao).toUpperCase() === "SAIDA");
 }
 // Áudio só quando faz sentido: números, valores, links e endereços vão por escrito (o cliente precisa guardar).
 function cabeEmAudio(t) { return t.length >= 8 && t.length <= 700 && !/R\$|https?:\/\/|www\.|\d{4,}|@|\bpix\b/i.test(t); }

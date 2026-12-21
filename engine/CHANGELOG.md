@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## 34.60.0 (plataforma 3.116.0)
+
+- Cliente que não entendeu nem depois da explicação: a DENIA explica de novo, com outras palavras e um exemplo do dia a dia, **em áudio** (mesmo no modo só texto). Valores, links e números longos continuam por escrito; se o áudio falhar, vai por escrito. Liga/desliga em Cérebro → Laboratório → Áudio (ligado por padrão).
+- Regra nova no atendimento: quando o cliente diz que não entendeu, a culpa é da explicação — ela reexplica mais simples, sem repetir a frase de antes e sem "como eu disse".
+
 ## 34.59.0 (plataforma 3.115.0)
 
 - Testar do WhatsApp: novo seletor "O que testar" com Chatbot, Botões + IA e **IA da DENIA (atendimento completo)**, que responde ao vivo com o mesmo cérebro que atende os clientes, sem enviar nada, e mostra os bastidores (serviço, se chamaria o profissional ou a equipe).
