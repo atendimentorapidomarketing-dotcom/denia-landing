@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.57.0";
+const VERSAO = "34.58.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -363,7 +363,7 @@ function prestSoOrcamento(consulta) {
 function categoriasParaIA() {
   return Object.entries(CATEGORIAS).map(([k, v]) => {
     const ps = PRESTADORES.filter(p => p.area === k);
-    return `${k}: ${v.rotulo}${ps.length ? ` — profissionais: ${ps.map(p => p.nome + (p.servicos ? ` (faz: ${txt(p.servicos, 160)})` : "") + (p.soOrcamento ? " [SÓ ORÇAMENTO: passa o valor, mas NÃO faz visita nem serviço; quem agenda é a equipe — nunca diga que ele vai atender]" : "") + (p.encaminha ? " [SÓ PASSA O CONTATO: a central não orça nem agenda; o sistema passa ao cliente o contato do técnico e avisa o técnico]" : "")).join("; ")}` : " — sem profissional cadastrado"}${ATENDENTES_AREA.some(a => a.area === k) ? ` — visitas e fechamento desta área: a atendente ${ATENDENTES_AREA.filter(a => a.area === k).map(a => primeiroNome(a.nome)).join("/")} (da nossa equipe) vai até o cliente; se precisar de visita, diga que nossa equipe agenda` : ""}`;
+    return `${k}: ${v.rotulo}${ps.length ? ` — profissionais: ${ps.map(p => p.nome + (p.servicos ? ` (faz: ${txt(p.servicos, 160)})` : "") + (p.soOrcamento ? " [SÓ ORÇAMENTO: é quem passa o VALOR desta área — quando o cliente quer orçamento e o serviço está claro, marque quer_orcamento_ou_atendimento e pronto_para_profissional e o sistema pede o valor a ele na hora; ele NÃO faz visita nem serviço; a visita/fechamento quem agenda é a equipe — nunca diga que ele vai atender]" : "") + (p.encaminha ? " [SÓ PASSA O CONTATO: a central não orça nem agenda; o sistema passa ao cliente o contato do técnico e avisa o técnico]" : "")).join("; ")}` : " — sem profissional cadastrado"}${ATENDENTES_AREA.some(a => a.area === k) ? ` — visitas e fechamento desta área: a atendente ${ATENDENTES_AREA.filter(a => a.area === k).map(a => primeiroNome(a.nome)).join("/")} (da nossa equipe) vai até o cliente; se precisar de visita, diga que nossa equipe agenda` : ""}`;
   }).join("\n");
 }
 async function carregarTelsExtras(c, forcar) {
@@ -3756,7 +3756,8 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
   const tentados = new Set(((await c.db.prepare("SELECT prestador_id FROM d30_consultas WHERE caso_id=?").bind(caso.casoId).all())?.results || []).map(x => x.prestador_id));
   // Pequenos reparos e instalações sem profissional próprio: quem faz são os de reforma (pequenas reformas).
   const areaBusca = area === "PEQUENOS_REPAROS" && !PRESTADORES.some(x => x.area === area) ? "REFORMA" : area;
-  const p = escolhido || PRESTADORES.find(x => x.area === areaBusca && !tentados.has(x.id));
+  // Como combinado: se a área tem um profissional "só orçamento" (ex.: o Marcos na marcenaria), o valor é pedido a ele primeiro.
+  const p = escolhido || PRESTADORES.find(x => x.area === areaBusca && x.soOrcamento && !tentados.has(x.id)) || PRESTADORES.find(x => x.area === areaBusca && !tentados.has(x.id));
   if (!p) {
     await mudarEtapa(c, caso, "EQUIPE");
     const hist = (await c.db.prepare("SELECT prestador_id, prestador_nome, status FROM d30_consultas WHERE caso_id=? ORDER BY id").bind(caso.casoId).all().catch(() => null))?.results || [];
@@ -3787,7 +3788,7 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
     await mudarEtapa(c, caso, "AGUARDANDO_PRESTADOR");
     if (!r.viaTemplate) await encaminharMidiasAoPrestador(c, { ...ins, message_id: r.id });
     await evento(c, caso.casoId, "CONSULTA_ENVIADA", `${p.nome} (${p.area})`, { messageId: r.id });
-    return { texto: textoAcionado(area), fixa: true, acionou: true };
+    return { texto: p.soOrcamento ? `Já pedi o orçamento ao nosso ${(QUEM_ATENDE[area] || "o profissional").replace(/^o /, "")} e te aviso aqui assim que ele passar o valor. Se precisar de visita, a nossa equipe agenda com você.` : textoAcionado(area), fixa: true, acionou: true };
   }
   if (r.trava) {
     // Trava de segurança (muitos envios seguidos para ele): não conta como "não atende" — sai em alguns minutos.
@@ -3806,7 +3807,8 @@ async function consultarPrestador(c, caso, pessoa, chaveLote, escolhido = null) 
   const semTemplate = (foraDaJanela(r) || r.guardada) && !(await modeloMotor(c, "consulta"));
   // Sem modelo aprovado, quem não escreveu nas últimas 24 h não recebe o pedido agora: tenta o próximo da mesma área
   // (a mensagem guardada para este é descartada sozinha, porque a consulta dele ficou como FALHA).
-  if (semTemplate && !escolhido && PRESTADORES.some(x => x.area === areaBusca && x.id !== p.id && !tentados.has(x.id))) {
+  // O "só orçamento" não é trocado por outro só porque está fora da janela de 24 h: o pedido fica guardado para ele e a equipe é avisada.
+  if (semTemplate && !escolhido && !p.soOrcamento && PRESTADORES.some(x => x.area === areaBusca && x.id !== p.id && !tentados.has(x.id))) {
     await evento(c, caso.casoId, "PROFISSIONAL_FORA_DA_JANELA", `${p.nome} não fala com a Central há mais de 24 h: tentando o próximo de ${CATEGORIAS[area]?.rotulo || area}`).catch(() => { });
     return consultarPrestador(c, caso, pessoa, chaveLote);
   }
