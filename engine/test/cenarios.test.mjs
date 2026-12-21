@@ -2965,3 +2965,21 @@ test("Foco no pedido: dica caseira que ninguém pediu (banho de balde) é trocad
   await c.cliente(CLI, "o que eu faço enquanto isso pra tomar banho?");
   assert.match(c.ultimoPara(CLI), /balde/);
 });
+
+test("Corrigir a DENIA: a fundadora ensina o certo numa simulação e ela passa a seguir no atendimento real (o treino não apaga)", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  const vazio = await (await api(a, "/platform/corrections", { method: "POST", body: JSON.stringify({ cliente: "oi" }) })).json();
+  assert.ok(vazio.erro, "precisa da resposta certa ou do motivo");
+  const r = await (await api(a, "/platform/corrections", { method: "POST", body: JSON.stringify({ cliente: "chuveiro frio e joelho ruim", errada: "Tome banho de balde.", certa: "Com o joelho assim a senhora não precisa subir em nada: já estou chamando o eletricista.", motivo: "deu conselho em vez de resolver", origem: "teste" }) })).json();
+  assert.equal(r.sucesso, true);
+  assert.match(r.correcao.licao, /conselho em vez de resolver/, "sem IA disponível, a regra vem do motivo");
+  let entrada = "";
+  a.llmCliente = (e) => { entrada = e; return decisao({ resposta: "Já estou chamando o eletricista." }); };
+  await a.cliente(CLI, "meu chuveiro tá frio");
+  assert.match(entrada, /CORREÇÕES ENSINADAS PELA FUNDADORA[\s\S]*conselho em vez de resolver[\s\S]*CERTO: "Com o joelho assim/);
+  // O treino troca as lições dele, mas as correções continuam.
+  const l = await (await api(a, "/platform/corrections")).json();
+  assert.equal(l.correcoes.length, 1);
+  const rem = await (await api(a, "/platform/corrections", { method: "POST", body: JSON.stringify({ remover: l.correcoes[0].id }) })).json();
+  assert.equal(rem.correcoes.length, 0);
+});

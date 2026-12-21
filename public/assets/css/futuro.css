@@ -308,3 +308,7 @@ body::before { transition: background 2s ease; }
 .lab-vivo-perfil { margin: 0; font-size: 12px; }
 .lab-chat-vivo { max-height: 380px; min-height: 120px; }
 .lab-digitando { animation: lab-pulsa 1.2s ease-in-out infinite; }
+/* Corrigir a DENIA */
+.lab-corrigir { display: block; margin-top: 6px; background: none; border: 1px dashed rgba(var(--neon, 34, 211, 238), .5); color: rgb(var(--neon, 34, 211, 238)); border-radius: 8px; padding: 3px 8px; font-size: 12px; font-family: inherit; cursor: pointer; }
+.lab-corrigir:hover { background: rgba(var(--neon, 34, 211, 238), .12); }
+.lab-aprendeu { color: var(--verde, #22c55e); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; text-align: center; }

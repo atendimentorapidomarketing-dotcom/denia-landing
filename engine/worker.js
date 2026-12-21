@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.45.0";
+const VERSAO = "34.46.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2349,7 +2349,7 @@ async function consumoDoPeriodo(c, de, ate) {
 }
 // Tarefas internas (classificar, resumir, revisar, estudar) usam o modelo econômico; o cliente usa o principal.
 function modeloEconomico(env) { return String(env.OPENAI_MODEL_ECONOMICO || "gpt-5-mini").trim(); }
-const PREFIXOS_INTERNOS = ["Você interpreta um CLIENTE", "Você é a supervisora", "Você é a memória", "Você analisa conversas", "Descreva objetivamente", "Você identifica de qual atendimento",
+const PREFIXOS_INTERNOS = ["Você transforma a correção", "Você interpreta um CLIENTE", "Você é a supervisora", "Você é a memória", "Você analisa conversas", "Descreva objetivamente", "Você identifica de qual atendimento",
   "Você trabalha na Central", "Você é da equipe da Central", "Você cuida do acompanhamento", "Você audita"];
 // MEDIDOR DE INTELIGÊNCIA (ajustável pela fundadora): muda de verdade como a DENIA pensa quando fala com alguém.
 // 1 Ágil: raciocínio baixo (o mais rápido) · 2 Atenta: raciocínio médio · 3 Analítica: raciocínio alto ·
@@ -2881,7 +2881,7 @@ intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTR
 - descricao_anexos: descrição objetiva das imagens/documentos anexados (leia textos visíveis). Se for comprovante de pagamento, comprovante_pagamento=true (isso não confirma o pagamento).
 - resumo_caso: 1 ou 2 frases atualizadas sobre o caso ativo.`;
 
-function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", exemplos = "", pago = "", ficha = "", memoria = "", reunioes = "", calendario = "", incomodo = "", equipe = "", licoes = "", empresa = "" }) {
+function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", exemplos = "", pago = "", ficha = "", memoria = "", reunioes = "", calendario = "", incomodo = "", equipe = "", licoes = "", empresa = "", correcoes = "" }) {
   // Ordem pensada para o cache da OpenAI: o que é igual para todos os clientes vem primeiro (treinamento,
   // categorias, jeito da equipe) e é cobrado a 10%; o que muda por cliente vem depois.
   return `TREINAMENTO DA EMPRESA (siga sempre):
@@ -2898,6 +2898,9 @@ ${menteParaIA()}
 ${licoes ? `
 LIÇÕES DO TREINO (aprendidas e validadas nas provas e na arena; siga sempre, sem contrariar as instruções):
 ${licoes}
+` : ""}${correcoes ? `
+CORREÇÕES ENSINADAS PELA FUNDADORA (ela corrigiu respostas suas em simulações: valem mais que as lições do treino; em situação parecida, responda do jeito certo mostrado, adaptando à conversa):
+${correcoes}
 ` : ""}
 SERVIÇOS QUE ESTE CLIENTE JÁ FEZ E QUANTO PAGOU (use para reconhecer cliente fiel e manter coerência; valor de antes NÃO é orçamento de agora — orçamento novo só com valor novo autorizado):
 ${pago || "(nenhum serviço pago registrado)"}
@@ -3222,7 +3225,7 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   const inicioIA = Date.now(), nivelIA = await nivelInteligencia(c);
   const empresaIA = await dadosEmpresa(c).catch(() => ({}));
   try {
-    const entradaCliente = montarEntradaCliente({ agora: c.agora(), treinamento, licoes: licoesIA, empresa: textoEmpresa(empresaIA), caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), equipe: situacaoEquipe(c.env, c.agora()).texto, incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" });
+    const entradaCliente = montarEntradaCliente({ agora: c.agora(), treinamento, licoes: licoesIA, empresa: textoEmpresa(empresaIA), correcoes: textoCorrecoes(await correcoesFundadora(c).catch(() => [])), caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), equipe: situacaoEquipe(c.env, c.agora()).texto, incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" });
     const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, entradaCliente, anexos);
     d = normalizarDecisaoCliente(bruto);
     if (await corrigirPromessaVaga(c, entradaCliente, d, { caso, consulta })) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "trocou uma promessa vaga por resposta concreta").catch(() => { });
@@ -5816,6 +5819,14 @@ async function platformApi(request, env, caminho, metodo) {
     }
     return json({ sucesso: true, personas: PERSONAS_ARENA.map(p => ({ id: p.id, nome: p.nome, perfil: p.perfil })), resultados: (await lerMetaJSON(c, "arena_resultados", [])).slice(-12).reverse(), rodando: await estaRodando(c, "arena_rodando", 15), ao_vivo: await arenaAoVivo(c) });
   }
+  if (caminho === "/platform/corrections") {
+    if (metodo === "POST") {
+      if (corpo?.remover) { const l = (await correcoesFundadora(c)).filter(x => x.id !== String(corpo.remover)); await gravarMetaJSON(c, "correcoes_fundadora", l); return json({ sucesso: true, correcoes: l.slice().reverse() }); }
+      const r = await ensinarCorrecao(c, corpo || {});
+      return json(r, r.erro ? 400 : 200);
+    }
+    return json({ sucesso: true, correcoes: (await correcoesFundadora(c)).slice().reverse() });
+  }
   if (caminho === "/platform/company-data") {
     if (metodo === "POST") {
       const atual = await dadosEmpresa(c), novo = { ...atual };
@@ -6634,7 +6645,7 @@ async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
   const caso = p.etapa === "SEM CASO" ? null : { casoId: 0, etapa: p.etapa, fatos: p.fatos || {}, resumo: "" };
   const hist = (p.hist || []).map(([quem, t]) => `${quem === "CLIENTE" ? "CLIENTE" : "DENIA"}: ${t}`).join("\n") || "(sem histórico)";
   const empresaD = await dadosEmpresa(c).catch(() => ({}));
-  const entrada = montarEntradaCliente({ agora, treinamento, empresa: textoEmpresa(empresaD), licoes: textoLicoes(licoes), caso, consulta: null, autorizados: new Set(valoresMonetarios((p.hist || []).map(h => h[1]).join(" "))), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: p.nome || "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto });
+  const entrada = montarEntradaCliente({ agora, treinamento, empresa: textoEmpresa(empresaD), correcoes: textoCorrecoes(await correcoesFundadora(c).catch(() => [])), licoes: textoLicoes(licoes), caso, consulta: null, autorizados: new Set(valoresMonetarios((p.hist || []).map(h => h[1]).join(" "))), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: p.nome || "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto });
   const t0 = Date.now();
   const o = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entrada));
   await corrigirPromessaVaga(c, entrada, o, { caso });
@@ -6691,6 +6702,30 @@ async function provaAtendimento(c, op = {}) {
 }
 
 // ----- TREINO: a DENIA estuda os próprios erros, escreve lições gerais e só fica com elas se a nota SUBIR.
+// CORREÇÕES DA FUNDADORA: nas simulações ela corrige uma resposta ("deveria ter dito isto"); vira regra geral + exemplo,
+// guardada à parte das lições do treino (o treino nunca apaga) e usada em todo atendimento real, na prova e na arena.
+const INSTRUCOES_CORRECAO = `Você transforma a correção que a fundadora fez numa resposta da DENIA (atendente virtual de uma central de serviços para casa, no WhatsApp) em UMA regra geral, curta e acionável, que a DENIA vai seguir em situações parecidas.
+A regra deve: valer para casos parecidos (não só para este cliente); dizer o que fazer (e o que evitar, se a fundadora disse); não ter nomes, telefones ou endereços; ter no máximo 2 frases. Exemplo de formato: "Quando o cliente citar um problema de saúde junto com o pedido, acolha em meia frase e já acione o profissional; não dê conselhos de saúde."
+Responda SOMENTE JSON: {"licao":"","situacao":"em 3 a 8 palavras, o tipo de situação"}`;
+async function correcoesFundadora(c) { const l = await lerMetaJSON(c, "correcoes_fundadora", []); return Array.isArray(l) ? l.filter(x => x && x.licao) : []; }
+function textoCorrecoes(l) {
+  return (l || []).slice(-15).map((x, i) => `${i + 1}. ${txt(x.licao, 260)}${x.certa ? `\n   Exemplo — cliente: "${txt(x.cliente, 160)}" | NÃO: "${txt(x.errada, 160)}" | CERTO: "${txt(x.certa, 240)}"` : ""}`).join("\n");
+}
+async function ensinarCorrecao(c, { cliente, contexto, errada, certa, motivo, origem }) {
+  certa = txt(certa, 800); motivo = txt(motivo, 400);
+  if (!certa && !motivo) return { erro: "Escreva como ela deveria ter respondido ou o que fez de errado." };
+  let licao = "", situacao = "";
+  try {
+    const r = await openaiJSON(c, INSTRUCOES_CORRECAO, `CONVERSA ATÉ AQUI:\n${txt(contexto, 1500) || "(sem contexto)"}\n\nCLIENTE DISSE: ${txt(cliente, 600)}\nDENIA RESPONDEU: ${txt(errada, 800)}\nA FUNDADORA DIZ QUE O CERTO SERIA: ${certa || "(não escreveu a resposta)"}\nPOR QUÊ / O QUE ESTAVA ERRADO: ${motivo || "(não explicou)"}`, [], 500);
+    licao = txt(r?.licao, 300); situacao = txt(r?.situacao, 80);
+  } catch (e) { console.warn("correção", e?.message); }
+  if (!licao) licao = motivo ? `Em situação parecida: ${motivo}` : `Em situação parecida, responda assim: "${txt(certa, 200)}"`;
+  const item = { id: hashTexto(String(c.agora()) + cliente + certa).slice(0, 10), em: c.agora(), cliente: txt(cliente, 600), errada: txt(errada, 800), certa, motivo, licao, situacao, origem: origem === "arena" ? "arena" : "teste" };
+  const l = await correcoesFundadora(c); l.push(item);
+  await gravarMetaJSON(c, "correcoes_fundadora", l.slice(-30));
+  await evento(c, null, "CORRECAO_FUNDADORA", `Aprendeu: ${licao}`).catch(() => { });
+  return { sucesso: true, correcao: item };
+}
 const INSTRUCOES_TREINADORA = `Você é a treinadora sênior de atendimento da DENIA (assistente de atendimento por WhatsApp de uma central de serviços para casa). Você recebe as LIÇÕES ATUAIS dela e as situações em que ela foi MAL (o que o cliente disse, o critério da melhor atendente humana, a resposta dela e o comentário da avaliadora), além de erros da ARENA.
 Escreva LIÇÕES: regras curtas, gerais e acionáveis que corrigem a CAUSA dos erros e valem para qualquer cliente parecido (não decore a situação, não cite nomes, valores ou datas da prova). Cada lição em 1 frase de até 220 caracteres, no imperativo ("Em urgência, ...", "Quando o cliente cobrar, ...").
 Nunca escreva lição que contrarie as regras dela: não inventar valor, prazo ou cobertura; não prometer o que depende de outra pessoa; não fingir ser humana; não pedir CPF; não dar desconto sozinha.
@@ -6710,7 +6745,8 @@ async function treinarDenia(cBase, op = {}) {
     const fracos = base.itens.filter(x => x.nota < 9).sort((a, b) => a.nota - b.nota).slice(0, 10);
     if (!fracos.length && !arena.length) { passos.push({ etapa: `rodada ${r + 1}`, nota: base.nota, aceita: false, motivo: "nenhuma situação abaixo de 9 para treinar" }); break; }
     const crit = id => PROVA_ATENDIMENTO.find(p => p.id === id)?.criterio || "";
-    const entrada = `LIÇÕES ATUAIS:\n${textoLicoes(licoes) || "(nenhuma)"}\n\nSITUAÇÕES EM QUE ELA FOI MAL:\n${fracos.map(x => `- ${x.titulo} (nota ${x.nota})\n  Cliente: ${x.cliente}\n  Critério: ${crit(x.id)}\n  Resposta dela: ${x.resposta}\n  Avaliadora: ${x.comentario}`).join("\n")}\n\nERROS NA ARENA (conversas simuladas):\n${arena.map(a => `- ${a.persona} (nota ${a.nota}): ${(a.erros || []).join("; ")}${a.licao ? " | sugestão: " + a.licao : ""}`).join("\n") || "(nenhum)"}`;
+    const corrF = textoCorrecoes(await correcoesFundadora(c).catch(() => []));
+    const entrada = `${corrF ? `CORREÇÕES DA FUNDADORA (já valem sempre; nunca escreva lição que as contradiga):\n${corrF}\n\n` : ""}LIÇÕES ATUAIS:\n${textoLicoes(licoes) || "(nenhuma)"}\n\nSITUAÇÕES EM QUE ELA FOI MAL:\n${fracos.map(x => `- ${x.titulo} (nota ${x.nota})\n  Cliente: ${x.cliente}\n  Critério: ${crit(x.id)}\n  Resposta dela: ${x.resposta}\n  Avaliadora: ${x.comentario}`).join("\n")}\n\nERROS NA ARENA (conversas simuladas):\n${arena.map(a => `- ${a.persona} (nota ${a.nota}): ${(a.erros || []).join("; ")}${a.licao ? " | sugestão: " + a.licao : ""}`).join("\n") || "(nenhum)"}`;
     let t;
     try { t = await openaiJSON(c, INSTRUCOES_TREINADORA, entrada, [], 1800); } catch (e) { passos.push({ etapa: `rodada ${r + 1}`, erro: txt(e?.message, 150) }); break; }
     const candidatas = (Array.isArray(t?.licoes) ? t.licoes : []).map(x => txt(x, 260)).filter(x => x.length > 15).slice(0, 12).map(texto => ({ texto, em: cBase.agora(), origem: "treino" }));

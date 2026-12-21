@@ -2137,6 +2137,21 @@
     }
     const horaSimulada = v => v ? v + ":00-03:00" : "";
     function proximoDia(diaSemana, hhmm) { const d = new Date(); for (let i = 1; i <= 7; i++) { const x = new Date(d.getTime() + i * 86400000); if (x.getDay() === diaSemana) return x.toISOString().slice(0, 10) + "T" + hhmm; } return ""; }
+    // Corrigir a DENIA: a fundadora diz como deveria ter sido; vira regra geral que ela segue no atendimento real.
+    async function corrigirResposta({ cliente, contexto, errada, origem }) {
+      const certa = h("textarea", { class: "entrada", rows: "4", maxlength: "800", placeholder: "Escreva a resposta como você gostaria que ela tivesse mandado ao cliente." });
+      const motivo = h("textarea", { class: "entrada", rows: "2", maxlength: "400", placeholder: "Opcional: o que estava errado (ex.: deu conselho de saúde em vez de chamar o eletricista)." });
+      const ok = await modal({ titulo: "Ensinar o certo à DENIA", confirmar: "Ensinar",
+        conteudo: [h("p", { class: "sub", text: "Cliente: " + cliente }), h("p", { class: "sub", text: "Ela respondeu: " + errada }), campo("Como ela deveria ter respondido", certa), campo("Por quê (opcional)", motivo)] });
+      if (!ok) return null;
+      if (!certa.value.trim() && !motivo.value.trim()) { aviso("Escreva a resposta certa ou o que estava errado.", "erro"); return null; }
+      try {
+        const r = await api("/api/cerebro/lab/corrigir", { metodo: "POST", corpo: { cliente, contexto, errada, certa: certa.value.trim(), motivo: motivo.value.trim(), origem } });
+        aviso("Aprendido: " + r.correcao.licao, "ok");
+        return r.correcao;
+      } catch (e) { aviso(e.message, "erro"); return null; }
+    }
+    const botaoCorrigir = (fn) => h("button", { type: "button", class: "lab-corrigir", text: "✎ Corrigir", title: "Ensinar como ela deveria ter respondido", onclick: fn });
     function abaTeste(corpo) {
       const chat = h("div", { class: "lab-chat", "aria-live": "polite" }, h("div", { class: "lab-vazio", text: "Escreva como se fosse um cliente. A DENIA responde exatamente como responderia no WhatsApp, e você vê também os bastidores: o que ela pensou, a categoria, se avisou a equipe e o que mandaria ao profissional." }));
       const entrada = h("textarea", { class: "entrada", rows: "2", maxlength: "2000", placeholder: "Ex.: Socorro, está vazando água do teto do banheiro!" });
@@ -2144,13 +2159,13 @@
       const audio = h("input", { type: "checkbox" });
       const presets = [["Agora", ""], ["Sábado 22h30", proximoDia(6, "22:30")], ["Domingo 10h", proximoDia(0, "10:00")], ["Terça 21h", proximoDia(2, "21:00")], ["Segunda 9h", proximoDia(1, "09:00")]];
       const bolha = (quem, texto, extra) => h("div", { class: "lab-msg lab-" + quem }, h("span", { text: texto }), extra || null);
-      let primeira = true, ocupado = false;
+      let primeira = true, ocupado = false, conversa = [];
       async function enviar(nova) {
         const texto = entrada.value.trim();
         if (ocupado || (!texto && !nova)) return;
         ocupado = true; enviarBtn.disabled = true;
-        if (primeira || nova) chat.replaceChildren();
-        if (texto) chat.appendChild(bolha("cliente", (audio.checked ? "🎤 " : "") + texto));
+        if (primeira || nova) { chat.replaceChildren(); conversa = []; }
+        if (texto) { chat.appendChild(bolha("cliente", (audio.checked ? "🎤 " : "") + texto)); conversa.push(["CLIENTE", texto]); }
         const pensando = bolha("denia", "DENIA está pensando…"); pensando.classList.add("pensando");
         if (texto) chat.appendChild(pensando);
         chat.scrollTop = chat.scrollHeight;
@@ -2162,7 +2177,20 @@
           const paraCli = (r.saidas || []).filter(x => x.para === "cliente");
           const outras = (r.saidas || []).filter(x => x.para !== "cliente");
           if (!paraCli.length) chat.appendChild(bolha("sistema", "(a DENIA não mandaria nada ao cliente agora)"));
-          paraCli.forEach(x => chat.appendChild(bolha("denia", (x.canal === "whatsapp-midia" ? "🔊 (em áudio) " : "") + x.texto.replace(/^\[audio\]\s*/, ""))));
+          const contexto = conversa.slice(0, -1).map(([q, t]) => `${q}: ${t}`).join("\n");
+          paraCli.forEach(x => {
+            const t = x.texto.replace(/^\[audio\]\s*/, "");
+            conversa.push(["DENIA", t]);
+            const b = bolha("denia", (x.canal === "whatsapp-midia" ? "🔊 (em áudio) " : "") + t);
+            b.appendChild(botaoCorrigir(async () => {
+              const cor = await corrigirResposta({ cliente: texto, contexto, errada: t, origem: "teste" });
+              if (!cor) return;
+              chat.appendChild(h("div", { class: "lab-msg lab-sistema lab-aprendeu" }, h("span", { text: "Aprendido: " + cor.licao + " " }),
+                h("button", { type: "button", class: "lab-chip", text: "Testar de novo (conversa nova)", onclick: () => { entrada.value = texto; enviar(true); } })));
+              chat.scrollTop = chat.scrollHeight;
+            }));
+            chat.appendChild(b);
+          });
           const d = r.decisao || {};
           chat.appendChild(h("details", { class: "lab-bastidor" }, h("summary", { text: `Bastidores · ${r.hora}${d.categoria ? " · " + d.categoria : ""}${d.precisa_humano ? " · equipe avisada" : ""}${d.autocorrigida ? " · se autocorrigiu" : ""}` }),
             d.raciocinio ? h("p", {}, h("strong", { text: "O que ela pensou: " }), d.raciocinio) : null,
@@ -2200,7 +2228,8 @@
       const aoVivo = h("div", { class: "lab-vivo-grade" });
       if ((r.ao_vivo || []).length) desenharAoVivo(aoVivo, r.ao_vivo, r.rodando);
       if (r.rodando) acompanharArena(aoVivo).then(fim => { if (fim && corpo.isConnected) abaArena(corpo); });
-      const verConversa = x => modal({ titulo: `Arena — ${x.persona} (nota ${x.nota})`, soInformar: true, confirmar: "Fechar", conteudo: h("div", { class: "lab-chat lab-chat-modal" }, x.conversa.map(m => h("div", { class: "lab-msg lab-" + (m.quem === "CLIENTE" ? "cliente" : "denia") }, h("span", { text: m.texto }), m.raciocinio ? h("small", { text: "pensou: " + m.raciocinio }) : null))) });
+      const verConversa = x => modal({ titulo: `Arena — ${x.persona} (nota ${x.nota})`, soInformar: true, confirmar: "Fechar", conteudo: h("div", { class: "lab-chat lab-chat-modal" }, x.conversa.map((m, i) => h("div", { class: "lab-msg lab-" + (m.quem === "CLIENTE" ? "cliente" : "denia") }, h("span", { text: m.texto }), m.raciocinio ? h("small", { text: "pensou: " + m.raciocinio }) : null,
+        m.quem === "DENIA" ? botaoCorrigir(() => { const ant = x.conversa.slice(0, i); const cli = [...ant].reverse().find(k => k.quem === "CLIENTE"); corrigirResposta({ cliente: cli ? cli.texto : "", contexto: `Cliente simulado: ${x.persona}\n` + ant.slice(0, -1).map(k => `${k.quem}: ${k.texto}`).join("\n"), errada: m.texto, origem: "arena" }); }) : null))) });
       const media = r.resultados.length ? Math.round(r.resultados.reduce((a, x) => a + x.nota, 0) / r.resultados.length * 10) / 10 : null;
       corpo.replaceChildren(
         h("p", { class: "sub", text: "Uma IA faz o papel de clientes difíceis e conversa com o cérebro REAL da DENIA, em vários turnos. Uma juíza compara com a melhor atendente humana. Os erros da arena alimentam o treino. Escolha até 3 (ou deixe em branco para sortear)." }),
@@ -2251,6 +2280,17 @@
           try { await api("/api/cerebro/lab/empresa", { metodo: "POST", corpo: c2 }); aviso("Dados oficiais salvos. A DENIA já usa no próximo atendimento.", "ok"); abaEmpresa(corpo); } catch (e) { aviso(e.message, "erro"); }
         }, "btn-primario")));
     }
+    function listaCorrecoes() {
+      const caixa = h("div", {}, h("h4", { style: "margin:12px 0 6px", text: "Correções que você ensinou" }), carregando());
+      api("/api/cerebro/lab/corrigir").then(r => {
+        const l = r.correcoes || [];
+        caixa.replaceChildren(h("h4", { style: "margin:12px 0 6px", text: `Correções que você ensinou (${l.length})` }),
+          l.length ? h("ol", { class: "lab-licoes" }, l.map(x => h("li", {}, h("span", { text: x.licao, title: x.certa ? `Cliente: ${x.cliente}\nCerto: ${x.certa}` : "" }),
+            h("button", { type: "button", class: "lab-x", title: "Remover esta correção", "aria-label": "Remover correção", text: "✕", onclick: async () => { if (!(await modal({ titulo: "Remover correção?", conteudo: h("p", { text: x.licao }), confirmar: "Remover", perigo: true }))) return; await api("/api/cerebro/lab/corrigir", { metodo: "POST", corpo: { remover: x.id } }).catch(e => aviso(e.message, "erro")); caixa.replaceWith(listaCorrecoes()); } }))))
+            : h("p", { class: "sub", text: "Na Área de teste ou na conversa da Arena, toque em \"✎ Corrigir\" embaixo de uma resposta dela para ensinar o certo. A correção vale na hora, no atendimento real, e o treino automático nunca apaga." }));
+      }).catch(e => caixa.replaceChildren(h("p", { class: "sub", text: e.message })));
+      return caixa;
+    }
     async function abaTreino(corpo) {
       let r;
       try { r = await api("/api/cerebro/lab/treino"); } catch (e) { corpo.replaceChildren(h("p", { class: "nota nota-alerta", text: e.message })); return; }
@@ -2271,7 +2311,8 @@
         h("p", { class: "sub", text: "Como ela treina de verdade: faz a prova, uma treinadora estuda cada erro (e os da arena) e escreve lições gerais; ela refaz a prova com as lições e SÓ fica com elas se a nota subir. As lições entram em todo atendimento real. Cada rodada custa cerca de duas provas de IA." }),
         evolucaoProvas(r.provas || []),
         h("div", { class: "acoes" }, b1, b3, h("label", { class: "lembrar" }, auto, " Autoaprimoramento toda segunda de madrugada (1 rodada + arena)")),
-        h("h4", { style: "margin:12px 0 6px", text: `Lições que ela aprendeu (${r.licoes.length})` }),
+        listaCorrecoes(),
+        h("h4", { style: "margin:12px 0 6px", text: `Lições do treino automático (${r.licoes.length})` }),
         r.licoes.length ? h("ol", { class: "lab-licoes" }, r.licoes.map((l, i) => h("li", {}, h("span", { text: l.texto }), h("button", { type: "button", class: "lab-x", title: "Remover esta lição", "aria-label": "Remover lição", text: "✕", onclick: async () => { if (!(await modal({ titulo: "Remover lição?", conteudo: h("p", { text: l.texto }), confirmar: "Remover", perigo: true }))) return; await api("/api/cerebro/lab/treino", { metodo: "POST", corpo: { remover: i } }).catch(e => aviso(e.message, "erro")); abaTreino(corpo); } })))) : h("p", { class: "sub", text: "Ainda nenhuma lição validada." }),
         (r.treinos || []).length ? h("details", { class: "lab-bastidor" }, h("summary", { text: "Histórico dos treinos" }), [...r.treinos].reverse().map(t => h("p", {}, h("strong", { text: `${new Date(t.em).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}: ${t.inicial} → ${t.final}` }), " · ", (t.passos || []).slice(1).map(p => `${p.etapa}: ${p.erro ? "erro" : p.aceita ? `aceita (${p.antes} → ${p.nota})` : `descartada${p.nota != null ? ` (${p.nota})` : ""}${p.motivo ? " — " + p.motivo : ""}`}`).join(" · ")))) : null);
     }
