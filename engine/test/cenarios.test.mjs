@@ -3100,3 +3100,20 @@ test("Checagens de situação: mau uso, má-fé, CDC e cobertura negada são ref
     assert.equal(a.ultimoPara(CLI), boa, msg);
   }
 });
+
+test("Fim com porta aberta; vários pedidos só contam como organizados se o outro pedido tiver encaminhamento; concorrente recebe o porquê", async () => {
+  const a = await criarAmbiente();
+  a.llmCliente = () => decisao({ resposta: "Fico feliz que tenha dado tudo certo! 😊", intencao: "AGRADECIMENTO" });
+  await a.cliente(CLI, "Ficou ótimo, obrigada!");
+  assert.equal(a.ultimoPara(CLI), "Fico feliz que tenha dado tudo certo! Qualquer coisa, é só me chamar! 😊");
+  const b = await criarAmbiente(); let viuB = "";
+  b.llmCliente = (e) => { if (/AUTOCORREÇÃO DE ORGANIZAÇÃO/.test(e)) { viuB = e; return decisao({ resposta: "O ar é com a assistência técnica e a chave com o chaveiro. Posso começar pelo ar, e a chave eu deixo anotada pra logo em seguida. Qual a marca do ar?" }); }
+    return decisao({ resposta: "O ar fica com a assistência técnica e a chave com o chaveiro; vamos começar pelo ar. Qual a marca?" }); };
+  await b.cliente(CLI, "Meu ar-condicionado parou de gelar e também preciso fazer uma cópia da chave de casa.");
+  assert.ok(viuB, "começar por um sem dizer que o outro vem depois não basta"); assert.match(b.ultimoPara(CLI), /logo em seguida/);
+  const c = await criarAmbiente(); let viuC = "";
+  c.llmCliente = (e) => { if (/AUTOCORREÇÃO DE SITUAÇÃO/.test(e)) { viuC = e; return decisao({ resposta: "Entendo! No nosso valor o atendimento é feito na sua casa e a equipe acompanha do começo ao fim. Quer que eu veja com a equipe alguma condição?" }); }
+    return decisao({ resposta: "Entendo a comparação. Quer que eu veja uma condição?" }); };
+  await c.cliente(CLI, "Achei um que faz por 700. Por que eu fecharia com vocês?");
+  assert.match(viuC, /concorrente mais barato/); assert.match(c.ultimoPara(CLI), /acompanha/);
+});

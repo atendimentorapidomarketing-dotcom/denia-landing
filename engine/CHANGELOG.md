@@ -1,5 +1,16 @@
 # Changelog — DENIA Engine
 
+## 34.56.0 (plataforma 3.112.0)
+
+Quarta rodada a partir do diagnóstico (nível 1: 8,7 — meta de 8,5 alcançada):
+- Região desconhecida: além de perguntar o serviço, precisa dizer que confirma a região junto com o orçamento.
+- Vários pedidos: só conta como organizado se disser por qual começa E que o outro vem em seguida; não diz "mais urgente" sem risco real e oferece trocar a ordem.
+- Concorrente mais barato: nova checagem — responde por que vale fechar (só com o que é verdade) e oferece ver condição com a equipe.
+- "Vou confirmar" também vira ação no presente quando o pedido já vai ao profissional ("estou perguntando agora pro profissional se ele consegue por 120").
+- Pedido vago: uma pergunta certeira, sem listar opções nem pedir foto.
+- Fora do expediente: diz com todas as letras que a equipe está fora do expediente e quando uma pessoa responde.
+- Agradecimento final sempre com a porta aberta ("Qualquer coisa, é só me chamar!"), sem custo de IA.
+
 ## 34.55.0 (plataforma 3.111.0)
 
 Terceira rodada a partir do diagnóstico (nível 1: 8,1):
