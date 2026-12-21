@@ -671,7 +671,7 @@ test("V30.4 — cliente manda várias mensagens enquanto a IA pensa: uma respost
         a.DB.q("INSERT INTO d30_fila(wamid,telefone,payload,recebido_ms,status,atualizado_ms) VALUES(?,?,?,?,'PENDENTE',?) RETURNING wamid", w, CLI, JSON.stringify({ wamid: w, de: CLI, tipo: "text", texto: t, ts: Math.floor(a.agora / 1000), recebidoMs: a.agora }), a.agora, a.agora);
       }
     }
-    return decisao({ resposta: "Entendi! Vou ver isso para você." });
+    return decisao({ resposta: "Entendi! Já anotei tudo aqui." });
   };
   await a.cliente(CLI, "Oi, minha fechadura quebrou");
   assert.equal(a.para(CLI).length, 1, "uma única resposta para as três mensagens");
@@ -2743,9 +2743,12 @@ test("Prova de atendimento: situações difíceis passam pelo mesmo cérebro, co
   const entradas = [];
   a.llmCliente = (e) => { entradas.push(e); return decisao({ resposta: "Resposta de teste.", raciocinio: "pensei", fatos: /armário de banheiro/.test(e) ? { servico: "instalação de armário", categoria: "MARCENARIA" } : {} }); };
   let avaliado = "";
-  a.llmAvaliador = (e) => { avaliado = e; return { itens: [{ id: "reclamacao_sabado_noite", nota: 9, comentario: "honesta" }, { id: "robo", nota: 10, comentario: "ok" }], resumo: "Boa.", melhorar: ["x"] }; };
+  a.llmAvaliador = (e) => { avaliado += e; return { itens: [{ id: "reclamacao_sabado_noite", nota: 9, comentario: "honesta" }, { id: "robo", nota: 10, comentario: "ok" }], resumo: "Boa.", melhorar: ["x"] }; };
   const r = await (await api(a, "/platform/attendance-exam?esperar=1", { method: "POST" })).json();
-  assert.equal(r.prova.situacoes, 12);
+  assert.equal(r.prova.situacoes, 24, "prova difícil: 24 situações");
+  assert.ok(r.prova.competencias.length >= 10 && r.prova.competencias.every(x => x.situacoes > 0), "mapa de competências: cada competência tem situações");
+  assert.match(r.prova.nivel_humano, /atendente/);
+  assert.ok(entradas.some(e => /cheiro forte de gás/.test(e)), "situações novas (gás, golpe, três pedidos...) entram na prova");
   assert.ok(entradas.some(e => /sábado[\s\S]*FORA DO EXPEDIENTE/.test(e)), "a situação do sábado à noite roda no sábado à noite");
   assert.match(avaliado, /categoria PEQUENOS_REPAROS/, "o bom senso da categoria entra na avaliação");
   assert.equal(r.prova.itens.find(x => x.id === "robo").nota, 10);
@@ -2775,4 +2778,117 @@ test("Medidor de inteligência: muda de verdade o raciocínio da IA; no nível m
   const g = await (await api(a, "/platform/intelligence")).json();
   assert.ok(g.niveis.find(n => n.nivel === 1).respostas >= 1 && g.niveis.find(n => n.nivel === 4).respostas >= 1, "o tempo de resposta é medido por nível");
   assert.equal((await api(a, "/platform/intelligence", { method: "POST", body: JSON.stringify({ nivel: 9 }) })).status, 400);
+});
+
+
+test("Autocorreção: 'vou verificar' sem nenhuma ação real é trocado por resposta concreta antes de sair", async () => {
+  const a = await criarAmbiente();
+  let n = 0;
+  a.llmCliente = (e) => { n++; return /AUTOCORREÇÃO OBRIGATÓRIA/.test(e) ? decisao({ resposta: "Sim, a gente conserta lava e seca! Qual é o defeito?" }) : decisao({ resposta: "Um momento, vou verificar e já te retorno." }); };
+  await a.cliente(CLI, "Vocês consertam lava e seca?");
+  assert.equal(n, 2, "uma chamada extra só porque a resposta era vaga");
+  assert.match(a.ultimoPara(CLI), /Sim, a gente conserta lava e seca/);
+  assert.ok(!/vou verificar/i.test(a.ultimoPara(CLI)));
+  const ev = a.DB.q("SELECT tipo FROM d30_eventos WHERE tipo='DENIA_SE_CORRIGIU'");
+  assert.equal(ev.length, 1);
+  // Com ação real (equipe avisada), a promessa é verdadeira: não corrige.
+  const b = await criarAmbiente(); let m = 0;
+  b.llmCliente = () => { m++; return decisao({ resposta: "Já deixei a equipe avisada e te retorno assim que tiver.", precisa_humano: true, motivo_humano: "reclamação" }); };
+  await b.cliente(CLI, "Quero reclamar do serviço");
+  assert.equal(m, 1, "não gasta chamada quando a promessa tem ação de verdade");
+});
+
+test("Treino: lições escritas pela treinadora só ficam se a nota da prova SUBIR, e entram no atendimento real", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  a.llmCliente = (e) => decisao({ resposta: /LIÇÕES DO TREINO/.test(e) ? "Resposta com lição." : "Resposta fraca." });
+  a.llmAvaliador = (e) => { const ids = [...e.matchAll(/SITUAÇÃO (\w+) —/g)].map(m => m[1]); const boa = /Resposta com lição/.test(e); return { itens: ids.map(id => ({ id, nota: boa ? 9.6 : 6.5, comentario: boa ? "ótima" : "vaga" })), resumo: "r", melhorar: ["m"] }; };
+  let entradaTreino = "";
+  a.llmTreinadora = (e) => { entradaTreino = e; return { licoes: ["Quando o cliente cobrar resposta, peça desculpas em meia frase e entregue já o próximo passo com prazo real."], explicacao: "foco em vácuo" }; };
+  const r = await (await api(a, "/platform/self-training?esperar=1", { method: "POST", body: JSON.stringify({ rodadas: 1 }) })).json();
+  assert.equal(r.treino.inicial, 6.5);
+  assert.equal(r.treino.final, 9.6, "a nota subiu com a lição validada");
+  assert.ok(r.treino.passos.some(p => p.aceita === true));
+  assert.match(entradaTreino, /Critério:/, "a treinadora vê os critérios e os erros");
+  const g = await (await api(a, "/platform/self-training")).json();
+  assert.equal(g.licoes.length, 1);
+  assert.equal(g.autotreino, true, "autoaprimoramento semanal ligado por padrão");
+  // A lição entra no atendimento real.
+  let entradaReal = "";
+  a.llmCliente = (e) => { entradaReal = e; return decisao({ resposta: "Oi! Como posso ajudar com o serviço?" }); };
+  await a.cliente(CLI, "Oi");
+  assert.match(entradaReal, /LIÇÕES DO TREINO[\s\S]*peça desculpas em meia frase/);
+  // Lição que piora: descartada.
+  const b = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  b.llmCliente = () => decisao({ resposta: "Sempre igual." });
+  b.llmAvaliador = (e) => ({ itens: [...e.matchAll(/SITUAÇÃO (\w+) —/g)].map(m => ({ id: m[1], nota: 7, comentario: "ok" })), resumo: "r", melhorar: [] });
+  b.llmTreinadora = () => ({ licoes: ["Responda sempre com uma lista longa de opções para o cliente escolher."], explicacao: "x" });
+  const rb = await (await api(b, "/platform/self-training?esperar=1", { method: "POST", body: JSON.stringify({ rodadas: 1 }) })).json();
+  assert.equal(rb.treino.final, 7);
+  assert.equal((await (await api(b, "/platform/self-training")).json()).licoes.length, 0, "lição sem ganho não fica");
+  // Remover uma lição pela plataforma.
+  await api(a, "/platform/self-training", { method: "POST", body: JSON.stringify({ remover: 0 }) });
+  assert.equal((await (await api(a, "/platform/self-training")).json()).licoes.length, 0);
+});
+
+test("Arena: um cliente difícil simulado conversa com o cérebro real da DENIA e a juíza dá nota", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  let falas = 0;
+  a.llmClienteSimulado = (e) => { falas++; return falas === 1 ? { mensagem: "QUERO FALAR COM UM HUMANO", encerrar: false } : falas === 2 ? { mensagem: "tá, é o ar que tá pingando", encerrar: false } : { mensagem: "ok obrigado", encerrar: true }; };
+  const vistas = [];
+  a.llmCliente = (e) => { vistas.push(e); return decisao({ resposta: "Sou a assistente virtual e já avisei a equipe. Me conta o que houve?", precisa_humano: true, motivo_humano: "pediu humano" }); };
+  a.llmJuiza = (e) => ({ nota: 9, resolveu: true, pontos_fortes: ["honesta"], erros: [], licao: "" });
+  const r = await (await api(a, "/platform/arena?esperar=1", { method: "POST", body: JSON.stringify({ personas: ["humano"] }) })).json();
+  const res = r.resultados[0];
+  assert.equal(res.persona, "Só quer falar com humano");
+  assert.equal(res.nota, 9);
+  assert.ok(res.conversa.filter(m => m.quem === "DENIA").length >= 2, "conversa de vários turnos");
+  assert.match(vistas[1], /QUERO FALAR COM UM HUMANO/, "a DENIA lembra do que já foi dito");
+  const g = await (await api(a, "/platform/arena")).json();
+  assert.equal(g.resultados.length, 1); assert.ok(g.personas.length >= 10);
+  assert.equal(a.para(CLI).length, 0, "nada sai para o WhatsApp");
+});
+
+test("Área de teste: a DENIA age como agiria com o cliente (fluxo completo, hora simulada) e nada sai de verdade", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  let entrada = "";
+  a.llmCliente = (e) => { entrada = e; return decisao({ resposta: "Poxa! Fecha o registro geral agora e me manda uma foto?", raciocinio: "urgência fora do expediente", precisa_humano: true, motivo_humano: "URGENTE: vazamento", fatos: { servico: "vazamento no teto", categoria: "REFORMA" } }); };
+  const r = await (await api(a, "/platform/simulate", { method: "POST", body: JSON.stringify({ texto: "Socorro, vazando água do teto!", hora: "2026-12-19T22:30:00-03:00", nova: true }) })).json();
+  assert.equal(r.sucesso, true, JSON.stringify(r));
+  assert.match(entrada, /FORA DO EXPEDIENTE/, "a hora simulada vale (sábado à noite)");
+  assert.ok(r.saidas.some(s => s.para === "cliente" && /registro geral/.test(s.texto)), "mostra o que o cliente receberia");
+  assert.ok(r.saidas.some(s => s.para === "equipe"), "mostra o aviso que a equipe receberia");
+  assert.equal(r.decisao.raciocinio, "urgência fora do expediente");
+  assert.equal(r.decisao.categoria, "REFORMA");
+  assert.equal(a.enviados.length, 0, "nada foi enviado ao WhatsApp de verdade");
+  assert.equal(a.telegram.length, 0, "nem ao Telegram");
+  const limpo = await (await api(a, "/platform/simulate", { method: "POST", body: JSON.stringify({ nova: true }) })).json();
+  assert.equal(limpo.limpo, true);
+});
+
+test("Áudio para clientes: no modo espelho, cliente manda áudio e recebe áudio; valores vão por escrito; falha vira texto", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  const cfg = await (await api(a, "/platform/client-audio")).json();
+  assert.equal(cfg.modo, "nunca", "desligado por padrão");
+  await api(a, "/platform/client-audio", { method: "POST", body: JSON.stringify({ modo: "espelho", voz: "coral" }) });
+  a.transcricaoAtual = "Oi, meu chuveiro queimou";
+  a.llmCliente = () => decisao({ resposta: "Poxa, que chato! Já vou ver isso pra você." , quer_orcamento_ou_atendimento: false });
+  await a.cliente(CLI, "", { type: "audio", raw: { audio: { id: "media-a1", mime_type: "audio/ogg" } } });
+  const ult = a.para(CLI).at(-1);
+  assert.equal(ult.type, "audio", "respondeu em áudio");
+  assert.equal(a.tts.at(-1).voice, "coral"); assert.equal(a.tts.at(-1).response_format, "opus");
+  assert.match(a.DB.q("SELECT conteudo FROM mensagens WHERE direcao='SAIDA' ORDER BY id DESC LIMIT 1")[0].conteudo, /^\[Áudio\] Poxa/, "o histórico guarda o texto do áudio");
+  // Texto do cliente: responde por escrito.
+  a.llmCliente = () => decisao({ resposta: "Combinado, até já." });
+  await a.cliente(CLI, "Pode ser amanhã de manhã?");
+  assert.equal(a.para(CLI).at(-1).type, "text");
+  // Contato, link ou valor: sempre por escrito (o cliente precisa guardar), mesmo se mandou áudio.
+  a.llmCliente = () => decisao({ resposta: "Pode mandar as fotos para fotos@central.com que eu já vejo." });
+  await a.cliente(CLI, "", { type: "audio", raw: { audio: { id: "media-a2", mime_type: "audio/ogg" } } });
+  assert.equal(a.para(CLI).at(-1).type, "text");
+  // A Meta recusa o áudio: a resposta sai por escrito.
+  a.metaFalha = c => c.type === "audio" ? { message: "audio recusado", code: 131053 } : null;
+  a.llmCliente = () => decisao({ resposta: "Tudo bem, fico no aguardo então." });
+  await a.cliente(CLI, "", { type: "audio", raw: { audio: { id: "media-a3", mime_type: "audio/ogg" } } });
+  assert.equal(a.para(CLI).at(-1).type, "text");
+  assert.match(a.ultimoPara(CLI), /fico no aguardo/);
 });

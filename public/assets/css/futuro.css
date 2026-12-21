@@ -240,5 +240,61 @@ body::before { transition: background 2s ease; }
 .giro.mexido .giro-valor { color: rgb(var(--neon, 34, 211, 238)); }
 .giro-nome { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--texto-2, #94a3b8); }
 .afinador-presets { display: flex; flex-wrap: wrap; gap: 6px; }
-.afinador-presets button { font: 500 12px/1 inherit; padding: 7px 11px; border-radius: 999px; cursor: pointer; color: inherit; background: transparent; border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .25)); transition: background .2s, border-color .2s; }
+.afinador-presets button { font-family: inherit; font-weight: 500; font-size: 12px; line-height: 1; padding: 7px 11px; border-radius: 999px; cursor: pointer; color: inherit; background: transparent; border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .25)); transition: background .2s, border-color .2s; }
 .afinador-presets button:hover { background: rgba(var(--neon, 34, 211, 238), .1); border-color: rgba(var(--neon, 34, 211, 238), .6); }
+
+/* ---------- Mapa da inteligência (competências) ---------- */
+.mapa-comp { margin-top: 14px; padding: 12px; border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .18)); border-radius: 12px; display: grid; gap: 7px; }
+.mapa-comp-cabeca { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 2px; }
+.mapa-comp-linha { display: grid; grid-template-columns: minmax(120px, 210px) 1fr 38px; gap: 10px; align-items: center; font-size: 13px; }
+.mapa-comp-trilho { position: relative; height: 9px; border-radius: 99px; background: rgba(148, 163, 184, .18); overflow: visible; display: block; }
+.mapa-comp-trilho b { display: block; height: 100%; border-radius: 99px; transition: width .8s ease; box-shadow: 0 0 8px currentColor; }
+.mapa-comp-trilho u { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 2px; }
+.mapa-comp-trilho u.humano { left: 85%; background: var(--texto, #e2e8f0); opacity: .75; }
+.mapa-comp-trilho u.acima { left: 95%; background: #a78bfa; }
+.mapa-comp-nota { font: 700 13px "JetBrains Mono", ui-monospace, monospace; text-align: right; }
+@media (max-width: 560px) { .mapa-comp-linha { grid-template-columns: 1fr 34px; } .mapa-comp-nome { grid-column: 1 / -1; } }
+
+/* ---------- Laboratório da DENIA ---------- */
+.lab-abas { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 12px; border-bottom: 1px solid var(--hud-fraco, rgba(34, 211, 238, .18)); }
+.lab-aba { background: none; border: 0; color: var(--texto-2, #94a3b8); font-family: inherit; font-weight: 600; font-size: 13px; padding: 8px 12px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.lab-aba.ativa { color: var(--texto, #e2e8f0); border-bottom-color: rgb(var(--neon, 34, 211, 238)); }
+.lab-corpo { display: grid; gap: 10px; }
+.lab-presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lab-presets input[type=datetime-local] { width: auto; min-width: 200px; }
+.lab-chip { font-family: inherit; font-weight: 500; font-size: 12px; line-height: 1; padding: 7px 11px; border-radius: 999px; cursor: pointer; color: inherit; background: transparent; border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .25)); }
+.lab-chip:hover, .lab-chip.ativa { background: rgba(var(--neon, 34, 211, 238), .14); border-color: rgba(var(--neon, 34, 211, 238), .7); }
+.lab-chat { display: flex; flex-direction: column; gap: 8px; max-height: 460px; min-height: 160px; overflow-y: auto; padding: 12px; border-radius: 12px; background: rgba(2, 6, 23, .35); border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .18)); }
+:root[data-tema="claro"] .lab-chat { background: rgba(15, 23, 42, .04); }
+.lab-chat-modal { max-height: 60vh; }
+.lab-vazio { color: var(--texto-2, #94a3b8); font-size: 13px; text-align: center; margin: auto; max-width: 520px; }
+.lab-msg { max-width: 82%; padding: 8px 12px; border-radius: 14px; font-size: 14px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lab-msg small { display: block; margin-top: 4px; font-size: 11px; opacity: .7; }
+.lab-cliente { align-self: flex-end; background: rgba(34, 197, 94, .18); border-bottom-right-radius: 4px; }
+.lab-denia { align-self: flex-start; background: rgba(var(--neon, 34, 211, 238), .13); border: 1px solid rgba(var(--neon, 34, 211, 238), .25); border-bottom-left-radius: 4px; }
+.lab-denia.pensando { opacity: .7; animation: lab-pulsa 1.2s ease-in-out infinite; }
+@keyframes lab-pulsa { 50% { opacity: .35; } }
+.lab-sistema { align-self: center; font-size: 12px; color: var(--texto-2, #94a3b8); background: none; }
+.lab-bastidor { align-self: stretch; font-size: 13px; border: 1px dashed var(--hud-fraco, rgba(34, 211, 238, .3)); border-radius: 10px; padding: 6px 10px; }
+.lab-bastidor summary { cursor: pointer; font: 500 12px "JetBrains Mono", ui-monospace, monospace; color: rgb(var(--neon, 34, 211, 238)); }
+.lab-bastidor p { margin: 6px 0; }
+.lab-saida { padding-left: 8px; border-left: 2px solid rgba(var(--neon-2, 139, 92, 246), .6); }
+.lab-envio { display: grid; gap: 8px; }
+.lab-arena-lista { display: grid; gap: 8px; }
+.lab-arena-item { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 10px; border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .18)); border-radius: 12px; }
+.lab-arena-nota { font: 700 22px "Space Grotesk", system-ui, sans-serif; min-width: 44px; text-align: center; }
+.lab-licoes { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+.lab-licoes li { font-size: 14px; }
+.lab-licoes li span { margin-right: 6px; }
+.lab-x { background: none; border: 0; color: var(--texto-2, #94a3b8); cursor: pointer; font-size: 12px; padding: 2px 6px; border-radius: 6px; }
+.lab-x:hover { color: var(--vermelho, #ef4444); background: rgba(239, 68, 68, .1); }
+.lab-evolucao-caixa { border: 1px solid var(--hud-fraco, rgba(34, 211, 238, .18)); border-radius: 12px; padding: 6px; }
+.lab-evolucao { width: 100%; height: auto; max-height: 220px; display: block; }
+.lab-ref { stroke-width: 1; stroke-dasharray: 4 4; }
+.lab-ref.humano { stroke: var(--texto-2, #94a3b8); }
+.lab-ref.acima { stroke: #a78bfa; }
+.lab-ref-txt { fill: var(--texto-2, #94a3b8); font: 500 10px "JetBrains Mono", ui-monospace, monospace; }
+.lab-linha { fill: none; stroke: rgb(var(--neon, 34, 211, 238)); stroke-width: 2.5; stroke-linejoin: round; filter: drop-shadow(0 0 4px rgba(var(--neon, 34, 211, 238), .7)); }
+.lab-ponto { fill: var(--fundo, #0b1020); stroke: rgb(var(--neon, 34, 211, 238)); stroke-width: 2; }
+.lab-ponto.treino { stroke: #a78bfa; }
+.lab-ultimo { fill: var(--texto, #e2e8f0); font: 700 12px "JetBrains Mono", ui-monospace, monospace; }

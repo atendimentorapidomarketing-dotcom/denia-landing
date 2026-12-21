@@ -1,0 +1,19 @@
+// Reconhecer o serviço certo: cada frase real tem que cair na área certa (ou ir para a equipe), nunca no profissional errado.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { definirCategoria } from "../worker.js";
+
+const CASOS = [["instalar armário de banheiro na parede","PEQUENOS_REPAROS"],["montar guarda-roupa que comprei","PEQUENOS_REPAROS"],["fazer um armário planejado para a cozinha","MARCENARIA"],["guarda-roupa sob medida","MARCENARIA"],["instalar prateleira","PEQUENOS_REPAROS"],["colocar cortina na sala","PEQUENOS_REPAROS"],["instalar persiana","PEQUENOS_REPAROS"],["instalar suporte de TV","PEQUENOS_REPAROS"],["pendurar quadros","PEQUENOS_REPAROS"],["instalar box do banheiro","PEQUENOS_REPAROS"],["instalar porta pronta","PEQUENOS_REPAROS"],["trocar a fechadura","CHAVEIRO"],["cópia da chave de casa","CHAVEIRO"],["fiquei trancada para fora","CHAVEIRO"],["instalar fechadura digital","CHAVEIRO"],["ar-condicionado não gela","ASSISTENCIA_TECNICA"],["instalação de ar-condicionado split","ASSISTENCIA_TECNICA"],["limpeza de ar condicionado","ASSISTENCIA_TECNICA"],["geladeira parou de gelar","ASSISTENCIA_TECNICA"],["máquina de lavar não centrifuga","ASSISTENCIA_TECNICA"],["lava e seca Samsung com defeito","ASSISTENCIA_TECNICA"],["micro-ondas não esquenta","ELETRODOMESTICO"],["air fryer queimou na tomada 220","ELETRODOMESTICO"],["TV não liga","ELETRODOMESTICO"],["fogão com defeito no forno","ELETRODOMESTICO"],["trocar tomada","ELETRICA"],["disjuntor desarmando","ELETRICA"],["instalar chuveiro elétrico","ELETRICA"],["instalar luminária","ELETRICA"],["instalar lustre","ELETRICA"],["instalar ventilador de teto","ELETRICA"],["curto-circuito na cozinha","ELETRICA"],["trocar o piso do banheiro","REFORMA"],["pintura de parede","REFORMA"],["vazamento no teto do banheiro","REFORMA"],["cano estourado","REFORMA"],["encanador para pia entupida","REFORMA"],["desentupir vaso sanitário","REFORMA"],["infiltração na parede","REFORMA"],["trocar azulejo","REFORMA"],["trocar o tecido do sofá","ESTOFADOR"],["reformar poltrona","ESTOFADOR"],["higienização de sofá","HIGIENIZACAO"],["limpeza de colchão","HIGIENIZACAO"],["lavar tapete","HIGIENIZACAO"],["formatar notebook","BALCAO"],["tela do celular quebrada","BALCAO"],["instalar varal de teto","PEQUENOS_REPAROS"],["montagem de móveis","PEQUENOS_REPAROS"],["instalar nicho que comprei","PEQUENOS_REPAROS"],["fazer nicho sob medida em MDF","MARCENARIA"],["instalar torneira","REFORMA"],["trocar sifão da pia","REFORMA"],["instalar pia da cozinha","REFORMA"],["trocar resistência do chuveiro","ELETRICA"],["instalar tomada para ar-condicionado","ELETRICA"],["freezer horizontal não congela","ASSISTENCIA_TECNICA"],["secadora não esquenta","ASSISTENCIA_TECNICA"],["instalar máquina de lavar louça","PEQUENOS_REPAROS"],["mancha de mofo na parede","REFORMA"],["colocar papel de parede","REFORMA"],["consertar gaveta do armário","PEQUENOS_REPAROS"],["trocar dobradiça do armário","PEQUENOS_REPAROS"],["impermeabilização de sofá","HIGIENIZACAO"]];
+
+test(`Reconhecer serviços: ${CASOS.length} frases reais vão para a área certa quando a IA acerta`, () => {
+  const erros = CASOS.filter(([f, e]) => definirCategoria({ servico: f }, e, "ALTA") !== e).map(([f, e]) => `${f} → ${definirCategoria({ servico: f }, e, "ALTA") || "(equipe)"} (esperado ${e})`);
+  assert.deepEqual(erros, []);
+});
+test("Reconhecer serviços: quando a IA erra a área, o código corrige ou manda para a equipe — nunca para o profissional errado", () => {
+  const erros = [];
+  for (const [f, e] of CASOS) for (const errada of ["MARCENARIA", "ELETRICA", "REFORMA", "PEQUENOS_REPAROS"].filter(x => x !== e)) {
+    const r = definirCategoria({ servico: f }, errada, "MEDIA");
+    if (r && r !== e) erros.push(`${f}: IA disse ${errada} → ${r} (esperado ${e} ou equipe)`);
+  }
+  assert.deepEqual(erros, []);
+});

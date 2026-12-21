@@ -5502,6 +5502,18 @@ test("Cérebro da DENIA: só o fundador, com 2 etapas e código novo; entra em t
   assert.equal(p.engine.DB.q("SELECT valor FROM d30_meta WHERE chave='inteligencia'")[0].valor, "3");
   assert.ok(p.env.DB.q("SELECT acao FROM plt_auditoria").some(a => a.acao === "CEREBRO_INTELIGENCIA"));
   assert.equal((await p.req("/api/cerebro/inteligencia", { quem: "dona" })).status, 403, "só a fundadora");
+  // Laboratório: treino, arena e áudio para clientes passam pelo motor (com auditoria); só a fundadora.
+  const lt = await p.req("/api/cerebro/lab/treino", { quem: "admin" });
+  assert.equal(lt.status, 200, JSON.stringify(lt.dados));
+  assert.deepEqual(lt.dados.licoes, []); assert.equal(lt.dados.autotreino, true);
+  const la = await p.req("/api/cerebro/lab/arena", { quem: "admin" });
+  assert.equal(la.status, 200); assert.ok(la.dados.personas.length >= 10);
+  const au = await p.req("/api/cerebro/lab/audio", { metodo: "POST", quem: "admin", corpo: { modo: "espelho", voz: "coral" } });
+  assert.equal(au.status, 200, JSON.stringify(au.dados)); assert.equal(au.dados.modo, "espelho");
+  assert.match(p.engine.DB.q("SELECT valor FROM d30_meta WHERE chave='audio_cliente'")[0].valor, /espelho/);
+  assert.ok(p.env.DB.q("SELECT acao FROM plt_auditoria").some(a => a.acao === "CEREBRO_LAB"));
+  assert.equal((await p.req("/api/cerebro/lab/simular", { quem: "admin" })).status, 405);
+  assert.equal((await p.req("/api/cerebro/lab/treino", { quem: "dona" })).status, 403, "só a fundadora");
   assert.ok(c.regioes.find(r => r.id === "fe").conteudo.includes("nunca nega a Cristo"));
   assert.ok(c.memoria.empresas >= 1);
   // O cérebro (texto inicial) já entra em toda conversa, antes do núcleo.

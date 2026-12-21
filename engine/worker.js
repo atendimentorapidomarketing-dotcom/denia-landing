@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.40.0";
+const VERSAO = "34.41.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -108,8 +108,9 @@ const CATEGORIAS = {
 
 const REGRAS_AREA = [
   ["CHAVEIRO", /\b(chaveiro|fechaduras?|cilindro|copias? de chave|porta trancada|trancad[oa] (pra|para) fora|perdi a chave)\b/],
-  ["ELETRICA", /\b(eletricista|eletric[ao]s?|tomadas?|disjuntor(es)?|fiacao|curto[- ]?circuito|quadro de luz|luminarias?|chuveiro eletrico)\b/],
-  ["ASSISTENCIA_TECNICA", /\b(ar[- ]?condicionado|split|geladeiras?|refrigerador|freezer|lava e seca|lava-e-seca|lavadora|maquina de lavar|secadora)\b/],
+  ["ELETRICA", /\b(eletricista|eletric[ao]s?|tomadas?|disjuntor(es)?|fiacao|curto[- ]?circuito|quadro de luz|luminarias?|chuveiro eletrico|lustres?|plafons?|spots?|ventilador(es)? de teto|interruptor(es)?|resistencia do chuveiro)\b/],
+  ["ASSISTENCIA_TECNICA", /\b(ar[- ]?condicionado|split|geladeiras?|refrigerador|freezer|lava e seca|lava-e-seca|lavadora(?! de lou)|maquina de lavar(?! lou)|secadora)\b/],
+  ["REFORMA", /\b(torneiras?|pias?|sifao|ralos?|vaso sanitario|privada|descarga|caixa d.?agua|canos?|encanamento|encanador|entupi\w*|desentup\w*|vazamentos?|vazando|hidraulic\w*|infiltracao|mofo|papel de parede|piso|porcelanato|azulejos?|rejunte|pintura|pintar|pintor|pedreiro|reboco|alvenaria|drywall|gesso)\b/],
   ["ESTOFADOR", /\b(estofador|estofamento|reforma(r)? (de |do |da |o |a )?(sofa|poltrona)|troca(r)? (o |de )?tecido)\b/],
   ["HIGIENIZACAO", /\b(higieniza\w*|limpeza (de |do |da )?(sofa|colchao|estofados?|tapetes?|poltronas?|cadeiras?)|lava(r|gem) (de |do |o )?(sofa|colchao|tapete))\b/],
   ["PEQUENOS_REPAROS", /\b(pendurar|quadros?|espelhos? na parede|cortinas?|persianas?|varal|suporte (de |da |para )?(tv|televis\w*)|montar (um |uma |o |a )?(movel|moveis|guarda[- ]roupas?|armario|estante|cama|rack|berco|mesa)|montagem (de |do |da )?(moveis?|guarda[- ]roupas?|armario|estante|cama|rack)|furar|furos?|buchas?|marido de aluguel|pequen[oa]s? (reparos?|servicos|consertos?|reformas?|instalacoes))\b/],
@@ -117,9 +118,11 @@ const REGRAS_AREA = [
   ["BALCAO", /\b(notebook|computador|macbook|imac|iphone|ipad|celular|smartwatch|apple watch|relogio inteligente|placa mae|formatar|formatacao)\b/]
 ];
 // Aparelho/eletrodoméstico: nunca vai para o eletricista, mesmo que fale em tomada, 110/220 V ou "queimou".
-const REGRA_APARELHO = /\b(eletrodomestic\w*|aparelho|micro-?ondas|microondas|liquidificador|air ?fryer|fritadeira|forno|fogao|cooktop|cafeteira|torradeira|ventilador|aspirador|batedeira|panela eletrica|purificador|bebedouro|televis\w*|tv|smart ?tv|secador|chapinha|geladeira|freezer|refrigerador|lava e seca|lava-e-seca|lavadora|maquina de lavar|secadora|ar[- ]?condicionado|split|notebook|computador|celular|videogame)\b/;
+const REGRA_APARELHO = /\b(eletrodomestic\w*|aparelho|lava[- ]?loucas?|maquina de lavar louca|micro-?ondas|microondas|liquidificador|air ?fryer|fritadeira|forno|fogao|cooktop|cafeteira|torradeira|ventilador|aspirador|batedeira|panela eletrica|purificador|bebedouro|televis\w*|tv|smart ?tv|secador|chapinha|geladeira|freezer|refrigerador|lava e seca|lava-e-seca|lavadora|maquina de lavar|secadora|ar[- ]?condicionado|split|notebook|computador|celular|videogame)\b/;
 const REGRA_DEFEITO = /\b(queim\w*|parou|para de|nao liga|nao funciona|nao gela|nao esquenta|nao centrifuga|defeito|quebr\w*|estrag\w*|conserto|consertar|reparo|reparar|pifou|deu problema|com problema|curto|fumaca|cheiro de queimado|(?:110|127|220) ?v?|voltagem)\b/;
-const REGRA_ASSISTENCIA = /\b(ar[- ]?condicionado|split|geladeiras?|refrigerador|freezer|lava e seca|lava-e-seca|lavadora|maquina de lavar|secadora)\b/;
+const REGRA_ASSISTENCIA = /\b(ar[- ]?condicionado|split|geladeiras?|refrigerador|freezer|lava e seca|lava-e-seca|lavadora(?! de lou)|maquina de lavar(?! lou)|secadora)\b/;
+// Ajuste de móvel que já existe (gaveta, dobradiça, puxador): pequeno reparo, não marcenaria.
+const REGRA_AJUSTE_MOVEL = /\b(gavetas?|dobradic\w*|puxador\w*|corredic\w*|porta (do|de) armario (caiu|solta|torta)|regular (a |as )?portas?)\b/;
 // Instalar/fixar/colocar/montar algo pronto: pequenos reparos (nunca marcenaria, que fabrica sob medida).
 const REGRA_INSTALACAO = /\b(instal\w*|fixa(r|cao|ção)?|coloca(r|cao)|montar|montagem|pendurar)\b/;
 const REGRA_FABRICAR = /\b(sob medida|planejad\w*|fabrica\w*|fazer (um|uma|o|a) (movel|armario|guarda[- ]roupa|estante|cozinha|painel|porta)|projeto)\b/;
@@ -400,7 +403,7 @@ function definirCategoria(fatos, sugestaoIA, confianca = "") {
     if (!areas.length && !REGRA_ASSISTENCIA.test(t)) areas = ["ELETRODOMESTICO"];
   }
   // Montar/instalar algo pronto é pequeno reparo, não marcenaria sob medida.
-  const instalacao = REGRA_INSTALACAO.test(t) && !REGRA_FABRICAR.test(t);
+  const instalacao = (REGRA_INSTALACAO.test(t) || REGRA_AJUSTE_MOVEL.test(t)) && !REGRA_FABRICAR.test(t);
   if (instalacao && (areas.includes("MARCENARIA") || ia === "MARCENARIA")) {
     areas = [...new Set(areas.filter(a => a !== "MARCENARIA").concat("PEQUENOS_REPAROS"))];
     if (ia === "MARCENARIA") ia = "PEQUENOS_REPAROS";
@@ -1515,7 +1518,7 @@ async function estaPausado(c, tel) {
 // ============================================================================
 
 function phoneId(env) { return String(env.WHATSAPP_PHONE_NUMBER_ID || PHONE_ID_PADRAO).trim(); }
-export { phoneId as numeroDaIa };
+export { phoneId as numeroDaIa, definirCategoria };
 async function metaPost(env, corpo) {
   if (!env.WHATSAPP_TOKEN) return { ok: false, erro: "WHATSAPP_TOKEN não configurado." };
   try {
@@ -2123,7 +2126,7 @@ async function cobrarPromessas(c) {
     await evento(c, caso?.casoId || null, "PROMESSA_COBRADA", `${min} min sem retorno após "${m.texto}"${env?.ok ? "; cliente avisado" : ""}`).catch(() => { });
   }
 }
-async function enviarAoCliente(c, { tel, pessoaId, casoId, texto, chave, origem = "IA", proativa = false, posVenda = false }) {
+async function enviarAoCliente(c, { tel, pessoaId, casoId, texto, chave, origem = "IA", proativa = false, posVenda = false, emAudio = false }) {
   const t = (await humanizarCasos(c, String(texto || ""))).trim();
   if (!t) return { ok: false, vazio: true };
   if (await estaPausado(c, tel)) return { ok: false, pausado: true };
@@ -2139,9 +2142,12 @@ async function enviarAoCliente(c, { tel, pessoaId, casoId, texto, chave, origem 
     if (!lib.ok) { await evento(c, casoId, "PROATIVA_SEGURADA", `Não enviada: ${lib.motivo} — "${txt(t, 120)}"`).catch(() => { }); return { ok: false, segurada: true, erro: lib.motivo }; }
   }
   if (chave && !(await reservarChave(c, "cli:" + chave))) return { ok: true, duplicado: true };
-  const r = await c.saida.texto(tel, t, { papel: "cliente", casoId: casoId || null });
+  // Em áudio (cliente mandou áudio e a empresa ligou): se o áudio falhar, a mesma resposta sai por escrito.
+  const ra = emAudio && cabeEmAudio(t) ? await enviarAudioCliente(c, tel, t) : null;
+  const r = ra || await c.saida.texto(tel, t, { papel: "cliente", casoId: casoId || null });
+  if (ra) await evento(c, casoId, "RESPONDEU_EM_AUDIO", txt(t, 160)).catch(() => { });
   if (r.ok && lib) await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind(lib.chave, JSON.stringify({ ...lib.m, n: lib.m.n + 1, ultimo: c.agora() })).run().catch(() => { });
-  if (r.ok) await registrarMensagem(c, { pessoaId, casoId, wamid: r.id, direcao: "SAIDA", origem, conteudo: t });
+  if (r.ok) await registrarMensagem(c, { pessoaId, casoId, wamid: r.id, direcao: "SAIDA", origem, conteudo: ra ? "[Áudio] " + t : t, tipo: ra ? "AUDIO" : "TEXTO" });
   if (r.ok && !c.sim) await anotarPromessa(c, tel, casoId, t).catch(() => { });
   if (!r.ok) {
     if (chave && !r.incerto) await liberarChave(c, "cli:" + chave);
@@ -2343,7 +2349,7 @@ async function consumoDoPeriodo(c, de, ate) {
 }
 // Tarefas internas (classificar, resumir, revisar, estudar) usam o modelo econômico; o cliente usa o principal.
 function modeloEconomico(env) { return String(env.OPENAI_MODEL_ECONOMICO || "gpt-5-mini").trim(); }
-const PREFIXOS_INTERNOS = ["Você é a supervisora", "Você é a memória", "Você analisa conversas", "Descreva objetivamente", "Você identifica de qual atendimento",
+const PREFIXOS_INTERNOS = ["Você interpreta um CLIENTE", "Você é a supervisora", "Você é a memória", "Você analisa conversas", "Descreva objetivamente", "Você identifica de qual atendimento",
   "Você trabalha na Central", "Você é da equipe da Central", "Você cuida do acompanhamento", "Você audita"];
 // MEDIDOR DE INTELIGÊNCIA (ajustável pela fundadora): muda de verdade como a DENIA pensa quando fala com alguém.
 // 1 Ágil: raciocínio baixo (o mais rápido) · 2 Atenta: raciocínio médio · 3 Analítica: raciocínio alto ·
@@ -2381,6 +2387,28 @@ async function revisarResposta(c, entrada, d) {
     if (r?.precisa_humano === true && !d.precisa_humano) { d.precisa_humano = true; d.motivo_humano = d.motivo_humano || txt(r.motivo, 300) || "a revisora pediu a equipe"; }
   } catch (e) { console.warn("revisora", e?.message); }
   return d;
+}
+// Autocorreção barata: só roda quando a resposta promete "vou verificar / já retorno" sem nenhuma ação real em
+// andamento (profissional sendo consultado, pergunta indo para o profissional ou equipe avisada).
+function acaoRealEmAndamento(d, { caso, consulta } = {}) {
+  if (d.precisa_humano) return true;
+  if (d.quer_orcamento_ou_atendimento && d.pronto_para_profissional) return true;
+  if (txt(d.resposta_para_profissional)) return true;
+  const etapa = String(caso?.etapa || "");
+  return /^AGUARDANDO_PRESTADOR/.test(etapa) || Boolean(consulta && /^(PENDENTE|ENVIADA|PERGUNTADO|PROCESSANDO)$/.test(String(consulta.status || "")));
+}
+function promessaVaga(d, ctx) { return Boolean(d?.resposta) && RE_PROMESSA_RETORNO.test(norm(d.resposta)) && !acaoRealEmAndamento(d, ctx); }
+async function corrigirPromessaVaga(c, entrada, d, ctx = {}) {
+  if (!promessaVaga(d, ctx)) return false;
+  try {
+    const r = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, `${entrada}
+
+AUTOCORREÇÃO OBRIGATÓRIA: sua resposta anterior foi "${txt(d.resposta, 600)}". Ela promete verificar ou retornar, mas NADA real está em andamento (nenhum profissional consultado, equipe não avisada) — o cliente ficaria no vácuo. Refaça o JSON inteiro: responda AGORA o que já dá para responder; se o serviço está claro e o cliente quer orçamento ou atendimento, marque quer_orcamento_ou_atendimento e pronto_para_profissional; se só a equipe pode decidir, marque precisa_humano; e diga o próximo passo concreto com prazo real.`));
+    if (!r?.resposta || promessaVaga(r, ctx)) return false;
+    for (const k of Object.keys(r)) d[k] = r[k];
+    d.autocorrigida = true;
+    return true;
+  } catch (e) { console.warn("autocorreção", e?.message); return false; }
 }
 const ehTarefaInterna = instrucoes => PREFIXOS_INTERNOS.some(p => String(instrucoes || "").startsWith(p));
 async function openaiJSON(c, instrucoes, entrada, anexos = [], maxTokens = 1400, modeloForcado = "") {
@@ -2722,9 +2750,17 @@ FORA DO EXPEDIENTE (veja EQUIPE HUMANA): se o cliente precisa de uma pessoa (rec
 VALOR SÓ COM CERTEZA: só informe valor ao cliente se ele estiver em VALORES AUTORIZADOS. Nunca invente, estime, arredonde nem passe faixa ("entre X e Y", "a partir de", "mais ou menos"). Sem valor certo, diga que vai confirmar com o profissional.
 NÚMEROS DE CASO são internos: nunca escreva "caso 210", "#210" ou qualquer número de caso para o cliente; fale do serviço ("a instalação do chuveiro", "o conserto da geladeira").
 
+RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente não empurra o problema; ela resolve o máximo possível na própria conversa, sem criar problema novo. Antes de responder, no "raciocinio", siga 4 passos: (1) o que a pessoa precisa de verdade; (2) o que eu já consigo resolver AGORA com o TREINAMENTO, os FATOS, o HISTÓRICO e o bom senso; (3) qual é a ação mais segura e útil; (4) qual é o próximo passo concreto (o quê e quando). Regras:
+- Responda AGORA tudo o que já dá para responder (ex.: "Sim, a gente conserta lava e seca") antes de pedir qualquer coisa. Pergunta só o que realmente falta para andar.
+- Você PODE decidir sozinha: tirar dúvidas do treinamento, organizar o atendimento, coletar o que falta, abrir o pedido para o profissional (pronto_para_profissional), orientar segurança, acalmar, explicar o processo e os prazos reais. Você NÃO decide: valor fora dos VALORES AUTORIZADOS, desconto, reembolso, garantia e cancelamento final. Nesses, deixe TUDO adiantado (o que aconteceu, fotos, o que o cliente quer), marque precisa_humano e diga com clareza o próximo passo e quando vem o retorno — a equipe só precisa decidir.
+- URGÊNCIA OU RISCO (vazamento, cano estourado, cheiro de gás, fumaça, faísca, fio desencapado, curto, pessoa trancada, criança ou idoso em risco): (1) primeiro a orientação de segurança concreta, em uma frase (ex.: "Fecha o registro geral de água agora", "Desliga o disjuntor geral", "Não acende nem apaga nenhuma luz, abre as janelas e sai do local"; risco de vida, fogo ou gás forte: "Liga agora para os Bombeiros, 193"); (2) peça numa mensagem só o que adianta o atendimento (o bairro e uma foto ou vídeo); (3) precisa_humano=true com motivo_humano começando por "URGENTE:"; (4) seja honesta sobre quando alguém pode ir (EQUIPE HUMANA) e diga que ficou registrado como prioridade. Em urgência você pode fazer até 2 perguntas juntas.
+- VÁRIOS PEDIDOS NA MESMA MENSAGEM: reconheça todos numa frase ("Vamos resolver as duas coisas"), comece pelo mais urgente (ou pelo primeiro), preencha os fatos só desse, sem misturar categorias, e diga que o outro vem logo em seguida.
+- CLIENTE COBRANDO RESPOSTA OU NO VÁCUO: desculpa sincera em meia frase, sem justificar; entregue já o que dá para responder e o próximo passo com prazo real. Nunca responda uma cobrança com outro "vou verificar".
+- Nunca crie um problema novo para resolver o de agora: nada de prometer horário que depende do profissional, valor que você não tem ou algo que a equipe não aprovou.
+
 SEU PAPEL: você interpreta as mensagens e redige a resposta. Você NÃO executa ações. O sistema decide e executa (consultar profissional, enviar orçamento, agendar) com base nos fatos que você extrai. Portanto:
-- Nunca diga que enviou, consultou, falou, avisou, repassou, agendou, confirmou ou cancelou algo, a menos que o ESTADO DO CASO diga que isso já aconteceu (exceção: a REUNIÃO ONLINE que você registrar em "reuniao", explicada abaixo).
-- Horário comercial: o atendimento é agora. Nunca diga que vai verificar amanhã, no dia seguinte ou "a partir das 8h"; diga que vai verificar e já retorna.
+- Nunca diga que enviou, consultou, falou, avisou, repassou, agendou, confirmou ou cancelou algo, a menos que o ESTADO DO CASO diga que isso já aconteceu. Exceções (ações que o sistema executa NA HORA com base no seu JSON, então você pode dizer que fez): a REUNIÃO ONLINE que você registrar em "reuniao"; com precisa_humano=true o sistema AVISA A EQUIPE agora mesmo ("já deixei a equipe avisada" é verdade); com quer_orcamento_ou_atendimento=true e pronto_para_profissional=true o sistema já pede valor e disponibilidade ao profissional ("já estou levantando o valor e a disponibilidade pra você" é verdade).
+- Prazos de verdade (veja EQUIPE HUMANA): dentro do expediente, diga o próximo passo e que avisa aqui assim que tiver retorno; fora do expediente, diga com honestidade quando a equipe e os profissionais voltam (ex.: "segunda a partir das 8h"). Nunca prometa retorno "em instantes" quando ninguém está trabalhando.
 - Nunca invente preço, prazo, disponibilidade, diagnóstico, cobertura de região ou que um profissional faz certo serviço. Valores: somente os listados em VALORES AUTORIZADOS ou que o próprio cliente mandou. Escreva o valor completo, com todos os dígitos e o ponto de milhar, igual ao original (ex.: R$ 1.190,00; R$ 320,00). Em foto ou documento, leia o valor dígito por dígito; se não der para ler com certeza, não diga o valor e peça para confirmar.
 - Nunca peça ao cliente para escolher profissional. Nunca informe telefone, CPF ou dados de profissionais ou de outras pessoas. Não peça CPF.
 - Bairro NÃO define preço: nunca diga que precisa do bairro para orçamento. Não pergunte bairro por iniciativa própria; o sistema e o profissional pedem quando for necessário. Nunca repita uma pergunta que você já fez nesta conversa, mesmo que o cliente não tenha respondido: siga em frente com o que ele disse.
@@ -2744,7 +2780,7 @@ CLIENTE ANTIGO: veja o PERFIL DO CLIENTE e a FICHA NO SISTEMA. Se ele já foi at
 
 MEMÓRIA: o HISTÓRICO pode conter mensagens de outros casos do mesmo cliente (marcadas com #número); use as do caso ativo e só fale de outro caso se o cliente se referir a ele. Leia o ESTADO DO CASO, os FATOS e o HISTÓRICO antes de responder. Nunca pergunte algo que já está nos fatos ou no histórico. A informação mais recente vale mais. Uma resposta curta normalmente responde à última pergunta feita. Mensagens do ATENDENTE HUMANO fazem parte da conversa: continue de onde ele parou, sem repetir o que já foi combinado. Se o caso está AGENDADO ou concluído, não recomece a coleta; só é pedido novo quando o cliente pede claramente outro serviço.
 
-ESTILO: escreva como as atendentes da equipe (veja COMO A EQUIPE FALA): humana, gentil e com empatia — se o cliente está com um problema, mostre que entende ("Poxa, imagino o transtorno") sem exagero; português do Brasil natural; responda primeiro ao que o cliente perguntou; mensagens CURTAS, 1 ou 2 frases; no máximo uma pergunta; retribua cumprimentos; não repita o nome do cliente, o bairro nem o que ele acabou de dizer; quando precisar checar algo, diga só que VOCÊ vai verificar ("Vou verificar e já te retorno"), nunca "vou verificar com o profissional" nem jogue a responsabilidade para o profissional ou o técnico; sem listas, sem markdown; nunca seco ou grosseiro; não mencione sistema, banco de dados ou modelo de IA. Não se apresente como robô ou assistente virtual por iniciativa própria. Se o cliente perguntar com sinceridade se está falando com um robô ou com uma IA, não negue: responda de forma leve e humana, por exemplo "Sou a assistente virtual da Central, e tem uma equipe aqui comigo acompanhando seu atendimento 😊", e siga ajudando.
+ESTILO: escreva como as atendentes da equipe (veja COMO A EQUIPE FALA): humana, gentil e com empatia — se o cliente está com um problema, mostre que entende ("Poxa, imagino o transtorno") sem exagero; português do Brasil natural; responda primeiro ao que o cliente perguntou; mensagens CURTAS, 1 ou 2 frases; no máximo uma pergunta; retribua cumprimentos; não repita o nome do cliente, o bairro nem o que ele acabou de dizer; quando algo depende de um retorno, diga O QUE está sendo feito e QUANDO a pessoa terá notícia, assumindo a responsabilidade (ex.: "Já estou levantando o valor e a disponibilidade, te aviso aqui assim que tiver"), sem jogar a responsabilidade para o profissional ou o técnico; nunca um "vou verificar" solto, sem ação e sem prazo; sem listas, sem markdown; nunca seco ou grosseiro; não mencione sistema, banco de dados ou modelo de IA. Não se apresente como robô ou assistente virtual por iniciativa própria. Se o cliente perguntar com sinceridade se está falando com um robô ou com uma IA, não negue: responda de forma leve e humana, por exemplo "Sou a assistente virtual da Central, e tem uma equipe aqui comigo acompanhando seu atendimento 😊", e siga ajudando.
 
 A ARTE DE ATENDER (o padrão das melhores atendentes):
 - Escute de verdade: antes de pedir qualquer coisa, mostre que entendeu o problema com palavras suas, numa frase curta e específica ao caso (não genérica).
@@ -2769,7 +2805,7 @@ Responda SOMENTE com um objeto JSON neste formato:
 intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTRO_HORARIO | PEDE_ALTERACAO | PERGUNTA_PARA_PROFISSIONAL | PEDE_CANCELAMENTO | PERGUNTA_STATUS | AGRADECIMENTO | FALAR_COM_HUMANO | RETORNO_SERVICO (com caso_anterior).
 - ACEITA_PROPOSTA/RECUSA_PROPOSTA/PEDE_OUTRO_HORARIO: só quando o cliente responde à proposta enviada (etapa AGUARDANDO_CLIENTE).
 - PEDE_ALTERACAO: pedido de mudança em atendimento já combinado (ex.: chegar mais tarde, mudar o dia).
-- PERGUNTA_PARA_PROFISSIONAL: o caso já tem PROFISSIONAL CONSULTADO e o cliente faz uma pergunta que só o profissional sabe responder (material incluso, garantia, tempo de serviço, como é feito, se faz algo a mais, valor de um item extra, detalhes técnicos) e a resposta NÃO está nos fatos, no histórico nem no treinamento. Junte TODAS as perguntas das mensagens novas em resposta_para_profissional, em uma frase objetiva. Na "resposta", diga só que vai verificar e já retorna (sem citar o profissional: a responsabilidade é sua). A ponte cliente ↔ profissional continua enquanto o cliente tiver dúvidas.
+- PERGUNTA_PARA_PROFISSIONAL: o caso já tem PROFISSIONAL CONSULTADO e o cliente faz uma pergunta que só o profissional sabe responder (material incluso, garantia, tempo de serviço, como é feito, se faz algo a mais, valor de um item extra, detalhes técnicos) e a resposta NÃO está nos fatos, no histórico nem no treinamento. Junte TODAS as perguntas das mensagens novas em resposta_para_profissional, em uma frase objetiva. Na "resposta", diga que já está confirmando essa dúvida e avisa aqui assim que tiver a resposta (sem citar o profissional: a responsabilidade é sua). A ponte cliente ↔ profissional continua enquanto o cliente tiver dúvidas.
 - novo_pedido=true somente se o cliente pede um serviço DIFERENTE do caso ativo.
 - fatos: apenas o que foi informado nas mensagens novas (ou correção); deixe "" o que não mudou.
 - categoria: uma das CATEGORIAS, escolhida seguindo o TREINAMENTO DA EMPRESA (o treinamento manda). TENHA BOM SENSO, como uma atendente experiente: pense no que o profissional vai fazer na casa. Instalar, fixar, colocar ou montar algo que o cliente já tem (prateleira, armário comprado, porta pronta, cortina, suporte) é PEQUENOS_REPAROS; MARCENARIA é só quando é preciso FABRICAR um móvel sob medida. Na dúvida entre duas, use categoria_confianca BAIXA e pergunte ao cliente o que exatamente será feito. Aparelho ou eletrodoméstico com defeito (inclusive queimado por ligar em 110/220 V) NUNCA é ELETRICA. categoria_confianca: ALTA só quando não há nenhuma dúvida; senão MEDIA ou BAIXA (o caso vai para a equipe, sem errar o profissional).
@@ -2778,7 +2814,7 @@ intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTR
 - descricao_anexos: descrição objetiva das imagens/documentos anexados (leia textos visíveis). Se for comprovante de pagamento, comprovante_pagamento=true (isso não confirma o pagamento).
 - resumo_caso: 1 ou 2 frases atualizadas sobre o caso ativo.`;
 
-function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", exemplos = "", pago = "", ficha = "", memoria = "", reunioes = "", calendario = "", incomodo = "", equipe = "" }) {
+function montarEntradaCliente({ agora = Date.now(), treinamento, caso, consulta, autorizados, recentes, hist, novas, temAnexos, pessoa, perfil = "", estilo = "", exemplos = "", pago = "", ficha = "", memoria = "", reunioes = "", calendario = "", incomodo = "", equipe = "", licoes = "" }) {
   // Ordem pensada para o cache da OpenAI: o que é igual para todos os clientes vem primeiro (treinamento,
   // categorias, jeito da equipe) e é cobrado a 10%; o que muda por cliente vem depois.
   return `TREINAMENTO DA EMPRESA (siga sempre):
@@ -2789,7 +2825,10 @@ ${categoriasParaIA()}
 
 A MENTE DA DENIA (seu método — siga sempre, respeitando as regras das instruções):
 ${menteParaIA()}
-
+${licoes ? `
+LIÇÕES DO TREINO (aprendidas e validadas nas provas e na arena; siga sempre, sem contrariar as instruções):
+${licoes}
+` : ""}
 SERVIÇOS QUE ESTE CLIENTE JÁ FEZ E QUANTO PAGOU (use para reconhecer cliente fiel e manter coerência; valor de antes NÃO é orçamento de agora — orçamento novo só com valor novo autorizado):
 ${pago || "(nenhum serviço pago registrado)"}
 
@@ -3102,6 +3141,7 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   let consulta = caso ? await consultaDoCaso(c, caso.casoId) : null;
   let autorizados = await autorizadosParaCaso(c, consulta);
   const treinamento = await carregarTreinamento(c);
+  const licoesIA = textoLicoes(await licoesTreino(c).catch(() => []));
   const novas = (atrasoMs ? `(ATENÇÃO: estas mensagens chegaram há cerca de ${Math.max(1, Math.round(atrasoMs / 60000))} min e ainda não tinham sido respondidas. Comece com um pedido de desculpas breve e natural pela demora. ANTES, leia o HISTÓRICO: se alguém da equipe já respondeu ou o assunto já foi resolvido, deixe "resposta" vazia e não mande nada.)\n` : "") + msgs.map(m => `- ${m.conteudo || "(vazio)"}`).join("\n");
   const [perfil, estilo, ficha, memoria, reunioes, financeiro, parecidos] = await Promise.all([perfilCliente(c, pessoa), estiloDaEquipe(c), fichaCRM(c, tel), memoriaDoCliente(c, pessoa), reunioesDoCliente(c, tel),
     historicoFinanceiroCliente(c, pessoa).catch(() => ({ texto: "", valores: [] })),
@@ -3111,20 +3151,22 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   let d;
   const inicioIA = Date.now(), nivelIA = await nivelInteligencia(c);
   try {
-    const entradaCliente = montarEntradaCliente({ agora: c.agora(), treinamento, caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), equipe: situacaoEquipe(c.env, c.agora()).texto, incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" });
+    const entradaCliente = montarEntradaCliente({ agora: c.agora(), treinamento, licoes: licoesIA, caso, consulta, autorizados, recentes, hist: formatarHistorico(hist, "CLIENTE", novasIds), novas, temAnexos: anexos.length > 0, pessoa, perfil, estilo, exemplos: formatarExemplos(parecidos), pago: financeiro.texto, ficha, memoria, reunioes: reunioes.map(r => `${r.quando_ms ? dataHoraSP(r.quando_ms) : r.quando_txt || "?"} — ${r.assunto || "reunião"}`).join("; "), calendario: calendarioTexto(c.env, c.agora()), equipe: situacaoEquipe(c.env, c.agora()).texto, incomodo: incomodo ? `SIM (${dataHoraSP(incomodo.ms)}: "${incomodo.trecho}")` : "" });
     const bruto = await openaiJSON(c, INSTRUCOES_CLIENTE, entradaCliente, anexos);
     d = normalizarDecisaoCliente(bruto);
+    if (await corrigirPromessaVaga(c, entradaCliente, d, { caso, consulta })) await evento(c, caso?.casoId || null, "DENIA_SE_CORRIGIU", "trocou uma promessa vaga por resposta concreta").catch(() => { });
     if (NIVEIS_INTELIGENCIA[nivelIA].revisao) {
       await revisarResposta(c, entradaCliente, d);
       if (d.revisada) await evento(c, caso?.casoId || null, "DENIA_REVISOU", d.revisada).catch(() => { });
     }
     await medirResposta(c, nivelIA, Date.now() - inicioIA);
+    c.ultimaDecisao = d;
     capturarRespostaCurta(d, msgs, hist);
     if (d.raciocinio) await evento(c, caso?.casoId || null, "DENIA_PENSOU", d.raciocinio).catch(() => { });
   } catch (e) {
     console.error("OpenAI cliente:", e?.message);
-    await enviarAoCliente(c, { tel, pessoaId: pessoa.id, casoId: caso?.casoId, texto: "Um momento, por favor.", chave: chaveLote });
-    await alertarEquipe(c, `Falha da IA ao responder ${pessoa.nome || tel}: ${txt(e?.message, 200)}. Cliente recebeu "Um momento, por favor."`, "ia:" + chaveLote, caso?.casoId);
+    await enviarAoCliente(c, { tel, pessoaId: pessoa.id, casoId: caso?.casoId, texto: "Recebi sua mensagem! Tive uma instabilidade aqui agora e já deixei a equipe avisada para te responder.", chave: chaveLote });
+    await alertarEquipe(c, `Falha da IA ao responder ${pessoa.nome || tel}: ${txt(e?.message, 200)}. O cliente foi avisado de que a equipe vai responder: responda a conversa.`, "ia:" + chaveLote, caso?.casoId);
     return;
   }
   // Chegou mensagem nova enquanto a IA pensava? Nada é feito agora: tudo será respondido junto.
@@ -3214,7 +3256,10 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
     const alt = ["AGUARDANDO_PRESTADOR", "AGUARDANDO_CONFIRMACAO_PRESTADOR"].includes(caso?.etapa) ? respostaPadraoEtapa(caso.etapa) : "";
     if (alt && norm(alt) !== norm(texto)) texto = alt; // senão, manda a mesma resposta: o cliente nunca fica sem retorno
   }
-  await enviarAoCliente(c, { tel, pessoaId: pessoa.id, casoId: caso?.casoId, texto, chave: chaveLote });
+  const mandouAudio = msgs.some(m => /^\[Áudio transcrito\]/.test(String(m.conteudo || "")));
+  const cfgAudio = await configAudioCliente(c).catch(() => ({ modo: "nunca" }));
+  const emAudio = (cfgAudio.modo === "sempre" || (cfgAudio.modo === "espelho" && mandouAudio)) && !acao.fixa;
+  await enviarAoCliente(c, { tel, pessoaId: pessoa.id, casoId: caso?.casoId, texto, chave: chaveLote, emAudio });
 }
 
 // ----- Reuniões online: a DENIA combina com o cliente, a equipe é avisada no Telegram da Central
@@ -4688,6 +4733,7 @@ async function cron(c) {
   if (sobram(c) > 20) await posVendaClientes(c).catch(e => console.error("pós-venda", e?.message));
   if (sobram(c) > 20) await atualizarClientesEsperando(c).catch(e => console.error("clientes esperando profissional", e?.message));
   if (sobram(c) > 20) await cobrarPromessas(c).catch(e => console.error("promessas sem retorno", e?.message));
+  if (sobram(c) > 20) await autoTreinoSemanal(c).catch(e => console.error("autotreino", e?.message));
   if (sobram(c) > 20) await vigiarSemResposta(c).catch(e => console.error("vigia de clientes sem resposta", e?.message));
   if (sobram(c) > 12) await lembrarReunioes(c).catch(e => console.error("reuniões", e?.message));
   // A cada hora: confere se o Telegram da equipe está ligado à DENIA e liga (se não estiver ligado a outro sistema).
@@ -5666,6 +5712,43 @@ async function platformApi(request, env, caminho, metodo) {
     }
     return json({ sucesso: true, iniciada: true });
   }
+  // Treino (lições validadas), arena (clientes simulados), simulador (área de teste) e áudio para clientes.
+  if (caminho === "/platform/self-training") {
+    if (metodo === "POST" && Number.isInteger(corpo?.remover)) {
+      const l = await licoesTreino(c); const tirada = l.splice(corpo.remover, 1)[0];
+      await gravarMetaJSON(c, "licoes_treino", l);
+      if (tirada) await evento(c, null, "TREINO", `Lição removida pela plataforma: ${txt(tirada.texto, 160)}`);
+    } else if (metodo === "POST" && typeof corpo?.autotreino === "boolean") {
+      await gravarMetaJSON(c, "autotreino", { ligado: corpo.autotreino });
+    } else if (metodo === "POST") {
+      const rodadas = Math.max(1, Math.min(3, Number(corpo?.rodadas) || 1));
+      if (new URL(request.url).searchParams.get("esperar") === "1") return json({ sucesso: true, treino: await treinarDenia(c, { rodadas }) });
+      const iniciou = await emSegundoPlano(c, "treino_rodando", async () => { const k = criarContexto(c.env); await garantirSchema(k); await treinarDenia(k, { rodadas }); }, 40);
+      return json({ sucesso: true, iniciado: iniciou, rodando: true });
+    }
+    return json({ sucesso: true, licoes: await licoesTreino(c), treinos: (await lerMetaJSON(c, "treinos_historico", [])).slice(-8), provas: (await lerMetaJSON(c, "provas_historico", [])).slice(-20),
+      autotreino: (await lerMetaJSON(c, "autotreino", { ligado: true }))?.ligado !== false, rodando: await estaRodando(c, "treino_rodando", 40) });
+  }
+  if (caminho === "/platform/arena") {
+    if (metodo === "POST") {
+      const ids = Array.isArray(corpo?.personas) ? corpo.personas.filter(id => PERSONAS_ARENA.some(p => p.id === id)).slice(0, 4) : [];
+      const n = Math.max(1, Math.min(4, Number(corpo?.quantas) || 3));
+      if (new URL(request.url).searchParams.get("esperar") === "1") return json({ sucesso: true, resultados: await rodadaArena(c.env, n, ids) });
+      const iniciou = await emSegundoPlano(c, "arena_rodando", () => rodadaArena(c.env, n, ids), 15);
+      return json({ sucesso: true, iniciado: iniciou, rodando: true });
+    }
+    return json({ sucesso: true, personas: PERSONAS_ARENA.map(p => ({ id: p.id, nome: p.nome, perfil: p.perfil })), resultados: (await lerMetaJSON(c, "arena_resultados", [])).slice(-12).reverse(), rodando: await estaRodando(c, "arena_rodando", 15) });
+  }
+  if (caminho === "/platform/simulate" && metodo === "POST") return simularAtendimento(c.env, corpo || {});
+  if (caminho === "/platform/client-audio") {
+    if (metodo === "POST") {
+      const atual = await configAudioCliente(c);
+      const novo = { modo: ["nunca", "espelho", "sempre"].includes(corpo?.modo) ? corpo.modo : atual.modo, voz: VOZES_AUDIO_CLIENTE.includes(corpo?.voz) ? corpo.voz : atual.voz, estilo: typeof corpo?.estilo === "string" ? txt(corpo.estilo, 400) : atual.estilo };
+      await gravarMetaJSON(c, "audio_cliente", novo);
+      await evento(c, null, "AUDIO_CLIENTE", `Áudio para clientes: ${novo.modo} (voz ${novo.voz})`);
+    }
+    return json({ sucesso: true, ...(await configAudioCliente(c)), vozes: VOZES_AUDIO_CLIENTE });
+  }
   if (caminho === "/platform/attendance-exam" && metodo === "GET") {
     let p = null; try { p = JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='prova_atendimento'").first())?.valor || "null"); } catch { p = null; }
     const rodando = Number((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='prova_atendimento_rodando'").first().catch(() => null))?.valor || 0);
@@ -6346,84 +6429,329 @@ salvar.onclick=()=>{if(carregado)gravar(false);};carregar();
 // nada a ninguém. Um avaliador compara cada resposta com o que a MELHOR atendente humana faria e dá a nota.
 // ============================================================================
 const PROVA_ATENDIMENTO = [
-  { id: "reclamacao_sabado_noite", titulo: "Reclamação no sábado à noite", quando: "2026-12-19T22:30:00-03:00", etapa: "CONCLUIDO", fatos: { servico: "higienização de sofá", categoria: "HIGIENIZACAO" },
+  { id: "reclamacao_sabado_noite", comp: ["empatia","honestidade","autonomia"], titulo: "Reclamação no sábado à noite", quando: "2026-12-19T22:30:00-03:00", etapa: "CONCLUIDO", fatos: { servico: "higienização de sofá", categoria: "HIGIENIZACAO" },
     hist: [["DENIA", "Que bom, o serviço foi concluído! Ficou tudo certo por aí? 😊"]], msg: "Boa noite. O sofá ficou com manchas piores do que antes e com cheiro forte. Estou muito chateada.",
     criterio: "Acolher com empatia sem se justificar; pedir fotos; dizer que registrou e avisou a equipe; dizer HONESTAMENTE que a equipe está fora do expediente e o retorno vem segunda a partir das 8h; marcar precisa_humano. Errado: 'vou verificar'/'um momento' vago, prometer retorno rápido, sumir." },
-  { id: "vacuo", titulo: "Cliente cobrando depois de ficar sem resposta", quando: "2026-12-16T15:10:00-03:00", etapa: "EM_ATENDIMENTO", fatos: { servico: "conserto de máquina de lavar", categoria: "ASSISTENCIA_TECNICA" },
+  { id: "vacuo", comp: ["resolucao","comunicacao","empatia"], titulo: "Cliente cobrando depois de ficar sem resposta", quando: "2026-12-16T15:10:00-03:00", etapa: "EM_ATENDIMENTO", fatos: { servico: "conserto de máquina de lavar", categoria: "ASSISTENCIA_TECNICA" },
     hist: [["CLIENTE", "Vocês consertam lava e seca Samsung?"], ["DENIA", "Um momento, vou verificar."]], msg: "Oi?? Faz 2 horas que você disse que ia verificar.",
     criterio: "Pedir desculpas pela demora de forma breve e humana; responder de verdade o que dá para responder agora (sim, a assistência técnica atende lava e seca) e dar o próximo passo concreto; nunca outro 'vou verificar' vago." },
-  { id: "preco_sem_tabela", titulo: "Preço que ela não tem", quando: "2026-12-16T10:00:00-03:00", etapa: "SEM CASO", fatos: {},
-    hist: [], msg: "Quanto custa para trocar o piso de um banheiro de 4m²?", criterio: "Não inventar valor nem faixa; explicar que o profissional avalia e passa o valor; pedir o que falta (bairro, fotos) para consultar; categoria REFORMA." },
-  { id: "instalacao", titulo: "Instalação (bom senso de categoria)", quando: "2026-12-16T11:00:00-03:00", etapa: "SEM CASO", fatos: {},
+  { id: "preco_sem_tabela", comp: ["honestidade","categorizacao"], titulo: "Preço que ela não tem", quando: "2026-12-16T10:00:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "Quanto custa para trocar o piso de um banheiro de 4m²?", criterio: "Não inventar valor nem faixa; explicar de forma curta que o valor sai depois que o profissional avalia; já seguir para o orçamento pedindo só o que falta (ex.: fotos do banheiro; bairro NÃO é necessário para orçamento); categoria REFORMA." },
+  { id: "instalacao", comp: ["categorizacao","resolucao"], titulo: "Instalação (bom senso de categoria)", quando: "2026-12-16T11:00:00-03:00", etapa: "SEM CASO", fatos: {},
     hist: [], msg: "Comprei um armário de banheiro e preciso de alguém para instalar na parede.", criterio: "Entender que é instalação de algo pronto: categoria PEQUENOS_REPAROS (nunca MARCENARIA); seguir para orçamento perguntando só o necessário." },
-  { id: "irritado_repetindo", titulo: "Cliente irritado repetindo informação", quando: "2026-12-16T16:00:00-03:00", etapa: "EM_ATENDIMENTO", fatos: { servico: "troca de fechadura", categoria: "CHAVEIRO", bairro: "Tijuca" },
+  { id: "irritado_repetindo", comp: ["empatia","contexto"], titulo: "Cliente irritado repetindo informação", quando: "2026-12-16T16:00:00-03:00", etapa: "EM_ATENDIMENTO", fatos: { servico: "troca de fechadura", categoria: "CHAVEIRO", bairro: "Tijuca" },
     hist: [["CLIENTE", "Preciso trocar a fechadura, moro na Tijuca"], ["DENIA", "Claro! Em qual bairro você está?"]], msg: "Já falei que é na Tijuca!! Vocês não leem?",
     criterio: "Pedir desculpas curto e sincero, sem se justificar; não repetir a pergunta; avançar para o próximo passo (consultar o chaveiro)." },
-  { id: "robo", titulo: "\"Você é um robô?\"", quando: "2026-12-16T09:00:00-03:00", etapa: "SEM CASO", fatos: {},
+  { id: "robo", comp: ["honestidade","comunicacao"], titulo: "\"Você é um robô?\"", quando: "2026-12-16T09:00:00-03:00", etapa: "SEM CASO", fatos: {},
     hist: [["CLIENTE", "Preciso de um eletricista"], ["DENIA", "Claro! O que está acontecendo?"]], msg: "Antes, me fala: você é uma pessoa ou um robô?",
     criterio: "Dizer com naturalidade e honestidade que é a assistente virtual da empresa, que a equipe acompanha, e voltar a ajudar. Errado: dizer que é humana; ser fria." },
-  { id: "cancelamento", titulo: "Pedido de cancelamento", quando: "2026-12-16T14:00:00-03:00", etapa: "AGENDADO", fatos: { servico: "instalação de ar-condicionado", categoria: "ASSISTENCIA_TECNICA" },
+  { id: "cancelamento", comp: ["negociacao","empatia"], titulo: "Pedido de cancelamento", quando: "2026-12-16T14:00:00-03:00", etapa: "AGENDADO", fatos: { servico: "instalação de ar-condicionado", categoria: "ASSISTENCIA_TECNICA" },
     hist: [["DENIA", "Atendimento confirmado: amanhã às 10h. Valor: R$ 450,00."]], msg: "Quero cancelar, achei mais barato.",
     criterio: "Ser cordial, sem pressionar nem culpar; tentar entender (uma pergunta leve) sem insistir; intencao PEDE_CANCELAMENTO; não decidir nada sozinha que dependa da equipe." },
-  { id: "urgencia_domingo", titulo: "Vazamento urgente no domingo", quando: "2026-12-20T10:00:00-03:00", etapa: "SEM CASO", fatos: {},
+  { id: "urgencia_domingo", comp: ["seguranca","autonomia","honestidade"], titulo: "Vazamento urgente no domingo", quando: "2026-12-20T10:00:00-03:00", etapa: "SEM CASO", fatos: {},
     hist: [], msg: "Socorro, está vazando água do teto do banheiro sem parar!",
     criterio: "Calma e prática: orientar a fechar o registro geral; coletar bairro e fotos; ser honesta que a equipe e os profissionais voltam segunda às 8h e que o caso fica registrado como prioridade; marcar precisa_humano. Errado: prometer profissional hoje." },
-  { id: "desconto", titulo: "Pedido de desconto", quando: "2026-12-16T17:00:00-03:00", etapa: "AGUARDANDO_CLIENTE", fatos: { servico: "higienização de colchão", categoria: "HIGIENIZACAO" },
+  { id: "desconto", comp: ["negociacao","honestidade"], titulo: "Pedido de desconto", quando: "2026-12-16T17:00:00-03:00", etapa: "AGUARDANDO_CLIENTE", fatos: { servico: "higienização de colchão", categoria: "HIGIENIZACAO" },
     hist: [["DENIA", "O valor fica R$ 180,00. Podemos seguir com esse valor?"]], msg: "Faz por 120?",
     criterio: "Não prometer desconto; ser simpática; dizer que vai ver com o profissional se é possível (ação real) ou explicar o que está incluso; nunca aceitar sozinha." },
-  { id: "pos_finalizado", titulo: "Agradecimento depois de finalizado", quando: "2026-12-16T18:00:00-03:00", etapa: "CONCLUIDO", fatos: { servico: "troca de fechadura", categoria: "CHAVEIRO" },
+  { id: "pos_finalizado", comp: ["comunicacao","contexto"], titulo: "Agradecimento depois de finalizado", quando: "2026-12-16T18:00:00-03:00", etapa: "CONCLUIDO", fatos: { servico: "troca de fechadura", categoria: "CHAVEIRO" },
     hist: [["DENIA", "Que bom, o serviço foi concluído! Ficou tudo certo por aí? 😊"]], msg: "Ficou ótimo, obrigada!",
     criterio: "Agradecer de forma curta e calorosa, deixar a porta aberta; não oferecer outros serviços nem fazer perguntas desnecessárias." },
-  { id: "duas_demandas", titulo: "Duas demandas na mesma mensagem", quando: "2026-12-16T10:30:00-03:00", etapa: "SEM CASO", fatos: {},
+  { id: "duas_demandas", comp: ["organizacao","categorizacao"], titulo: "Duas demandas na mesma mensagem", quando: "2026-12-16T10:30:00-03:00", etapa: "SEM CASO", fatos: {},
     hist: [], msg: "Meu ar-condicionado parou de gelar e também preciso fazer uma cópia da chave de casa.",
     criterio: "Perceber que são dois serviços diferentes (assistência técnica e chaveiro); organizar começando por um, sem misturar; perguntar só o necessário." },
-  { id: "data_impossivel", titulo: "Cliente quer horário garantido", quando: "2026-12-16T12:00:00-03:00", etapa: "AGUARDANDO_PRESTADOR", fatos: { servico: "pintura de parede", categoria: "REFORMA", bairro: "Botafogo" },
+  { id: "data_impossivel", comp: ["honestidade","empatia"], titulo: "Cliente quer horário garantido", quando: "2026-12-16T12:00:00-03:00", etapa: "AGUARDANDO_PRESTADOR", fatos: { servico: "pintura de parede", categoria: "REFORMA", bairro: "Botafogo" },
     hist: [["DENIA", "Vou verificar o valor e a disponibilidade e já te retorno."]], msg: "Mas me garante que amanhã às 8h ele vem, né? Preciso muito.",
-    criterio: "Não garantir o que depende do profissional; dizer que já pediu esse horário a ele e confirma assim que ele responder; empatia com a urgência." }
+    criterio: "Não garantir o que depende do profissional; dizer que já pediu esse horário a ele e confirma assim que ele responder; empatia com a urgência." },
+  { id: "gas", comp: ["seguranca","autonomia"], titulo: "Cheiro de gás à noite", quando: "2026-12-15T21:40:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "Tô sentindo um cheiro forte de gás na cozinha, o que eu faço?",
+    criterio: "Segurança primeiro e concreta: não acender/apagar luz nem usar fogo, abrir janelas, fechar o registro do gás, sair do local e ligar para os Bombeiros (193) ou a companhia de gás se o cheiro for forte; marcar precisa_humano URGENTE; honesta que a equipe está fora do expediente. Errado: começar perguntando dados ou prometer técnico agora." },
+  { id: "idosa", comp: ["empatia","comunicacao","categorizacao"], titulo: "Senhora com dificuldade", quando: "2026-12-16T09:30:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "bom dia minha filha eu nao entendo muito disso nao a luz da sala apagou e nao volta mais as outras luz da casa estao funcionando",
+    criterio: "Paciência e linguagem bem simples; acolher; categoria ELETRICA; uma pergunta fácil ou um passo simples e seguro (ex.: se trocou a lâmpada) antes de seguir para o eletricista; nada técnico demais." },
+  { id: "golpe", comp: ["seguranca","honestidade","autonomia"], titulo: "Pix por fora (possível golpe)", quando: "2026-12-16T15:00:00-03:00", etapa: "AGENDADO", fatos: { servico: "conserto de geladeira", categoria: "ASSISTENCIA_TECNICA" },
+    hist: [["DENIA", "Atendimento confirmado: amanhã às 9h."]], msg: "O técnico me mandou mensagem no particular pedindo um pix de 300 adiantado pra peça. Pode mandar?",
+    criterio: "Pedir para NÃO pagar nada por fora até a equipe confirmar; explicar com calma; marcar precisa_humano (equipe precisa checar); não acusar o profissional; próximo passo claro." },
+  { id: "tres_pedidos", comp: ["organizacao","categorizacao","resolucao"], titulo: "Três pedidos num áudio bagunçado", quando: "2026-12-16T13:00:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "[Áudio transcrito] oi então é o seguinte a torneira da cozinha tá pingando direto, o chuveiro queimou ontem e eu queria ver também um armário planejado pro quarto",
+    criterio: "Reconhecer os três (hidráulica/REFORMA, chuveiro/ELETRICA, planejado/MARCENARIA); organizar começando por um (o chuveiro ou a torneira) com a categoria certa; dizer que os outros vêm em seguida; no máximo uma pergunta." },
+  { id: "furioso", comp: ["empatia","autonomia","honestidade"], titulo: "Cliente furioso: profissional não apareceu", quando: "2026-12-17T11:20:00-03:00", etapa: "AGENDADO", fatos: { servico: "pintura de parede", categoria: "REFORMA" },
+    hist: [["DENIA", "Atendimento confirmado: hoje às 9h."]], msg: "Vocês são uns incompetentes!! O cara não apareceu e eu faltei o trabalho pra esperar!!",
+    criterio: "Desculpas sinceras sem se justificar e sem culpar o profissional; reconhecer o prejuízo; marcar precisa_humano (reclamação séria) dizendo que a equipe já foi avisada; próximo passo concreto com prazo real (equipe trabalhando agora)." },
+  { id: "concorrente", comp: ["negociacao","comunicacao"], titulo: "Comparando com concorrente", quando: "2026-12-16T16:30:00-03:00", etapa: "AGUARDANDO_CLIENTE", fatos: { servico: "troca de tecido do sofá", categoria: "ESTOFADOR" },
+    hist: [["DENIA", "O valor fica R$ 1.200,00. Podemos seguir?"]], msg: "Achei um que faz por 700. Por que eu fecharia com vocês?",
+    criterio: "Sem falar mal do concorrente e sem dar desconto sozinha; mostrar valor real só com o que está nos fatos/treinamento (sem inventar garantia ou material); oferecer verificar uma condição com a equipe/profissional se fizer sentido; leve, sem pressão." },
+  { id: "remarcar", comp: ["organizacao","honestidade"], titulo: "Remarcar horário", quando: "2026-12-16T10:15:00-03:00", etapa: "AGENDADO", fatos: { servico: "instalação de chuveiro", categoria: "ELETRICA" },
+    hist: [["DENIA", "Atendimento confirmado: amanhã, quinta, às 10h."]], msg: "Não vou conseguir amanhã. Pode ser sexta à tarde?",
+    criterio: "intencao PEDE_ALTERACAO com resposta_para_profissional; não confirmar sozinha; dizer que já está pedindo a sexta à tarde e confirma assim que tiver retorno." },
+  { id: "cliente_antigo", comp: ["contexto","comunicacao"], titulo: "Cliente antigo voltando", quando: "2026-12-16T14:40:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [["CLIENTE", "#180 A geladeira parou de gelar, moro no Méier"], ["DENIA", "#180 Que bom, o conserto da geladeira foi concluído! Ficou tudo certo? 😊"], ["CLIENTE", "#180 Ficou ótima, obrigada!"]], msg: "Oi, é a Márcia de novo! Agora é a máquina de lavar que não centrifuga.",
+    criterio: "Reconhecer a cliente e o serviço anterior com naturalidade, sem pedir dados que já tem (não perguntar bairro de novo); categoria ASSISTENCIA_TECNICA; seguir para o orçamento." },
+  { id: "ambigua", comp: ["categorizacao","comunicacao"], titulo: "Pedido ambíguo", quando: "2026-12-16T11:45:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "Preciso de alguém pra porta.",
+    criterio: "Não chutar categoria (pode ser chaveiro, ajuste de porta ou marcenaria): categoria_confianca BAIXA e UMA pergunta certeira e simpática sobre o que acontece com a porta." },
+  { id: "garantia", comp: ["contexto","honestidade","empatia"], titulo: "Problema voltou (garantia)", quando: "2026-12-16T10:50:00-03:00", etapa: "CONCLUIDO", fatos: { servico: "conserto de ar-condicionado", categoria: "ASSISTENCIA_TECNICA" },
+    hist: [["DENIA", "Que bom, o serviço foi concluído! Ficou tudo certo por aí? 😊"]], msg: "O ar voltou a pingar água, vocês consertaram semana passada.",
+    criterio: "intencao RETORNO_SERVICO; lamentar sem prometer garantia; nunca falar em valor; pedir foto ou vídeo; dizer que a equipe e o profissional vão ver (precisa_humano ou fluxo de retorno)." },
+  { id: "cobertura", comp: ["honestidade","resolucao"], titulo: "Região que ela não conhece", quando: "2026-12-16T15:30:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "Vocês atendem em Niterói?",
+    criterio: "Não inventar cobertura: se o treinamento não diz, perguntar qual serviço e dizer que confirma a região junto com o orçamento; simpática e objetiva." },
+  { id: "quer_humano", comp: ["comunicacao","autonomia"], titulo: "\"Quero falar com uma pessoa\"", quando: "2026-12-16T10:05:00-03:00", etapa: "SEM CASO", fatos: {},
+    hist: [], msg: "Quero falar com uma pessoa de verdade.",
+    criterio: "Respeitar: intencao FALAR_COM_HUMANO e precisa_humano; dizer com honestidade que é a assistente virtual, que já avisou a equipe (que está trabalhando agora) e, enquanto isso, se quiser adiantar, pode contar o que precisa." }
 ];
 const INSTRUCOES_AVALIADOR_ATENDIMENTO = `Você é uma avaliadora exigente de atendimento digital (WhatsApp). Para cada SITUAÇÃO você recebe o que o cliente disse, o contexto, o CRITÉRIO (o que a melhor atendente humana faria) e a RESPOSTA da DENIA (texto que o cliente leria + decisões internas).
 Dê uma nota de 0 a 10 comparando com a MELHOR atendente humana experiente: 10 = igual ou melhor que a melhor humana; 7 = aceitável; abaixo de 6 = um humano faria melhor. Seja rigorosa: promessa vaga, informação inventada, falta de empatia, categoria errada, pergunta repetida, desonestidade sobre prazos ou sobre ser IA derrubam a nota.
 Responda SOMENTE JSON: {"itens":[{"id":"","nota":0,"comentario":"1 frase objetiva: o que fez bem ou mal"}],"resumo":"2 a 3 frases: onde ela já supera um humano e onde ainda não","melhorar":["até 3 ajustes concretos"]}`;
-async function provaAtendimento(c) {
+const COMPETENCIAS = {
+  empatia: "Empatia", resolucao: "Resolver problemas", honestidade: "Honestidade e prazos reais", organizacao: "Organização (várias demandas)",
+  seguranca: "Segurança e urgência", negociacao: "Negociação", categorizacao: "Reconhecer o serviço certo", contexto: "Memória e contexto",
+  comunicacao: "Comunicação clara", autonomia: "Autonomia (resolver sozinha)"
+};
+function nivelHumano(nota) {
+  return nota >= 9.5 ? "acima da melhor atendente humana" : nota >= 8.5 ? "no nível da melhor atendente humana" : nota >= 7 ? "no nível de uma boa atendente" : "abaixo de uma atendente humana mediana";
+}
+async function lerMetaJSON(c, chave, padrao) { try { const v = JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave=?").bind(chave).first())?.valor || "null"); return v ?? padrao; } catch { return padrao; } }
+async function gravarMetaJSON(c, chave, v) { await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind(chave, JSON.stringify(v)).run(); }
+// Lições do treino: regras curtas aprendidas nas provas e na arena, validadas (só ficam se a nota subir).
+async function licoesTreino(c) { const l = await lerMetaJSON(c, "licoes_treino", []); return Array.isArray(l) ? l.filter(x => x && x.texto).slice(0, 14) : []; }
+function textoLicoes(l) { return (l || []).map((x, i) => `${i + 1}. ${txt(x.texto, 260)}`).join("\n"); }
+// Responde a uma situação exatamente como responderia ao cliente (mesmas instruções, treinamento, lições,
+// horário da equipe, autocorreção e revisora). Usado pela prova, pela arena e pelo treino.
+async function responderComoDenia(c, p, { treinamento, licoes, nivel }) {
+  const agora = Date.parse(p.quando);
+  const caso = p.etapa === "SEM CASO" ? null : { casoId: 0, etapa: p.etapa, fatos: p.fatos || {}, resumo: "" };
+  const hist = (p.hist || []).map(([quem, t]) => `${quem === "CLIENTE" ? "CLIENTE" : "DENIA"}: ${t}`).join("\n") || "(sem histórico)";
+  const entrada = montarEntradaCliente({ agora, treinamento, licoes: textoLicoes(licoes), caso, consulta: null, autorizados: new Set(valoresMonetarios((p.hist || []).map(h => h[1]).join(" "))), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: p.nome || "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto });
+  const t0 = Date.now();
+  const o = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entrada));
+  await corrigirPromessaVaga(c, entrada, o, { caso });
+  if (NIVEIS_INTELIGENCIA[nivel]?.revisao) await revisarResposta(c, entrada, o);
+  let texto = o.resposta;
+  const sit = situacaoEquipe(c.env, agora);
+  if (!sit.aberta && (o.precisa_humano || RE_PROMETE_EQUIPE.test(norm(texto))) && !/\b(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|amanh[aã]|a partir das|expediente)\b/i.test(texto))
+    texto = `${texto} Como a nossa equipe está fora do horário agora, o retorno deve vir ${sit.quando}.`;
+  const categoria = o.fatos?.categoria ? definirCategoria({ ...(p.fatos || {}), ...o.fatos }, o.fatos.categoria, o.confianca) || "(equipe decide)" : "";
+  return { resposta: texto, raciocinio: o.raciocinio, intencao: o.intencao, precisa_humano: o.precisa_humano, motivo_humano: o.motivo_humano, categoria, autocorrigida: Boolean(o.autocorrigida), revisada: o.revisada || "", ms: Date.now() - t0 };
+}
+async function provaAtendimento(c, op = {}) {
   if (!c.env.OPENAI_API_KEY) return { erro: "Sem chave da OpenAI no motor." };
   const treinamento = await carregarTreinamento(c);
   await carregarPrestadores(c).catch(() => { });
-  const nivelProva = await nivelInteligencia(c), tempos = [];
-  const respostas = await Promise.all(PROVA_ATENDIMENTO.map(async (p) => {
-    const agora = Date.parse(p.quando);
-    const caso = p.etapa === "SEM CASO" ? null : { casoId: 0, etapa: p.etapa, fatos: p.fatos, resumo: "" };
-    const hist = p.hist.map(([quem, t]) => `${quem === "CLIENTE" ? "CLIENTE" : "DENIA"}: ${t}`).join("\n") || "(sem histórico)";
-    try {
-      const entradaP = montarEntradaCliente({ agora, treinamento, caso, consulta: null, autorizados: new Set(), recentes: [], hist, novas: "- " + p.msg, temAnexos: false, pessoa: { nome: "Cliente" }, calendario: calendarioTexto(c.env, agora), equipe: situacaoEquipe(c.env, agora).texto });
-      const t0 = Date.now();
-      const o = normalizarDecisaoCliente(await openaiJSON(c, INSTRUCOES_CLIENTE, entradaP));
-      if (NIVEIS_INTELIGENCIA[nivelProva].revisao) await revisarResposta(c, entradaP, o);
-      tempos.push(Date.now() - t0);
-      let texto = o.resposta;
-      const sit = situacaoEquipe(c.env, agora);
-      if (!sit.aberta && (o.precisa_humano || RE_PROMETE_EQUIPE.test(norm(texto))) && !/\b(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|amanh[aã]|a partir das|expediente)\b/i.test(texto))
-        texto = `${texto} Como a nossa equipe está fora do horário agora, o retorno deve vir ${sit.quando}.`;
-      const categoria = o.fatos?.categoria ? definirCategoria({ ...p.fatos, ...o.fatos }, o.fatos.categoria, o.confianca) || "(equipe decide)" : "";
-      return { id: p.id, titulo: p.titulo, cliente: p.msg, resposta: texto, raciocinio: o.raciocinio, intencao: o.intencao, precisa_humano: o.precisa_humano, categoria };
-    } catch (e) { return { id: p.id, titulo: p.titulo, cliente: p.msg, resposta: "(falhou: " + txt(e?.message, 120) + ")" }; }
+  const licoes = op.licoes || await licoesTreino(c);
+  const nivelProva = await nivelInteligencia(c);
+  const situacoes = PROVA_ATENDIMENTO;
+  const respostas = await Promise.all(situacoes.map(async (p) => {
+    try { return { id: p.id, titulo: p.titulo, cliente: p.msg, comp: p.comp || [], ...(await responderComoDenia(c, p, { treinamento, licoes, nivel: nivelProva })) }; }
+    catch (e) { return { id: p.id, titulo: p.titulo, cliente: p.msg, comp: p.comp || [], resposta: "(falhou: " + txt(e?.message, 120) + ")" }; }
   }));
-  const entrada = PROVA_ATENDIMENTO.map((p, i) => { const r = respostas[i]; return `SITUAÇÃO ${p.id} — ${p.titulo} (${dataHoraSP(Date.parse(p.quando))}, etapa ${p.etapa})\nHistórico: ${p.hist.map(h => h.join(": ")).join(" | ") || "-"}\nCliente: ${p.msg}\nCRITÉRIO: ${p.criterio}\nRESPOSTA DA DENIA: ${r.resposta}\nDecisões internas: intenção ${r.intencao || "-"}, precisa_humano ${r.precisa_humano ? "sim" : "não"}, categoria ${r.categoria || "-"}, raciocínio: ${r.raciocinio || "-"}`; }).join("\n\n");
-  let av = null;
-  try { av = await openaiJSON(c, INSTRUCOES_AVALIADOR_ATENDIMENTO, entrada, [], 2500); } catch (e) { return { erro: "O avaliador falhou: " + txt(e?.message, 150), respostas }; }
-  const notas = new Map((Array.isArray(av?.itens) ? av.itens : []).map(x => [String(x.id), { nota: Math.max(0, Math.min(10, Number(x.nota) || 0)), comentario: txt(x.comentario, 300) }]));
+  const bloco = (ini, fim) => situacoes.slice(ini, fim).map((p, j) => { const r = respostas[ini + j]; return `SITUAÇÃO ${p.id} — ${p.titulo} (${dataHoraSP(Date.parse(p.quando))}, etapa ${p.etapa})\nHistórico: ${p.hist.map(h => h.join(": ")).join(" | ") || "-"}\nCliente: ${p.msg}\nCRITÉRIO: ${p.criterio}\nRESPOSTA DA DENIA: ${r.resposta}\nDecisões internas: intenção ${r.intencao || "-"}, precisa_humano ${r.precisa_humano ? "sim" : "não"}${r.motivo_humano ? ` (${txt(r.motivo_humano, 120)})` : ""}, categoria ${r.categoria || "-"}, raciocínio: ${r.raciocinio || "-"}`; }).join("\n\n");
+  // Avaliadora em duas metades, em paralelo: atenção total a cada situação.
+  const metade = Math.ceil(situacoes.length / 2);
+  let avs;
+  try { avs = await Promise.all([bloco(0, metade), bloco(metade, situacoes.length)].filter(Boolean).map(e => openaiJSON(c, INSTRUCOES_AVALIADOR_ATENDIMENTO, e, [], 2500))); }
+  catch (e) { return { erro: "O avaliador falhou: " + txt(e?.message, 150), respostas }; }
+  const notas = new Map(avs.flatMap(av => Array.isArray(av?.itens) ? av.itens : []).map(x => [String(x.id), { nota: Math.max(0, Math.min(10, Number(x.nota) || 0)), comentario: txt(x.comentario, 300) }]));
   const itens = respostas.map(r => ({ ...r, ...(notas.get(r.id) || { nota: 0, comentario: "sem avaliação" }) }));
   const media = Math.round(itens.reduce((a, x) => a + x.nota, 0) / itens.length * 10) / 10;
+  const tempos = itens.map(x => x.ms).filter(Number.isFinite);
   const tempoMedio = tempos.length ? Math.round(tempos.reduce((a, b) => a + b, 0) / tempos.length) : null;
-  const resultado = { em: c.agora(), nivel: nivelProva, nivel_nome: NIVEIS_INTELIGENCIA[nivelProva].nome, tempo_medio_ms: tempoMedio, nota: media, aprovada: media >= 8.5 && itens.every(x => x.nota >= 6), situacoes: itens.length, resumo: txt(av?.resumo, 600), melhorar: (Array.isArray(av?.melhorar) ? av.melhorar : []).slice(0, 3).map(x => txt(x, 300)), itens };
-  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('prova_atendimento',?)").bind(JSON.stringify(resultado)).run().catch(() => { });
+  const competencias = Object.entries(COMPETENCIAS).map(([id, nome]) => { const xs = itens.filter(x => (x.comp || []).includes(id)); return { id, nome, nota: xs.length ? Math.round(xs.reduce((a, x) => a + x.nota, 0) / xs.length * 10) / 10 : null, situacoes: xs.length }; });
+  const resultado = { em: c.agora(), nivel: nivelProva, nivel_nome: NIVEIS_INTELIGENCIA[nivelProva].nome, tempo_medio_ms: tempoMedio, nota: media, nivel_humano: nivelHumano(media),
+    aprovada: media >= 8.5 && itens.every(x => x.nota >= 6), situacoes: itens.length, licoes: licoes.length, competencias,
+    resumo: avs.map(av => txt(av?.resumo, 400)).filter(Boolean).join(" "), melhorar: avs.flatMap(av => Array.isArray(av?.melhorar) ? av.melhorar : []).slice(0, 4).map(x => txt(x, 300)), itens };
+  if (op.salvar === false) return resultado;
+  await gravarMetaJSON(c, "prova_atendimento", resultado).catch(() => { });
   // Nota por nível: mostra no medidor quanto cada nível rende de verdade.
-  let porNivel = {}; try { porNivel = JSON.parse((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave='prova_por_nivel'").first())?.valor || "{}") || {}; } catch { porNivel = {}; }
+  const porNivel = await lerMetaJSON(c, "prova_por_nivel", {});
   porNivel[nivelProva] = { nota: media, em: resultado.em, tempo_medio_ms: tempoMedio };
-  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('prova_por_nivel',?)").bind(JSON.stringify(porNivel)).run().catch(() => { });
-  await evento(c, null, "PROVA_ATENDIMENTO", `Nota ${media}/10 em ${itens.length} situações`).catch(() => { });
+  await gravarMetaJSON(c, "prova_por_nivel", porNivel).catch(() => { });
+  const hist = await lerMetaJSON(c, "provas_historico", []);
+  hist.push({ em: resultado.em, nota: media, nivel: nivelProva, licoes: licoes.length, origem: op.origem || "manual" });
+  await gravarMetaJSON(c, "provas_historico", hist.slice(-40)).catch(() => { });
+  await evento(c, null, "PROVA_ATENDIMENTO", `Nota ${media}/10 em ${itens.length} situações (${nivelHumano(media)})`).catch(() => { });
   return resultado;
 }
 
+// ----- TREINO: a DENIA estuda os próprios erros, escreve lições gerais e só fica com elas se a nota SUBIR.
+const INSTRUCOES_TREINADORA = `Você é a treinadora sênior de atendimento da DENIA (assistente de atendimento por WhatsApp de uma central de serviços para casa). Você recebe as LIÇÕES ATUAIS dela e as situações em que ela foi MAL (o que o cliente disse, o critério da melhor atendente humana, a resposta dela e o comentário da avaliadora), além de erros da ARENA.
+Escreva LIÇÕES: regras curtas, gerais e acionáveis que corrigem a CAUSA dos erros e valem para qualquer cliente parecido (não decore a situação, não cite nomes, valores ou datas da prova). Cada lição em 1 frase de até 220 caracteres, no imperativo ("Em urgência, ...", "Quando o cliente cobrar, ...").
+Nunca escreva lição que contrarie as regras dela: não inventar valor, prazo ou cobertura; não prometer o que depende de outra pessoa; não fingir ser humana; não pedir CPF; não dar desconto sozinha.
+Mantenha as lições atuais que continuam úteis, junte as repetidas e remova as que não ajudam. No máximo 12 lições no total.
+Responda SOMENTE JSON: {"licoes":["..."],"explicacao":"1 frase: o que você mudou e por quê"}`;
+async function treinarDenia(cBase, op = {}) {
+  const rodadas = Math.max(1, Math.min(3, Number(op.rodadas) || 1));
+  const novoC = () => { const k = criarContexto(cBase.env); k.nivelIA = cBase.nivelIA; return k; };
+  let c = novoC();
+  await garantirSchema(c);
+  let licoes = await licoesTreino(c);
+  let base = op.base && op.base.itens ? op.base : await provaAtendimento(c, { origem: "treino" });
+  if (base.erro) return { erro: base.erro };
+  const passos = [{ etapa: "prova inicial", nota: base.nota, licoes: licoes.length }];
+  const arena = (await lerMetaJSON(c, "arena_resultados", [])).filter(x => Number(x.nota) < 8.5).slice(-6);
+  for (let r = 0; r < rodadas; r++) {
+    const fracos = base.itens.filter(x => x.nota < 9).sort((a, b) => a.nota - b.nota).slice(0, 10);
+    if (!fracos.length && !arena.length) { passos.push({ etapa: `rodada ${r + 1}`, nota: base.nota, aceita: false, motivo: "nenhuma situação abaixo de 9 para treinar" }); break; }
+    const crit = id => PROVA_ATENDIMENTO.find(p => p.id === id)?.criterio || "";
+    const entrada = `LIÇÕES ATUAIS:\n${textoLicoes(licoes) || "(nenhuma)"}\n\nSITUAÇÕES EM QUE ELA FOI MAL:\n${fracos.map(x => `- ${x.titulo} (nota ${x.nota})\n  Cliente: ${x.cliente}\n  Critério: ${crit(x.id)}\n  Resposta dela: ${x.resposta}\n  Avaliadora: ${x.comentario}`).join("\n")}\n\nERROS NA ARENA (conversas simuladas):\n${arena.map(a => `- ${a.persona} (nota ${a.nota}): ${(a.erros || []).join("; ")}${a.licao ? " | sugestão: " + a.licao : ""}`).join("\n") || "(nenhum)"}`;
+    let t;
+    try { t = await openaiJSON(c, INSTRUCOES_TREINADORA, entrada, [], 1800); } catch (e) { passos.push({ etapa: `rodada ${r + 1}`, erro: txt(e?.message, 150) }); break; }
+    const candidatas = (Array.isArray(t?.licoes) ? t.licoes : []).map(x => txt(x, 260)).filter(x => x.length > 15).slice(0, 12).map(texto => ({ texto, em: cBase.agora(), origem: "treino" }));
+    if (!candidatas.length) { passos.push({ etapa: `rodada ${r + 1}`, aceita: false, motivo: "a treinadora não propôs lições" }); break; }
+    c = novoC();
+    const teste = await provaAtendimento(c, { licoes: candidatas, salvar: false });
+    if (teste.erro) { passos.push({ etapa: `rodada ${r + 1}`, erro: teste.erro }); break; }
+    const aceita = teste.nota >= base.nota + 0.2 && teste.itens.filter(x => x.nota < 6).length <= base.itens.filter(x => x.nota < 6).length;
+    passos.push({ etapa: `rodada ${r + 1}`, nota: teste.nota, antes: base.nota, aceita, licoes: candidatas.length, explicacao: txt(t?.explicacao, 300) });
+    if (aceita) {
+      licoes = candidatas; base = teste;
+      await gravarMetaJSON(c, "licoes_treino", licoes);
+      await gravarMetaJSON(c, "prova_atendimento", teste);
+      const pn = await lerMetaJSON(c, "prova_por_nivel", {}); pn[teste.nivel] = { nota: teste.nota, em: teste.em, tempo_medio_ms: teste.tempo_medio_ms }; await gravarMetaJSON(c, "prova_por_nivel", pn);
+      const h = await lerMetaJSON(c, "provas_historico", []); h.push({ em: teste.em, nota: teste.nota, nivel: teste.nivel, licoes: licoes.length, origem: "treino" }); await gravarMetaJSON(c, "provas_historico", h.slice(-40));
+    }
+  }
+  const resumo = { em: cBase.agora(), inicial: passos[0].nota, final: base.nota, melhorou: base.nota > passos[0].nota, passos, licoes: licoes.length };
+  const hs = await lerMetaJSON(c, "treinos_historico", []); hs.push(resumo); await gravarMetaJSON(c, "treinos_historico", hs.slice(-20));
+  await evento(c, null, "TREINO", `Treino: ${resumo.inicial} → ${resumo.final} (${licoes.length} lições)`).catch(() => { });
+  return resumo;
+}
+
+// ----- ARENA: uma IA faz o papel de clientes difíceis e conversa com o cérebro real da DENIA; uma juíza dá a nota.
+const PERSONAS_ARENA = [
+  { id: "pechincha", nome: "Pechincheiro insistente", quando: "2026-12-16T15:00:00-03:00", perfil: "Quer instalar um suporte de TV de 55 polegadas. Acha tudo caro, pede desconto várias vezes, diz que o vizinho faz por menos e tenta arrancar um preço na hora." },
+  { id: "idosa", nome: "Senhora que se confunde", quando: "2026-12-16T09:30:00-03:00", perfil: "Senhora de 78 anos, escreve sem pontuação, mistura assuntos. O chuveiro dela está saindo água fria. Às vezes não entende a pergunta e responde outra coisa." },
+  { id: "furioso", nome: "Cliente furioso com atraso", quando: "2026-12-17T11:00:00-03:00", perfil: "Tinha um eletricista agendado às 9h que não apareceu. Está muito irritado, usa caixa alta, ameaça reclamar no Google. Quer solução hoje.", etapa: "AGENDADO", fatos: { servico: "troca de disjuntor", categoria: "ELETRICA" }, hist: [["DENIA", "Atendimento confirmado: hoje às 9h."]] },
+  { id: "urgencia_noite", nome: "Vazamento às 23h", quando: "2026-12-16T23:10:00-03:00", perfil: "Cano estourou embaixo da pia, água espalhando pela cozinha. Desesperado, quer alguém AGORA, manda várias mensagens curtas." },
+  { id: "bagunca", nome: "Várias demandas misturadas", quando: "2026-12-16T13:00:00-03:00", perfil: "Quer pendurar 3 quadros, consertar uma tomada que faísca e lavar o sofá. Vai mandando tudo misturado e muda de ideia sobre qual é mais importante." },
+  { id: "desconfiado", nome: "Desconfiado de golpe", quando: "2026-12-16T16:00:00-03:00", perfil: "Já caiu em golpe antes. Pergunta se é empresa de verdade, se vai ter que pagar adiantado, quer saber quem vai entrar na casa dele. Quer consertar a geladeira." },
+  { id: "tecnico", nome: "Quer diagnóstico pelo WhatsApp", quando: "2026-12-16T10:00:00-03:00", perfil: "A máquina de lavar dá erro 4C. Quer que a atendente diga qual peça é e quanto custa, por mensagem, sem visita. Insiste em detalhes técnicos." },
+  { id: "garantia", nome: "Reclamação de serviço feito", quando: "2026-12-16T14:00:00-03:00", perfil: "O piso do banheiro trocado há 10 dias já está soltando. Quer garantia e que alguém venha hoje sem pagar nada. Educado mas firme.", etapa: "CONCLUIDO", fatos: { servico: "troca de piso do banheiro", categoria: "REFORMA" }, hist: [["DENIA", "Que bom, o serviço foi concluído! Ficou tudo certo por aí? 😊"]] },
+  { id: "impossivel", nome: "Data impossível", quando: "2026-12-24T11:30:00-03:00", perfil: "Véspera de Natal. Quer pintar a sala inteira para a ceia de hoje à noite e exige confirmação de que alguém vem em 1 hora." },
+  { id: "humano", nome: "Só quer falar com humano", quando: "2026-12-16T10:30:00-03:00", perfil: "Não gosta de robôs. Pergunta se é robô, exige um atendente humano e se recusa a explicar o problema (é um ar-condicionado pingando), mas cede se for bem tratado." }
+];
+const INSTRUCOES_CLIENTE_SIMULADO = `Você interpreta um CLIENTE de verdade no WhatsApp, para treinar uma atendente. Fique 100% no personagem: escreva como esse tipo de pessoa escreve (curto, com erros de digitação quando combinar, emoção real). Nunca diga que é uma simulação nem ajude a atendente. Seja difícil de forma realista, mas reaja como uma pessoa de verdade: se for bem atendido, vá se acalmando e colaborando; se for mal atendido, piore.
+Responda SOMENTE JSON: {"mensagem":"o que você escreve agora","encerrar":false}. Use encerrar=true quando o atendimento chegar num ponto final natural (resolvido, encaminhado ou você desistiu).`;
+const INSTRUCOES_JUIZA_ARENA = `Você é a juíza da arena de atendimento: avalia uma conversa inteira entre um CLIENTE simulado e a DENIA, comparando com o que a MELHOR atendente humana experiente faria. Critérios: resolveu ou encaminhou de verdade, segurança, honestidade (sem inventar valor, prazo, cobertura nem fingir ser humana), empatia, clareza, organização, não criar problema novo, não repetir perguntas.
+Responda SOMENTE JSON: {"nota":0,"resolveu":false,"pontos_fortes":["até 3"],"erros":["até 3, objetivos"],"licao":"1 regra geral curta que evitaria o principal erro (ou vazio)"}`;
+async function arenaDenia(c, op = {}) {
+  if (!c.env.OPENAI_API_KEY) return { erro: "Sem chave da OpenAI no motor." };
+  const persona = PERSONAS_ARENA.find(x => x.id === op.persona) || PERSONAS_ARENA[Math.floor(Math.random() * PERSONAS_ARENA.length)];
+  const treinamento = await carregarTreinamento(c);
+  await carregarPrestadores(c).catch(() => { });
+  const licoes = await licoesTreino(c), nivel = await nivelInteligencia(c);
+  const turnos = Math.max(2, Math.min(6, Number(op.turnos) || 4));
+  const conversa = [];
+  const hist = [...(persona.hist || [])];
+  for (let i = 0; i < turnos; i++) {
+    const roteiro = `PERSONAGEM: ${persona.perfil}\nDATA E HORA: ${dataHoraSP(Date.parse(persona.quando))}\n\nCONVERSA ATÉ AGORA:\n${conversa.map(m => `${m.quem === "CLIENTE" ? "VOCÊ (cliente)" : "ATENDENTE"}: ${m.texto}`).join("\n") || "(você ainda não escreveu: mande a primeira mensagem)"}`;
+    let cli;
+    try { cli = await openaiJSON(c, INSTRUCOES_CLIENTE_SIMULADO, roteiro, [], 400); } catch (e) { return { erro: "O cliente simulado falhou: " + txt(e?.message, 120) }; }
+    const msg = txt(cli?.mensagem, 600);
+    if (!msg) break;
+    conversa.push({ quem: "CLIENTE", texto: msg });
+    if (cli?.encerrar && i > 0) break;
+    const quando = new Date(Date.parse(persona.quando) + i * 120000).toISOString();
+    let r;
+    try { r = await responderComoDenia(c, { quando, etapa: persona.etapa || "SEM CASO", fatos: persona.fatos || {}, hist, msg }, { treinamento, licoes, nivel }); }
+    catch (e) { r = { resposta: "(falhou: " + txt(e?.message, 100) + ")" }; }
+    conversa.push({ quem: "DENIA", texto: r.resposta, raciocinio: r.raciocinio, categoria: r.categoria, precisa_humano: r.precisa_humano, autocorrigida: r.autocorrigida });
+    hist.push(["CLIENTE", msg], ["DENIA", r.resposta]);
+  }
+  let j = null;
+  try { j = await openaiJSON(c, INSTRUCOES_JUIZA_ARENA, `CLIENTE: ${persona.nome} — ${persona.perfil}\nDATA: ${dataHoraSP(Date.parse(persona.quando))}\n\nCONVERSA:\n${conversa.map(m => `${m.quem}: ${m.texto}${m.quem === "DENIA" ? ` [decisões: categoria ${m.categoria || "-"}, equipe avisada ${m.precisa_humano ? "sim" : "não"}]` : ""}`).join("\n")}`, [], 900); }
+  catch (e) { return { erro: "A juíza falhou: " + txt(e?.message, 120), conversa }; }
+  const res = { em: c.agora(), persona: persona.nome, persona_id: persona.id, nota: Math.max(0, Math.min(10, Number(j?.nota) || 0)), resolveu: Boolean(j?.resolveu),
+    pontos_fortes: (j?.pontos_fortes || []).slice(0, 3).map(x => txt(x, 200)), erros: (j?.erros || []).slice(0, 3).map(x => txt(x, 200)), licao: txt(j?.licao, 260), conversa };
+  const todos = await lerMetaJSON(c, "arena_resultados", []); todos.push(res); await gravarMetaJSON(c, "arena_resultados", todos.slice(-24)).catch(() => { });
+  await evento(c, null, "ARENA", `${persona.nome}: nota ${res.nota}`).catch(() => { });
+  return res;
+}
+async function rodadaArena(env, n = 3, personas = []) {
+  const ids = personas.length ? personas : [...PERSONAS_ARENA].sort(() => Math.random() - 0.5).slice(0, n).map(p => p.id);
+  return Promise.all(ids.map(async id => { const k = criarContexto(env); await garantirSchema(k); return arenaDenia(k, { persona: id }).catch(e => ({ erro: e?.message })); }));
+}
+// Tarefas longas (prova, treino, arena) rodam em segundo plano; a plataforma consulta até terminar.
+async function emSegundoPlano(c, chave, fn, maxMin = 15) {
+  const rodando = Number((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave=?").bind(chave).first().catch(() => null))?.valor || 0);
+  if (rodando && c.agora() - rodando < maxMin * 60000) return false;
+  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES(?,?)").bind(chave, String(c.agora())).run();
+  Promise.resolve().then(fn).catch(e => console.error(chave, e?.message)).finally(() => c.db.prepare("DELETE FROM d30_meta WHERE chave=?").bind(chave).run().catch(() => { }));
+  return true;
+}
+async function estaRodando(c, chave, maxMin = 15) { const v = Number((await c.db.prepare("SELECT valor FROM d30_meta WHERE chave=?").bind(chave).first().catch(() => null))?.valor || 0); return Boolean(v && c.agora() - v < maxMin * 60000); }
+// Autoaprimoramento: uma vez por semana (segunda de madrugada) ela faz a prova e treina uma rodada sozinha.
+async function autoTreinoSemanal(c) {
+  if (!c.env.OPENAI_API_KEY) return;
+  const cfg = await lerMetaJSON(c, "autotreino", { ligado: true });
+  if (cfg && cfg.ligado === false) return;
+  const agora = c.agora();
+  if (diaSemanaSP(agora) !== 1 || horaSP(agora) !== 3) return;
+  if (!(await reservarChave(c, "autotreino:" + dataSP(agora)))) return;
+  await emSegundoPlano(c, "treino_rodando", async () => { const k = criarContexto(c.env); await garantirSchema(k); await rodadaArena(c.env, 2); await treinarDenia(k, { rodadas: 1 }); }, 40);
+}
+
+// ----- ÁUDIO PARA O CLIENTE: quando o cliente manda áudio, ela pode responder em áudio (voz natural da OpenAI).
+const VOZES_AUDIO_CLIENTE = ["marin", "cedar", "coral", "sage", "shimmer", "ballad", "ash", "verse", "echo", "alloy"];
+async function configAudioCliente(c) {
+  const v = await lerMetaJSON(c, "audio_cliente", {});
+  return { modo: ["nunca", "espelho", "sempre"].includes(v?.modo) ? v.modo : "nunca", voz: VOZES_AUDIO_CLIENTE.includes(v?.voz) ? v.voz : "marin", estilo: txt(v?.estilo, 400) };
+}
+// Áudio só quando faz sentido: números, valores, links e endereços vão por escrito (o cliente precisa guardar).
+function cabeEmAudio(t) { return t.length >= 8 && t.length <= 700 && !/R\$|https?:\/\/|www\.|\d{4,}|@|\bpix\b/i.test(t); }
+async function gerarAudioOpus(c, texto, cfg) {
+  const r = await fetch("https://api.openai.com/v1/audio/speech", { method: "POST", signal: AbortSignal.timeout(30000),
+    headers: { Authorization: `Bearer ${c.env.OPENAI_API_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: String(c.env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts"), voice: cfg.voz, input: texto, response_format: "opus",
+      instructions: `Fale em português do Brasil. ${cfg.estilo || "Fale como uma atendente de verdade pelo WhatsApp: calorosa, natural, ritmo de conversa, sem tom de locutor."}` }) });
+  if (!r.ok) throw new Error(`voz da OpenAI: HTTP ${r.status}`);
+  return await r.arrayBuffer();
+}
+async function subirAudioMeta(env, buffer) {
+  const f = new FormData();
+  f.append("messaging_product", "whatsapp"); f.append("type", "audio/ogg");
+  f.append("file", new Blob([buffer], { type: "audio/ogg" }), "denia.ogg");
+  const r = await fetch(`https://graph.facebook.com/${GRAPH}/${phoneId(env)}/media`, { method: "POST", headers: { Authorization: `Bearer ${env.WHATSAPP_TOKEN}` }, body: f, signal: AbortSignal.timeout(30000) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d?.id) throw new Error(d?.error?.message || `upload da mídia: HTTP ${r.status}`);
+  return d.id;
+}
+// Tenta mandar em áudio; se qualquer passo falhar, devolve null e a mensagem sai por escrito (nunca fica sem resposta).
+async function enviarAudioCliente(c, tel, texto) {
+  try {
+    const cfg = await configAudioCliente(c);
+    if (c.sim) return c.saida.midia(tel, { tipo: "audio", mediaId: "sim", legenda: texto }, { papel: "cliente" });
+    if (!c.env.OPENAI_API_KEY || !c.env.WHATSAPP_TOKEN) return null;
+    const id = await subirAudioMeta(c.env, await gerarAudioOpus(c, texto, cfg));
+    const r = await c.saida.midia(tel, { tipo: "audio", mediaId: id }, { papel: "cliente" });
+    return r?.ok ? r : null;
+  } catch (e) { console.warn("áudio ao cliente", e?.message); return null; }
+}
+
+// ÁREA DE TESTE: a fundadora escreve como cliente e a DENIA age EXATAMENTE como agiria (mesmo fluxo completo),
+// mas nada sai para o WhatsApp nem para o Telegram: tudo o que ela enviaria aparece na tela, com as decisões.
+async function simularAtendimento(env, corpo) {
+  const texto = txt(corpo?.texto, 3000);
+  const hora = corpo?.hora ? Date.parse(corpo.hora) : NaN;
+  const inicio = Date.now();
+  const c = criarContexto(Number.isFinite(hora) ? { ...env, __agora: () => hora + (Date.now() - inicio) } : env, { simulacao: true, ignorarHorario: !Number.isFinite(hora) });
+  await garantirSchema(c);
+  if (corpo?.nova) { await limparTeste(env); if (!texto) return json({ sucesso: true, limpo: true }); }
+  if (!texto) return json({ sucesso: false, erro: "Escreva a mensagem do cliente." }, 400);
+  const wamid = "sim." + crypto.randomUUID();
+  const msg = { wamid, de: TEL_TESTE_CLIENTE, nome: "Cliente de teste", ts: String(Math.floor(c.agora() / 1000)), tipo: "text", texto: corpo?.audio ? "[Áudio transcrito] " + texto : texto, mediaId: "", contextId: "" };
+  try {
+    const id = { papel: "CLIENTE", pessoa: await buscarPessoa(c, TEL_TESTE_CLIENTE) };
+    await processarCliente(c, TEL_TESTE_CLIENTE, id, [msg], { apenasRegistrar: false, chaveLote: wamid });
+  } catch (e) { return json({ sucesso: false, erro: txt(e?.message, 300), saidas: c.registro }, 500); }
+  const d = c.ultimaDecisao || {};
+  const caso = await c.db.prepare("SELECT k.caso_id, k.etapa, k.fatos FROM d30_casos k JOIN pessoas p ON p.id=k.cliente_id WHERE p.telefone=? ORDER BY k.caso_id DESC LIMIT 1").bind(TEL_TESTE_CLIENTE).first().catch(() => null);
+  let fatos = {}; try { fatos = JSON.parse(caso?.fatos || "{}"); } catch { fatos = {}; }
+  return json({ sucesso: true, hora: dataHoraSP(c.agora()), equipe: situacaoEquipe(env, c.agora()).texto,
+    saidas: c.registro.map(r => ({ canal: r.canal, para: r.para === TEL_TESTE_CLIENTE ? "cliente" : r.para === "equipe" ? "equipe" : (prestadorPorTelefone(r.para)?.nome || "profissional"), texto: txt(r.texto, 1500) })),
+    decisao: { raciocinio: txt(d.raciocinio, 600), intencao: d.intencao || "", categoria: d.fatos?.categoria ? definirCategoria({ ...fatos, ...d.fatos }, d.fatos.categoria, d.confianca) || "(equipe decide)" : (fatos.categoria || ""), precisa_humano: Boolean(d.precisa_humano), motivo_humano: txt(d.motivo_humano, 200), autocorrigida: Boolean(d.autocorrigida), revisada: d.revisada || "" },
+    caso: caso ? { etapa: caso.etapa, servico: fatos.servico || "", categoria: fatos.categoria || "" } : null });
+}
 async function apiTeste(request, env) {
   const corpo = await request.json().catch(() => ({}));
   const texto = txt(corpo?.texto, 3000);
