@@ -1,5 +1,13 @@
 # Changelog — DENIA Engine
 
+## 34.47.0 (plataforma 3.103.0)
+- Mirando as competências mais fracas do mapa:
+  - Organização (várias demandas): ela diz quem cuida de cada pedido em palavras simples, começa pelo mais urgente, abre só esse com a categoria certa e diz que os outros vêm em seguida na mesma conversa.
+  - Lei do consumidor: em situação delicada (reclamação, ameaça, garantia, má-fé, urgência, vários pedidos) a regra de brevidade deixa de cortar o essencial — até 4 frases curtas e 2 perguntas. Quando o cliente diz que a empresa "é obrigada" depois do prazo de garantia, ela explica o prazo com calma, sem negar o vício oculto, e oferece avaliação.
+  - Resolver problemas: checagem antes de enviar (o que o cliente quer de fato, todos os pedidos, risco/lei, serviço andando, nada inventado ou não pedido, categoria certa, soa humana).
+  - Revisora sênior (nível 4) também confere tom em crise, uso da lei, dica não pedida, vários pedidos e se o serviço anda.
+- Mapa da inteligência clicável: tocar numa competência mostra as situações dela (da pior para a melhor), a resposta, o comentário da avaliadora e o botão "✎ Corrigir".
+
 ## 34.46.0 (plataforma 3.102.0)
 - Corrigir a DENIA nas simulações: embaixo de cada resposta dela (Área de teste e conversa da Arena) há "✎ Corrigir". A fundadora escreve como ela deveria ter respondido e, se quiser, o porquê. Uma IA transforma isso numa regra geral curta, guardada com o exemplo (cliente, resposta errada, resposta certa).
 - As correções valem na hora: entram em todo atendimento real, na prova e na arena, acima das lições do treino automático, e o treino nunca as apaga nem escreve lição que as contradiga. Na Área de teste, "Testar de novo" refaz a mesma mensagem numa conversa nova para ver a resposta corrigida.

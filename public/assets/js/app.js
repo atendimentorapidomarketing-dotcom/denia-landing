@@ -2110,14 +2110,25 @@
             (pv.melhorar || []).length ? h("ul", { class: "lista-saude" }, pv.melhorar.map(t => h("li", { text: "Melhorar: " + t }))) : null,
             h("p", { class: "sub", style: "margin:6px 0 0", text: `${p0.empresa || ""} · ${new Date(pv.em).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` })))
           : h("p", { class: "sub", text: rodando ? "Ela está fazendo a prova agora…" : "Ainda sem prova. Toque em \"Fazer a prova agora\"." }),
-        pv && (pv.competencias || []).length ? mapaCompetencias(pv.competencias) : null));
+        pv && (pv.competencias || []).length ? mapaCompetencias(pv.competencias, pv.itens || []) : null));
     }
     // Mapa da inteligência: nota de cada competência contra as marcas da melhor atendente humana (8,5) e "acima" (9,5).
-    function mapaCompetencias(lista) {
+    function situacoesDaCompetencia(c, itens) {
+      const corN = n => n >= 9.5 ? "#a78bfa" : n >= 8.5 ? "var(--verde)" : n >= 7 ? "var(--ambar)" : "var(--vermelho)";
+      const nat = c.id === "naturalidade";
+      const xs = itens.filter(x => nat ? x.humana != null : (x.comp || []).includes(c.id)).sort((a, b) => (nat ? a.humana - b.humana : a.nota - b.nota));
+      modal({ titulo: `${c.nome}: ${c.nota ?? "—"}/10`, soInformar: true, confirmar: "Fechar",
+        conteudo: xs.length ? h("ul", { class: "lista-saude" }, xs.map(x => { const n = nat ? x.humana : x.nota; return h("li", {}, h("span", {},
+          h("strong", { text: `${n}/10 · ${x.titulo}`, style: `color:${corN(n)}` }), h("span", { class: "sub", text: "Cliente: " + x.cliente }), h("span", { class: "sub", text: "DENIA: " + x.resposta }),
+          x.comentario ? h("span", { class: "sub", text: "Avaliadora: " + x.comentario }) : null,
+          n < 10 ? botaoCorrigir(() => corrigirResposta({ cliente: x.cliente, contexto: `Situação da prova: ${x.titulo}`, errada: x.resposta, origem: "teste" })) : null)); }))
+          : h("p", { class: "sub", text: "Faça a prova de novo para ver as situações desta competência." }) });
+    }
+    function mapaCompetencias(lista, itens = []) {
       const cor = n => n == null ? "var(--texto-2)" : n >= 9.5 ? "#a78bfa" : n >= 8.5 ? "var(--verde)" : n >= 7 ? "var(--ambar)" : "var(--vermelho)";
       return h("div", { class: "mapa-comp" },
-        h("div", { class: "mapa-comp-cabeca" }, h("strong", { text: "Mapa da inteligência" }), h("span", { class: "sub", text: "traço = melhor atendente humana (8,5) · traço roxo = acima dela (9,5)" })),
-        lista.map(c => h("div", { class: "mapa-comp-linha", title: `${c.situacoes} situação(ões) testam isso` },
+        h("div", { class: "mapa-comp-cabeca" }, h("strong", { text: "Mapa da inteligência" }), h("span", { class: "sub", text: "traço = melhor atendente humana (8,5) · traço roxo = acima dela (9,5) · toque numa competência para ver as respostas e corrigir" })),
+        lista.map(c => h("button", { type: "button", class: "mapa-comp-linha", title: `${c.situacoes} situação(ões) testam isso — toque para ver e corrigir`, onclick: () => situacoesDaCompetencia(c, itens) },
           h("span", { class: "mapa-comp-nome", text: c.nome }),
           h("i", { class: "mapa-comp-trilho" }, h("b", { style: `width:${(c.nota || 0) * 10}%;background:${cor(c.nota)}` }), h("u", { class: "humano" }), h("u", { class: "acima" })),
           h("strong", { class: "mapa-comp-nota", style: `color:${cor(c.nota)}`, text: c.nota == null ? "—" : String(c.nota) }))));

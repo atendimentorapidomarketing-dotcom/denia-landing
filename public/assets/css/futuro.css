@@ -312,3 +312,5 @@ body::before { transition: background 2s ease; }
 .lab-corrigir { display: block; margin-top: 6px; background: none; border: 1px dashed rgba(var(--neon, 34, 211, 238), .5); color: rgb(var(--neon, 34, 211, 238)); border-radius: 8px; padding: 3px 8px; font-size: 12px; font-family: inherit; cursor: pointer; }
 .lab-corrigir:hover { background: rgba(var(--neon, 34, 211, 238), .12); }
 .lab-aprendeu { color: var(--verde, #22c55e); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; text-align: center; }
+button.mapa-comp-linha { width: 100%; background: none; border: 0; color: inherit; font: inherit; text-align: left; padding: 3px 4px; border-radius: 8px; cursor: pointer; }
+button.mapa-comp-linha:hover, button.mapa-comp-linha:focus-visible { background: rgba(var(--neon, 34, 211, 238), .08); }
