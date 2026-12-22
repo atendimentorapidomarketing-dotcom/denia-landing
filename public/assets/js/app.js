@@ -13407,15 +13407,14 @@ Botão só com texto = resposta.` })),
   // voz da própria pessoa (gravadas aqui e baixadas no formato de telefonia) e a mensagem pronta para pedir proposta.
   // Nada vai para o servidor: as gravações ficam no navegador até a pessoa baixar.
   const ETAPAS_TELEFONE = [
-    ["Escolher a operadora", "Peça proposta para 2 ou 3 operadoras de PABX virtual usando a mensagem pronta abaixo. Compare o preço total por mês (ramais + número + minutos) e se elas respondem SIM à pergunta da DENIA atender."],
+    ["Escolher a operadora", "Peça proposta para 2 ou 3 operadoras de PABX virtual usando a mensagem pronta abaixo. Compare o preço total por mês (ramais + número + minutos), se tem fidelidade e se a portabilidade é grátis."],
     ["Contratar e pegar o número", "Contrate o plano com 1 número e os ramais que precisa. Se quiser manter o número atual, peça a portabilidade (o número continua o mesmo; leva de 3 a 10 dias úteis)."],
     ["Criar os ramais", "No painel da operadora, crie um ramal por pessoa (ex.: 201 Atendimento, 202 Financeiro). Cada ramal tem usuário e senha."],
     ["Instalar o app nos celulares", "Cada pessoa instala o aplicativo de telefone indicado pela operadora (softphone) e entra com o usuário e a senha do ramal. Faça uma ligação de teste entre dois ramais."],
     ["Gravar as mensagens", "Grave aqui embaixo a saudação, o menu, o recado de espera e o de fora do horário. Baixe cada uma (já sai no formato de telefone)."],
     ["Montar o menu (URA)", "No painel, crie a URA: suba a gravação do menu e ligue cada tecla a um ramal (1 → 201, 2 → 202). Sem tecla: vai para a fila de atendimento."],
     ["Música de espera e horário", "Na fila, escolha uma música de espera livre de direitos (a operadora tem algumas; música comercial exige pagamento ao ECAD) e suba o recado de espera. Configure o horário de atendimento com a gravação de fora do horário."],
-    ["Testar de outro celular", "Ligue para o número como se fosse cliente: ouça a saudação, teste cada tecla, espere na fila e ligue fora do horário."],
-    ["Ligar a DENIA (próxima fase)", "Com tudo funcionando, a gente conecta a DENIA para atender quem não digitar nada ou fora do horário, transferindo para o ramal quando precisar de uma pessoa."]
+    ["Testar de outro celular", "Ligue para o número como se fosse cliente: ouça a saudação, teste cada tecla, espere na fila e ligue fora do horário."]
   ];
   async function paginaTelefone(el) {
     const emp = (estado.org && estado.org.nome) || "a nossa empresa";
@@ -13438,8 +13437,8 @@ Botão só com texto = resposta.` })),
 Perguntas:
 1) Qual o valor total por mês (ramais, número e minutos recebidos e feitos para fixo e celular)? Tem fidelidade ou taxa de instalação?
 2) A portabilidade do meu número é grátis? Quanto tempo leva?
-3) Vocês conseguem encaminhar ligações para um endereço SIP externo (tronco SIP / "SIP URI", com TLS e SRTP)? Vou ligar uma assistente de inteligência artificial que atende pelo endereço sip:...@sip.api.openai.com.
-4) Aceitam gravações em WAV 8 kHz mono?`;
+3) Posso subir as minhas próprias gravações (menu, espera, fora do horário)? Aceitam WAV 8 kHz mono?
+4) O aplicativo dos ramais funciona no celular (Android e iPhone)?`;
     const caixaPedido = h("textarea", { class: "entrada", rows: 14, style: "width:100%;font-family:inherit" }); caixaPedido.value = pedido;
     const chaveTextos = "denia_tel_textos_" + (estado.org ? estado.org.id : "x"), textosSalvos = ls.ler(chaveTextos, {});
     const ROTEIROS = [
@@ -13498,7 +13497,7 @@ Perguntas:
         h("p", { class: "sub", text: "Funciona com um PABX virtual: uma central telefônica pela internet. Você não compra aparelho nem instala nada no escritório; cada pessoa atende pelo aplicativo no celular. Siga os passos na ordem e marque o que já fez." }),
         passos),
       h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "1. Mensagem para pedir proposta" }),
-        h("p", { class: "sub", text: "Copie e mande para 2 ou 3 operadoras (pelo site ou WhatsApp delas). Complete a quantidade de ramais. A pergunta 3 é a mais importante: é ela que garante que a DENIA vai poder atender depois." }),
+        h("p", { class: "sub", text: "Copie e mande para 2 ou 3 operadoras (pelo site ou WhatsApp delas). Complete a quantidade de ramais e, se for manter o seu número, coloque ele na primeira linha." }),
         caixaPedido, h("div", { class: "acoes", style: "margin-top:8px" }, botao("Copiar mensagem", async () => { try { await navigator.clipboard.writeText(caixaPedido.value); aviso("Mensagem copiada.", "ok"); } catch { caixaPedido.select(); aviso("Selecionei o texto: copie com Ctrl+C.", "info"); } }, "btn-primario btn-pequeno"))),
       h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "2. Gravações com a sua voz" }),
         h("p", { class: "sub", text: "Ajuste o texto, grave num lugar silencioso com o celular a um palmo da boca, falando sorrindo e sem pressa. Ouça, regrave se quiser e baixe. O arquivo já sai no formato que as centrais aceitam (WAV 8 kHz). As gravações ficam só neste navegador até você baixar." }),
