@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.124.0 (motor 34.60.0)
+
+- Reunião por vídeo: rosto da gêmea digital em qualidade máxima do vídeo original (imagem base e formas de boca
+  refeitas quase sem compressão) e desenho mais nítido (suavização alta, menos ampliação).
+
 ## Plataforma 3.123.0 (motor 34.60.0)
 
 - Reunião por vídeo: o rosto realista agora mexe a boca **de acordo com o que a DENIA fala**. Do vídeo da gêmea digital

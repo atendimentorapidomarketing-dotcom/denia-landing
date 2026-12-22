@@ -13132,7 +13132,7 @@ Botão só com texto = resposta.` })),
     const tela = document.createElement("canvas"); tela.width = 1280; tela.height = 720;
     tela.setAttribute("role", "img"); tela.setAttribute("aria-label", "DENIA");
     caixa.appendChild(tela);
-    const ctx = tela.getContext("2d");
+    const ctx = tela.getContext("2d"); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
     const base = new Image(), atlas = new Image(); let prontos = 0;
     base.onload = atlas.onload = () => { prontos++; };
     base.src = "/assets/img/denia-parada.webp"; atlas.src = "/assets/img/denia-rosto.webp";
@@ -13198,7 +13198,7 @@ Botão só com texto = resposta.` })),
       const dy = Math.sin(t * 0.29) * 1.5 + r.aceno * 3.5 - r.energia * 1.5;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, 1280, 720);
-      const esc = 1.05 + resp;
+      const esc = 1.03 + resp;
       ctx.translate(640 + dx, 420 + dy); ctx.rotate(giro * Math.PI / 180); ctx.scale(esc, esc); ctx.translate(-640, -420);
       ctx.drawImage(base, 0, 0);
       // Piscar (às vezes duas vezes seguidas), mais devagar na volta, como gente.
