@@ -1,5 +1,13 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.128.0 (motor 34.61.0)
+
+- Nova tela "Telefone" (menu, junto da Reunião): passo a passo em 9 etapas para ter número, ramais no celular, menu
+  (URA), música de espera e horário com um PABX virtual, marcando o que já foi feito; mensagem pronta para pedir proposta
+  às operadoras (inclui a pergunta que garante que a DENIA poderá atender depois, por SIP); e área de gravação com a voz
+  da própria pessoa (saudação e menu, espera, fora do horário, recado), com textos editáveis, ouvir/regravar e baixar em
+  WAV 8 kHz mono, o formato das centrais telefônicas. As gravações ficam só no navegador.
+
 ## Plataforma 3.127.0 (motor 34.61.0)
 
 - Reunião por vídeo: a aparência "Desenho" agora é a própria gêmea digital em ilustração (as fotos do vídeo passadas

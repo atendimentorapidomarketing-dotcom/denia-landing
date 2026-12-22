@@ -268,6 +268,7 @@
     painel: { titulo: "Painel", render: paginaPainel },
     denia: { titulo: "DENIA por voz", render: paginaDenia },
     reuniao: { titulo: "Reunião por vídeo com a DENIA", render: paginaReuniao },
+    telefone: { titulo: "Telefone", render: paginaTelefone },
     problemas: { titulo: "Avisos e problemas", render: paginaProblemas },
     impacto: { titulo: "DENIA Impact", render: paginaImpacto },
     relatorios: { titulo: "Relatórios", render: paginaRelatorios },
@@ -567,7 +568,7 @@
     "#/financeiro": "dinheiro contas pagar receber caixa boletos despesas receitas", "#/admin/fixas": "recorrente mensal luz agua internet aluguel salario",
     "#/admin/alugueis": "locatarios inquilinos lojas aluguel shopping", "#/admin/avisos": "whatsapp lembretes alarmes iphone celular manha notificacao",
     "#/admin/contas": "banco saldo extrato caixa", "#/admin/cadastros": "fornecedor prestador centro de custo", "#/dre": "contador contabilidade resultado lucro",
-    "#/admin/relatorio": "relatorio mes assinar pdf", "#/admin/ajustes": "configuracoes importar google agenda", "#/denia": "voz falar microfone", "#/reuniao": "video chamada reuniao",
+    "#/admin/relatorio": "relatorio mes assinar pdf", "#/admin/ajustes": "configuracoes importar google agenda", "#/denia": "voz falar microfone", "#/reuniao": "video chamada reuniao", "#/telefone": "telefone ramal ura pabx musica de espera ligacao",
   };
   function iniciarBuscaMenu() {
     const campo = $("busca-menu"), caixa = $("busca-menu-res"), nav = $("lateral-nav");
@@ -5013,7 +5014,7 @@ Botão só com texto = resposta.` })),
   // ----- Plano e pagamento: teste grátis, planos (mensal/anual), assinatura (Pix, boleto, cartão) e histórico.
   const RECURSO_DA_ROTA = {
     rotina: null, ajuda: null, financeiro: null, admin: null, apresentacao: null, conversas: "ia_completa", atendimentos: "ia_completa", profissionais: "ia_completa", treinamento: "ia_completa", aprendizados: "ia_completa", clientes: "ia_completa", whatsapp: "ia_completa", guia: "ia_completa",
-    chatbot: "chatbot", temporada: "temporada", estudio: "marketing", midias: "marketing", calendario: "marketing", aprovacoes: "marketing", marcas: "marketing", instagram: "marketing", facebook: "marketing", google: "marketing", social: "marketing", denia: "voz", reuniao: "voz"
+    chatbot: "chatbot", temporada: "temporada", estudio: "marketing", midias: "marketing", calendario: "marketing", aprovacoes: "marketing", marcas: "marketing", instagram: "marketing", facebook: "marketing", google: "marketing", social: "marketing", denia: "voz", reuniao: "voz", telefone: "voz"
   };
   window.DENIA_RECURSOS = window.DENIA_RECURSOS || { chatbot: "Chatbot do WhatsApp com botões e listas", chatbot_ia: "IA no chatbot", ia_completa: "IA completa de atendimento (atende como uma pessoa, com memória)", marketing: "Instagram, Facebook e Google: posts, artes, comentários e avaliações", voz: "DENIA por voz, ao vivo", multiempresa: "Várias empresas, marcas e unidades", temporada: "Locação por temporada" };
   const ROTAS_LIVRES = ["impacto", "plano", "conta", "equipe", "auditoria", "empresas", "contatos", "painel", "integracoes", "consumo", "problemas", "relatorios", "rotina", "ajuda", "financeiro", "admin", "apresentacao", "os", "dre"];
@@ -13401,6 +13402,108 @@ Botão só com texto = resposta.` })),
     return caixa;
   }
   // Foto do escritório: reduzida no próprio aparelho (até 1600 px, JPEG) antes de guardar.
+
+  // ----- Telefone: passo a passo para ter número, ramais, menu e música de espera (PABX virtual), as gravações com a
+  // voz da própria pessoa (gravadas aqui e baixadas no formato de telefonia) e a mensagem pronta para pedir proposta.
+  // Nada vai para o servidor: as gravações ficam no navegador até a pessoa baixar.
+  const ETAPAS_TELEFONE = [
+    ["Escolher a operadora", "Peça proposta para 2 ou 3 operadoras de PABX virtual usando a mensagem pronta abaixo. Compare o preço total por mês (ramais + número + minutos) e se elas respondem SIM à pergunta da DENIA atender."],
+    ["Contratar e pegar o número", "Contrate o plano com 1 número e os ramais que precisa. Se quiser manter o número atual, peça a portabilidade (o número continua o mesmo; leva de 3 a 10 dias úteis)."],
+    ["Criar os ramais", "No painel da operadora, crie um ramal por pessoa (ex.: 201 Atendimento, 202 Financeiro). Cada ramal tem usuário e senha."],
+    ["Instalar o app nos celulares", "Cada pessoa instala o aplicativo de telefone indicado pela operadora (softphone) e entra com o usuário e a senha do ramal. Faça uma ligação de teste entre dois ramais."],
+    ["Gravar as mensagens", "Grave aqui embaixo a saudação, o menu, o recado de espera e o de fora do horário. Baixe cada uma (já sai no formato de telefone)."],
+    ["Montar o menu (URA)", "No painel, crie a URA: suba a gravação do menu e ligue cada tecla a um ramal (1 → 201, 2 → 202). Sem tecla: vai para a fila de atendimento."],
+    ["Música de espera e horário", "Na fila, escolha uma música de espera livre de direitos (a operadora tem algumas; música comercial exige pagamento ao ECAD) e suba o recado de espera. Configure o horário de atendimento com a gravação de fora do horário."],
+    ["Testar de outro celular", "Ligue para o número como se fosse cliente: ouça a saudação, teste cada tecla, espere na fila e ligue fora do horário."],
+    ["Ligar a DENIA (próxima fase)", "Com tudo funcionando, a gente conecta a DENIA para atender quem não digitar nada ou fora do horário, transferindo para o ramal quando precisar de uma pessoa."]
+  ];
+  async function paginaTelefone(el) {
+    const emp = (estado.org && estado.org.nome) || "a nossa empresa";
+    const ls = { ler(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, gravar(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sem armazenamento */ } } };
+    const chaveFeito = "denia_tel_feito_" + (estado.org ? estado.org.id : "x"), feito = ls.ler(chaveFeito, {});
+    const passos = h("ol", { class: "tel-passos" }, ...ETAPAS_TELEFONE.map(([t, d], i) => {
+      const cb = h("input", { type: "checkbox" }); cb.checked = !!feito[i];
+      const li = h("li", { class: feito[i] ? "feito" : "" }, h("label", { class: "check-linha" }, cb, h("strong", { text: t })), h("p", { class: "sub", text: d }));
+      cb.addEventListener("change", () => { feito[i] = cb.checked; li.classList.toggle("feito", cb.checked); ls.gravar(chaveFeito, feito); });
+      return li;
+    }));
+    const pedido = `Olá! Quero contratar um PABX virtual para ${emp}. Preciso de:
+- 1 número fixo (ou portabilidade do meu número atual: informar)
+- __ ramais no aplicativo do celular (softphone)
+- URA (menu "tecle 1, tecle 2") com gravações minhas
+- fila com música de espera e mensagem gravada
+- horário de atendimento com mensagem de fora do horário
+- gravação das ligações (opcional)
+
+Perguntas:
+1) Qual o valor total por mês (ramais, número e minutos recebidos e feitos para fixo e celular)? Tem fidelidade ou taxa de instalação?
+2) A portabilidade do meu número é grátis? Quanto tempo leva?
+3) Vocês conseguem encaminhar ligações para um endereço SIP externo (tronco SIP / "SIP URI", com TLS e SRTP)? Vou ligar uma assistente de inteligência artificial que atende pelo endereço sip:...@sip.api.openai.com.
+4) Aceitam gravações em WAV 8 kHz mono?`;
+    const caixaPedido = h("textarea", { class: "entrada", rows: 14, style: "width:100%;font-family:inherit" }); caixaPedido.value = pedido;
+    const chaveTextos = "denia_tel_textos_" + (estado.org ? estado.org.id : "x"), textosSalvos = ls.ler(chaveTextos, {});
+    const ROTEIROS = [
+      ["saudacao", "Saudação e menu (URA)", `Olá! Você ligou para ${emp}. Para orçamento, tecle 1. Para financeiro, tecle 2. Para falar com o atendimento, tecle 3 ou aguarde na linha.`],
+      ["espera", "Recado de espera", `Obrigada por aguardar. Já já alguém de ${emp} vai te atender. Se preferir, chame a gente no WhatsApp, que respondemos rapidinho.`],
+      ["fora", "Fora do horário", `Olá! Você ligou para ${emp}. Agora estamos fora do horário de atendimento. Mande uma mensagem no nosso WhatsApp que a gente te responde. Obrigada!`],
+      ["recado", "Caixa de recado", `Neste momento não conseguimos atender. Deixe seu nome, seu telefone e o que precisa depois do sinal, que retornamos o quanto antes.`]
+    ];
+    // Converte a gravação do navegador em WAV 8 kHz, mono, 16 bits (o formato padrão das centrais de telefone).
+    async function paraWavTelefone(blob) {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const buf = await ac.decodeAudioData(await blob.arrayBuffer()); ac.close();
+      const sr = 8000, n = Math.ceil(buf.duration * sr);
+      const off = new OfflineAudioContext(1, n, sr), src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+      const dados = (await off.startRendering()).getChannelData(0);
+      let pico = 0; for (const v of dados) pico = Math.max(pico, Math.abs(v));
+      const ganho = pico > 0.01 ? Math.min(4, 0.89 / pico) : 1; // volume no ponto certo para o telefone
+      const out = new DataView(new ArrayBuffer(44 + n * 2)), txt = (o, t) => [...t].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
+      txt(0, "RIFF"); out.setUint32(4, 36 + n * 2, true); txt(8, "WAVE"); txt(12, "fmt "); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
+      out.setUint32(24, sr, true); out.setUint32(28, sr * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true); txt(36, "data"); out.setUint32(40, n * 2, true);
+      for (let i = 0; i < n; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, dados[i] * ganho)) * 32767, true);
+      return new Blob([out], { type: "audio/wav" });
+    }
+    const gravacoes = h("div", { class: "tel-gravacoes" }, ...ROTEIROS.map(([id, titulo, padrao]) => {
+      const texto = h("textarea", { class: "entrada", rows: 3, style: "width:100%;font-family:inherit" }); texto.value = textosSalvos[id] || padrao;
+      texto.addEventListener("input", () => { textosSalvos[id] = texto.value; ls.gravar(chaveTextos, textosSalvos); });
+      const player = h("audio", { controls: true, style: "width:100%;display:none;margin-top:8px" });
+      const estadoTxt = h("span", { class: "sub", text: "" });
+      let rec = null, partes = [], wav = null, inicio = 0, relogio = null;
+      const baixar = h("a", { class: "btn btn-secundario btn-pequeno", style: "display:none", download: `${id}-${emp.replace(/[^\wÀ-ú]+/g, "-").toLowerCase()}.wav` }, "Baixar (WAV de telefone)");
+      const btn = botao("● Gravar", async () => {
+        if (rec && rec.state === "recording") { rec.stop(); return; }
+        try {
+          const fluxo = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+          partes = []; rec = new MediaRecorder(fluxo);
+          rec.ondataavailable = e => e.data.size && partes.push(e.data);
+          rec.onstop = async () => {
+            fluxo.getTracks().forEach(t => t.stop()); clearInterval(relogio);
+            btn.textContent = "● Gravar de novo"; btn.classList.remove("gravando"); estadoTxt.textContent = "Preparando…";
+            try {
+              wav = await paraWavTelefone(new Blob(partes, { type: rec.mimeType || "audio/webm" }));
+              player.src = URL.createObjectURL(wav); player.style.display = "block";
+              baixar.href = player.src; baixar.style.display = "";
+              estadoTxt.textContent = `Pronto: ${((wav.size - 44) / 16000).toFixed(1)} s. Ouça antes de baixar.`;
+            } catch { estadoTxt.textContent = "Não consegui preparar o áudio. Tente gravar de novo."; }
+          };
+          rec.start(); inicio = Date.now(); btn.textContent = "■ Parar"; btn.classList.add("gravando");
+          relogio = setInterval(() => { estadoTxt.textContent = `Gravando… ${Math.round((Date.now() - inicio) / 1000)} s`; }, 300);
+        } catch { aviso("Libere o microfone no navegador para gravar.", "erro"); }
+      }, "btn-primario btn-pequeno");
+      return h("div", { class: "cartao tel-gravacao" }, h("h4", { style: "margin:0 0 6px", text: titulo }), texto,
+        h("div", { class: "acoes", style: "margin-top:8px;align-items:center" }, btn, baixar, estadoTxt), player);
+    }));
+    el.replaceChildren(
+      h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Seu telefone com menu, ramais e música de espera" }),
+        h("p", { class: "sub", text: "Funciona com um PABX virtual: uma central telefônica pela internet. Você não compra aparelho nem instala nada no escritório; cada pessoa atende pelo aplicativo no celular. Siga os passos na ordem e marque o que já fez." }),
+        passos),
+      h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "1. Mensagem para pedir proposta" }),
+        h("p", { class: "sub", text: "Copie e mande para 2 ou 3 operadoras (pelo site ou WhatsApp delas). Complete a quantidade de ramais. A pergunta 3 é a mais importante: é ela que garante que a DENIA vai poder atender depois." }),
+        caixaPedido, h("div", { class: "acoes", style: "margin-top:8px" }, botao("Copiar mensagem", async () => { try { await navigator.clipboard.writeText(caixaPedido.value); aviso("Mensagem copiada.", "ok"); } catch { caixaPedido.select(); aviso("Selecionei o texto: copie com Ctrl+C.", "info"); } }, "btn-primario btn-pequeno"))),
+      h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "2. Gravações com a sua voz" }),
+        h("p", { class: "sub", text: "Ajuste o texto, grave num lugar silencioso com o celular a um palmo da boca, falando sorrindo e sem pressa. Ouça, regrave se quiser e baixe. O arquivo já sai no formato que as centrais aceitam (WAV 8 kHz). As gravações ficam só neste navegador até você baixar." }),
+        gravacoes));
+  }
 
   async function paginaReuniao(el) {
     if (reuniao.rosto) reuniao.rosto.parar();
