@@ -9069,7 +9069,7 @@ Botão só com texto = resposta.` })),
         cfg ? h("div", { class: "formulario" }, h("strong", { text: "Pós-venda no chatbot" }),
           h("label", { class: "check-linha" }, pvAtivo, "Perguntar ao cliente se ficou tudo certo depois de um agendamento concluído"),
           h("div", { class: "linha-form" }, campo("Quantos dias depois", pvDias), campo("Modelo da Meta (para quem não escreveu nas últimas 24 h)", pvModelo)),
-          h("small", { class: "sub", text: "Se ficou bom, a DENIA manda o link de avaliação do perfil acima. Se teve problema, avisa a equipe e pausa o robô na conversa. Sem modelo, só pergunta a quem escreveu nas últimas 24 h (regra do WhatsApp)." })) : null,
+          h("small", { class: "sub", text: "A DENIA pede uma nota de 0 a 10. Nota 9–10: pede a avaliação com carinho e sugere o que contar. Nota 7–8: pergunta o que faltou para ser 10, leva a sugestão à equipe e também convida para a avaliação (o Google proíbe pedir só a quem gostou). Nota baixa ou problema: pede desculpa, avisa a equipe e resolve antes. Sem modelo, só pergunta a quem escreveu nas últimas 24 h (regra do WhatsApp)." })) : null,
         h("div", { class: "acoes" }, botao("Salvar", async (_e, b) => {
           b.disabled = true;
           try {
