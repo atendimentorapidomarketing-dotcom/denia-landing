@@ -13139,19 +13139,23 @@ Botão só com texto = resposta.` })),
     const sy = {}; let yy = 0;
     for (const n of ROSTO_SPRITES.ordem) { const box = n === "olhos" ? ROSTO_SPRITES.olhos : ROSTO_SPRITES.boca; sy[n] = { sy: yy, ...box }; yy += box.h; }
     const r = { ativo: true, visto: false, quadro: 0, analisador: null, dados: null, freq: null, sr: 48000, nivel: 0, alvoFixo: 0, pico: 0.25,
-      razaoMedia: 0.4, razaoVar: 0.015, boca: null, bocaAntes: null, trocaEm: 0, proxTroca: 0, energia: 0, aceno: 0, acenoVel: 0, ultimoPico: 0,
+      razaoMedia: 0.4, razaoVar: 0.015, lv: 0, fam: "a", famCand: "a", famDesde: 0, mx: 0, my: 0, boca: null, bocaAntes: null, trocaEm: 0, proxTroca: 0, energia: 0, aceno: 0, acenoVel: 0, ultimoPico: 0,
       proxPisca: performance.now() + 2000, piscaIni: 0, dupla: false, fase: Math.random() * 100, simFase: 0 };
     const sprite = (n, alfa) => { const q = sy[n]; if (!q || alfa <= 0.01) return; ctx.globalAlpha = Math.min(1, alfa); ctx.drawImage(atlas, 0, q.sy, q.w, q.h, q.x, q.y, q.w, q.h); ctx.globalAlpha = 1; };
-    function escolherBoca(nivel, razao) {
-      // Nível 0 = boca fechada (a do próprio rosto parado). Nível 1–5 = quanto abre.
-      const lv = nivel < 0.08 ? 0 : Math.min(5, 1 + Math.floor((nivel - 0.08) / 0.92 * 5));
-      if (!lv) return null;
-      // Timbre comparado com o da própria voz: bem mais agudo que o normal → boca larga (e/i);
-      // bem mais grave → redonda (o/u); no meio → aberta normal (a).
+    // Escolha da boca SEM pulos: o quanto abre muda no máximo 2 degraus por vez e só quando o som realmente mudou
+    // (folga contra tremidas); cada forma fica pelo menos ~90 ms; o tipo (aberta / larga / redonda) só troca quando
+    // o timbre se mantém por ~150 ms. A troca é um cruzamento suave de ~90 ms.
+    function escolherBoca(nivel, razao, agora) {
+      const L = nivel < 0.1 ? 0 : 1 + (nivel - 0.1) / 0.9 * 4.2;
+      if (Math.abs(L - r.lv) > 0.7) r.lv = Math.max(0, Math.min(5, r.lv + Math.max(-2, Math.min(2, Math.round(L - r.lv)))));
+      if (!r.lv) { r.fam = "a"; return null; }
       const z = (razao - r.razaoMedia) / Math.sqrt(r.razaoVar);
-      if (z > 0.85) return "e" + Math.min(3, Math.ceil(lv / 2));
-      if (z < -0.85 && lv >= 2) return "o" + Math.min(3, Math.ceil((lv - 1) / 1.5));
-      return "a" + lv;
+      const cand = z > 1 ? "e" : z < -1 && r.lv >= 2 ? "o" : "a";
+      if (cand !== r.famCand) { r.famCand = cand; r.famDesde = agora; }
+      if (cand !== r.fam && agora - r.famDesde > 150) r.fam = cand;
+      if (r.fam === "e") return "e" + Math.min(3, Math.ceil(r.lv / 2));
+      if (r.fam === "o") return "o" + (r.lv >= 5 ? 3 : r.lv >= 3 ? 2 : 1);
+      return "a" + r.lv;
     }
     function passo(agora) {
       if (!r.ativo) return;
@@ -13179,27 +13183,22 @@ Botão só com texto = resposta.` })),
       // Volume relativo ao pico recente da própria voz (funciona com voz alta ou baixa).
       if (alvo > r.pico) r.pico += (alvo - r.pico) * 0.3; else r.pico = Math.max(0.04, r.pico * 0.9995);
       const nivelNovo = Math.min(1, alvo / r.pico);
-      r.nivel += (nivelNovo - r.nivel) * (nivelNovo > r.nivel ? 0.6 : 0.35);
+      r.nivel += (nivelNovo - r.nivel) * (nivelNovo > r.nivel ? 0.45 : 0.22);
       if (r.nivel > 0.15 && r.analisador) { const d = razao - r.razaoMedia; r.razaoMedia += d * 0.04; r.razaoVar = Math.max(0.0015, r.razaoVar + (d * d - r.razaoVar) * 0.04); }
       // Troca de forma no ritmo das sílabas (no máximo ~20 por segundo), com cruzamento curto entre as formas.
       if (agora >= r.proxTroca) {
-        const nova = escolherBoca(r.nivel, razao);
-        if (nova !== r.boca) { r.bocaAntes = r.boca; r.boca = nova; r.trocaEm = agora; }
-        r.proxTroca = agora + 50;
+        const nova = escolherBoca(r.nivel, razao, agora);
+        if (nova !== r.boca) { r.bocaAntes = r.boca; r.boca = nova; r.trocaEm = agora; r.proxTroca = agora + 90; }
+        else r.proxTroca = agora + 30;
       }
-      // ---- cabeça: respira parada; quando fala, acompanha a fala e acena nas ênfases ----
-      r.energia += ((r.nivel > 0.08 ? r.nivel : 0) - r.energia) * 0.05;
-      if (r.nivel > 0.85 && agora - r.ultimoPico > 900) { r.acenoVel += 0.9; r.ultimoPico = agora; }
-      r.acenoVel += -r.aceno * 0.08; r.acenoVel *= 0.86; r.aceno += r.acenoVel;
+      // ---- cabeça: movimento lento e contínuo (sem girar nem ampliar a imagem a cada quadro, que fazia o cabelo
+      // "ferver"); quando fala, um leve balanço que entra e sai devagar. Tudo passa por um filtro suave: nada de trancos.
+      r.energia += ((r.nivel > 0.1 ? 1 : 0) - r.energia) * 0.015;
       const t = agora / 1000 + r.fase;
-      const resp = Math.sin(t * 1.35) * 0.0025;
-      const giro = (Math.sin(t * 0.37) * 0.35 + Math.sin(t * 0.91) * 0.15) * (0.6 + r.energia * 1.6);
-      const dx = Math.sin(t * 0.23) * 2.5 + Math.sin(t * 0.61) * r.energia * 2.5;
-      const dy = Math.sin(t * 0.29) * 1.5 + r.aceno * 3.5 - r.energia * 1.5;
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, 1280, 720);
-      const esc = 1.03 + resp;
-      ctx.translate(640 + dx, 420 + dy); ctx.rotate(giro * Math.PI / 180); ctx.scale(esc, esc); ctx.translate(-640, -420);
+      const alvoX = Math.sin(t * 0.21) * 2.2 + Math.sin(t * 0.53) * 0.8 * r.energia;
+      const alvoY = Math.sin(t * 0.17) * 1.2 + Math.sin(t * 0.47) * 1.0 * r.energia;
+      r.mx += (alvoX - r.mx) * 0.08; r.my += (alvoY - r.my) * 0.08;
+      ctx.setTransform(1.012, 0, 0, 1.012, -7.7 + r.mx, -5 + r.my);
       ctx.drawImage(base, 0, 0);
       // Piscar (às vezes duas vezes seguidas), mais devagar na volta, como gente.
       if (agora >= r.proxPisca && !r.piscaIni) r.piscaIni = agora;
@@ -13208,7 +13207,7 @@ Botão só com texto = resposta.` })),
         sprite("olhos", d < fecha ? d / fecha : 1 - (d - fecha) / volta);
         if (d > fecha + volta) { r.piscaIni = 0; r.dupla = !r.dupla && Math.random() < 0.18; r.proxPisca = agora + (r.dupla ? 140 : 2200 + Math.random() * 3800); }
       }
-      const mistura = Math.min(1, (agora - r.trocaEm) / 45);
+      const mistura = Math.min(1, (agora - r.trocaEm) / 90);
       if (r.boca && r.bocaAntes && mistura < 1) { sprite(r.bocaAntes, 1); sprite(r.boca, mistura); }
       else if (r.boca) sprite(r.boca, r.bocaAntes ? 1 : mistura);
       else if (r.bocaAntes && mistura < 1) sprite(r.bocaAntes, 1 - mistura);

@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.125.0 (motor 34.60.0)
+
+- Reunião por vídeo: boca sem pulos e rosto sem tremer. A boca muda no máximo 2 degraus por vez, só quando o som muda de
+  verdade, fica pelo menos ~90 ms em cada forma e cruza suavemente para a próxima (~5 trocas por segundo, o ritmo das
+  sílabas); o tipo de boca (aberta/larga/redonda) só troca quando o timbre se mantém. A cabeça não gira nem amplia mais a
+  imagem a cada quadro (era o que fazia o cabelo "ferver" e dava trancos): agora é um balanço lento e filtrado.
+
 ## Plataforma 3.124.0 (motor 34.60.0)
 
 - Reunião por vídeo: rosto da gêmea digital em qualidade máxima do vídeo original (imagem base e formas de boca
