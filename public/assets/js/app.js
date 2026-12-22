@@ -12135,9 +12135,9 @@ Botão só com texto = resposta.` })),
       if (window.DeniaVoz) await window.DeniaVoz.prepararElemento(audio);
       // Na reunião com a voz própria, a fala sai por aqui (e não pela chamada): o rosto acompanha este áudio.
       const rostoR = aoVivo.video && reuniao.rosto;
-      if (rostoR) { audio.addEventListener("playing", () => { rostoR.simular(0.6); reuniao.legendaFim = false; reuniao.ritmoLegenda(); }); }
+      if (rostoR) { audio.addEventListener("playing", () => { if (!(rostoR.ouvirElemento && rostoR.ouvirElemento(audio))) rostoR.simular(0.6); reuniao.legendaFim = false; reuniao.ritmoLegenda(); }); }
       await new Promise(fim => { audio.onended = audio.onerror = audio.onpause = fim; audio.play().catch(fim); });
-      if (rostoR) { rostoR.simular(0); reuniao.legendaFim = true; }
+      if (rostoR) { rostoR.simular(0); if (rostoR.ouvirElemento && reuniao.fluxoDenia) rostoR.ouvir(reuniao.fluxoDenia); reuniao.legendaFim = true; }
       URL.revokeObjectURL(url);
     } catch {
       // Sem a voz da OpenAI, usa a voz do próprio aparelho.
@@ -13120,8 +13120,131 @@ Botão só com texto = resposta.` })),
       parar() { r.ativo = false; cancelAnimationFrame(r.quadro); vids.forEach(v => v.pause()); }
     };
   }
-  // Aparência na reunião: "realista" (vídeo da gêmea digital, padrão) ou "ilustrada" (o desenho animado).
-  function aparenciaReuniao() { try { return localStorage.getItem("denia_aparencia") === "ilustrada" ? "ilustrada" : "realista"; } catch { return "realista"; } }
+  // Rosto realista com a BOCA SINCRONIZADA com a voz. Do vídeo da gêmea digital saíram 11 formas de boca
+  // (5 abrindo, 3 largas com dentes para "e/i", 3 redondas para "o/u") e os olhos fechados, todas alinhadas ao
+  // rosto parado. Na chamada, a cada ~50 ms a plataforma ouve o som que está saindo AGORA: o volume decide o quanto
+  // a boca abre e o timbre (agudos × graves) decide se ela fica larga, normal ou redonda. Assim a boca acompanha
+  // as sílabas do que ela está falando de verdade. Ela pisca sozinha e mexe a cabeça de leve, mais quando fala.
+  const ROSTO_SPRITES = { boca: { x: 478, y: 226, w: 140, h: 108 }, olhos: { x: 466, y: 148, w: 166, h: 78 },
+    ordem: ["a1", "a2", "a3", "a4", "a5", "e1", "e2", "e3", "o1", "o2", "o3", "olhos"] };
+  function rostoDeniaSincronizado() {
+    const caixa = h("div", { class: "rosto-denia rosto-video rosto-sinc" });
+    const tela = document.createElement("canvas"); tela.width = 1280; tela.height = 720;
+    tela.setAttribute("role", "img"); tela.setAttribute("aria-label", "DENIA");
+    caixa.appendChild(tela);
+    const ctx = tela.getContext("2d");
+    const base = new Image(), atlas = new Image(); let prontos = 0;
+    base.onload = atlas.onload = () => { prontos++; };
+    base.src = "/assets/img/denia-parada.webp"; atlas.src = "/assets/img/denia-rosto.webp";
+    const sy = {}; let yy = 0;
+    for (const n of ROSTO_SPRITES.ordem) { const box = n === "olhos" ? ROSTO_SPRITES.olhos : ROSTO_SPRITES.boca; sy[n] = { sy: yy, ...box }; yy += box.h; }
+    const r = { ativo: true, visto: false, quadro: 0, analisador: null, dados: null, freq: null, sr: 48000, nivel: 0, alvoFixo: 0, pico: 0.25,
+      razaoMedia: 0.4, razaoVar: 0.015, boca: null, bocaAntes: null, trocaEm: 0, proxTroca: 0, energia: 0, aceno: 0, acenoVel: 0, ultimoPico: 0,
+      proxPisca: performance.now() + 2000, piscaIni: 0, dupla: false, fase: Math.random() * 100, simFase: 0 };
+    const sprite = (n, alfa) => { const q = sy[n]; if (!q || alfa <= 0.01) return; ctx.globalAlpha = Math.min(1, alfa); ctx.drawImage(atlas, 0, q.sy, q.w, q.h, q.x, q.y, q.w, q.h); ctx.globalAlpha = 1; };
+    function escolherBoca(nivel, razao) {
+      // Nível 0 = boca fechada (a do próprio rosto parado). Nível 1–5 = quanto abre.
+      const lv = nivel < 0.08 ? 0 : Math.min(5, 1 + Math.floor((nivel - 0.08) / 0.92 * 5));
+      if (!lv) return null;
+      // Timbre comparado com o da própria voz: bem mais agudo que o normal → boca larga (e/i);
+      // bem mais grave → redonda (o/u); no meio → aberta normal (a).
+      const z = (razao - r.razaoMedia) / Math.sqrt(r.razaoVar);
+      if (z > 0.85) return "e" + Math.min(3, Math.ceil(lv / 2));
+      if (z < -0.85 && lv >= 2) return "o" + Math.min(3, Math.ceil((lv - 1) / 1.5));
+      return "a" + lv;
+    }
+    function passo(agora) {
+      if (!r.ativo) return;
+      if (caixa.isConnected) r.visto = true; else if (r.visto) { r.ativo = false; return; }
+      r.quadro = requestAnimationFrame(passo);
+      if (prontos < 2) return;
+      // ---- ouvir a voz que está saindo agora ----
+      let alvo = 0, razao = r.razaoMedia;
+      if (r.analisador) {
+        r.analisador.getByteTimeDomainData(r.dados);
+        let soma = 0; for (let i = 0; i < r.dados.length; i++) { const v = (r.dados[i] - 128) / 128; soma += v * v; }
+        alvo = Math.sqrt(soma / r.dados.length);
+        r.analisador.getByteFrequencyData(r.freq);
+        const bin = f => Math.round(f / (r.sr / 2) * r.freq.length);
+        let baixo = 0, alto = 0;
+        for (let i = bin(250); i < bin(1000); i++) baixo += r.freq[i];
+        for (let i = bin(1500); i < bin(3800); i++) alto += r.freq[i];
+        razao = alto / (alto + baixo + 1);
+      } else if (r.alvoFixo) {
+        // Sem como ouvir o áudio (voz tocada por outro elemento): sílabas num ritmo natural de fala.
+        r.simFase += 0.016 * (5 + Math.sin(agora / 900) * 1.5);
+        alvo = r.alvoFixo * 0.12 * Math.max(0, Math.sin(r.simFase * 2 * Math.PI)) ** 0.7;
+        razao = r.razaoMedia + Math.sqrt(r.razaoVar) * 1.3 * Math.sin(agora / 370);
+      }
+      // Volume relativo ao pico recente da própria voz (funciona com voz alta ou baixa).
+      if (alvo > r.pico) r.pico += (alvo - r.pico) * 0.3; else r.pico = Math.max(0.04, r.pico * 0.9995);
+      const nivelNovo = Math.min(1, alvo / r.pico);
+      r.nivel += (nivelNovo - r.nivel) * (nivelNovo > r.nivel ? 0.6 : 0.35);
+      if (r.nivel > 0.15 && r.analisador) { const d = razao - r.razaoMedia; r.razaoMedia += d * 0.04; r.razaoVar = Math.max(0.0015, r.razaoVar + (d * d - r.razaoVar) * 0.04); }
+      // Troca de forma no ritmo das sílabas (no máximo ~20 por segundo), com cruzamento curto entre as formas.
+      if (agora >= r.proxTroca) {
+        const nova = escolherBoca(r.nivel, razao);
+        if (nova !== r.boca) { r.bocaAntes = r.boca; r.boca = nova; r.trocaEm = agora; }
+        r.proxTroca = agora + 50;
+      }
+      // ---- cabeça: respira parada; quando fala, acompanha a fala e acena nas ênfases ----
+      r.energia += ((r.nivel > 0.08 ? r.nivel : 0) - r.energia) * 0.05;
+      if (r.nivel > 0.85 && agora - r.ultimoPico > 900) { r.acenoVel += 0.9; r.ultimoPico = agora; }
+      r.acenoVel += -r.aceno * 0.08; r.acenoVel *= 0.86; r.aceno += r.acenoVel;
+      const t = agora / 1000 + r.fase;
+      const resp = Math.sin(t * 1.35) * 0.0025;
+      const giro = (Math.sin(t * 0.37) * 0.35 + Math.sin(t * 0.91) * 0.15) * (0.6 + r.energia * 1.6);
+      const dx = Math.sin(t * 0.23) * 2.5 + Math.sin(t * 0.61) * r.energia * 2.5;
+      const dy = Math.sin(t * 0.29) * 1.5 + r.aceno * 3.5 - r.energia * 1.5;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, 1280, 720);
+      const esc = 1.05 + resp;
+      ctx.translate(640 + dx, 420 + dy); ctx.rotate(giro * Math.PI / 180); ctx.scale(esc, esc); ctx.translate(-640, -420);
+      ctx.drawImage(base, 0, 0);
+      // Piscar (às vezes duas vezes seguidas), mais devagar na volta, como gente.
+      if (agora >= r.proxPisca && !r.piscaIni) r.piscaIni = agora;
+      if (r.piscaIni) {
+        const d = agora - r.piscaIni, fecha = 70, volta = 130;
+        sprite("olhos", d < fecha ? d / fecha : 1 - (d - fecha) / volta);
+        if (d > fecha + volta) { r.piscaIni = 0; r.dupla = !r.dupla && Math.random() < 0.18; r.proxPisca = agora + (r.dupla ? 140 : 2200 + Math.random() * 3800); }
+      }
+      const mistura = Math.min(1, (agora - r.trocaEm) / 45);
+      if (r.boca && r.bocaAntes && mistura < 1) { sprite(r.bocaAntes, 1); sprite(r.boca, mistura); }
+      else if (r.boca) sprite(r.boca, r.bocaAntes ? 1 : mistura);
+      else if (r.bocaAntes && mistura < 1) sprite(r.bocaAntes, 1 - mistura);
+    }
+    r.quadro = requestAnimationFrame(passo);
+    return caixa.rosto = {
+      el: caixa,
+      ouvir(fluxo) {
+        try {
+          const ac = reuniao.audioCtx || (reuniao.audioCtx = new (window.AudioContext || window.webkitAudioContext)());
+          if (ac.state === "suspended") ac.resume();
+          const an = ac.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0.25;
+          ac.createMediaStreamSource(fluxo).connect(an);
+          r.analisador = an; r.sr = ac.sampleRate; r.dados = new Uint8Array(an.fftSize); r.freq = new Uint8Array(an.frequencyBinCount);
+        } catch { /* sem análise de áudio */ }
+      },
+      // Voz tocada por um elemento de áudio (voz própria): ouve esse elemento quando o navegador deixa.
+      ouvirElemento(audio) {
+        try {
+          const fluxo = audio.captureStream ? audio.captureStream() : audio.mozCaptureStream ? audio.mozCaptureStream() : null;
+          if (fluxo && fluxo.getAudioTracks().length) { this.ouvir(fluxo); return true; }
+        } catch { /* sem captura */ }
+        return false;
+      },
+      soltar() { r.analisador = null; r.alvoFixo = 0; },
+      modo(m) { caixa.dataset.modo = m; if (m === "ouvindo" || m === "pensando") r.proxPisca = Math.min(r.proxPisca, performance.now() + 400); },
+      alegrar() { },
+      falando() { return r.nivel > 0.1; },
+      simular(nivel) { r.alvoFixo = nivel; },
+      piscar() { r.proxPisca = 0; },
+      estado() { return { boca: r.boca, nivel: Math.round(r.nivel * 100) / 100 }; },
+      parar() { r.ativo = false; cancelAnimationFrame(r.quadro); }
+    };
+  }
+  // Aparência na reunião: "realista" (boca sincronizada com a voz, padrão), "video" (vídeo com gestos) ou "ilustrada".
+  function aparenciaReuniao() { try { const v = localStorage.getItem("denia_aparencia"); return v === "ilustrada" || v === "video" ? v : "realista"; } catch { return "realista"; } }
 
   function rostoDeniaFoto() {
     const caixa = h("div", { class: "rosto-denia rosto-foto" });
@@ -13457,8 +13580,8 @@ Botão só com texto = resposta.` })),
 
   async function paginaReuniao(el) {
     if (reuniao.rosto) reuniao.rosto.parar();
-    const realista = aparenciaReuniao() === "realista";
-    const rosto = realista ? rostoDeniaVideo() : rostoDeniaFoto();
+    const ap = aparenciaReuniao(), realista = ap !== "ilustrada";
+    const rosto = ap === "realista" ? rostoDeniaSincronizado() : ap === "video" ? rostoDeniaVideo() : rostoDeniaFoto();
     reuniao.rosto = rosto;
     if (reuniao.fluxoDenia) rosto.ouvir(reuniao.fluxoDenia);
     const botao = (id, rotulo, icone, acao, classe) => { const b = h("button", { class: "reuniao-btn " + (classe || ""), id, type: "button", title: rotulo, "aria-label": rotulo, onclick: acao }); b.appendChild(svgDe(icone)); b.appendChild(h("span", { text: rotulo })); return b; };
@@ -13498,7 +13621,7 @@ Botão só com texto = resposta.` })),
     el.appendChild(palco);
     el.appendChild(controles);
     el.appendChild(h("div", { class: "reuniao-aparencia", role: "radiogroup", "aria-label": "Aparência da DENIA" }, h("span", { text: "Aparência:" }),
-      [["realista", "Realista (vídeo)"], ["ilustrada", "Ilustrada"]].map(([v, n]) => h("button", { type: "button", class: "btn btn-pequeno " + (aparenciaReuniao() === v ? "btn-primario" : "btn-secundario"), "aria-pressed": String(aparenciaReuniao() === v), disabled: aoVivo.ativo || aoVivo.conectando,
+      [["realista", "Realista (boca sincronizada)"], ["video", "Vídeo com gestos"], ["ilustrada", "Ilustrada"]].map(([v, n]) => h("button", { type: "button", class: "btn btn-pequeno " + (aparenciaReuniao() === v ? "btn-primario" : "btn-secundario"), "aria-pressed": String(aparenciaReuniao() === v), disabled: aoVivo.ativo || aoVivo.conectando,
         onclick: () => { try { localStorage.setItem("denia_aparencia", v); } catch { /* vale até recarregar */ } el.replaceChildren(); paginaReuniao(el); } }, n))));
     // O escritório já faz parte do retrato da DENIA: não há fundo para trocar.
     el.appendChild(h("section", { class: "cartao vidro reuniao-info" },

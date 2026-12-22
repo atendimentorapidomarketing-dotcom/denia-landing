@@ -1,5 +1,13 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.123.0 (motor 34.60.0)
+
+- Reunião por vídeo: o rosto realista agora mexe a boca **de acordo com o que a DENIA fala**. Do vídeo da gêmea digital
+  saíram 11 formas de boca (abrindo, largas com dentes para "e/i", redondas para "o/u") e os olhos fechados, alinhadas
+  ao rosto parado. A cada ~50 ms a plataforma ouve a voz que está saindo: o volume decide o quanto abre, o timbre decide a
+  forma, e a boca fecha nas pausas. Ela pisca sozinha (às vezes duas vezes), respira, mexe a cabeça e acena nas ênfases.
+- "Aparência" ganhou três opções: Realista (boca sincronizada, padrão), Vídeo com gestos (o modo anterior) e Ilustrada.
+
 ## Plataforma 3.122.0 (motor 34.60.0)
 
 - **Voz parecida com a do vídeo, grátis (sem ElevenLabs).** Em DENIA por voz → Voz da DENIA, um botão faz a plataforma testar as vozes femininas naturais da OpenAI com a mesma frase, medir a altura e a faixa de entonação de cada uma, comparar com a voz do vídeo da gêmea digital (193 Hz, 154–271 Hz) e escolher a mais parecida, corrigindo a altura no afinador e gravando o jeito de falar do vídeo. Vale para qualquer frase, na DENIA por voz e na reunião por vídeo. Custo: alguns centavos de OpenAI, uma vez.
