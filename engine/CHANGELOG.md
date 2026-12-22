@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.129.0 (motor 34.61.0)
+
+- Tela "Telefone": o atendimento por telefone é só com as gravações na voz da própria pessoa (sem a DENIA conversar).
+  Saíram a etapa de ligar a DENIA e a pergunta sobre SIP; a mensagem às operadoras agora pergunta se aceitam as
+  gravações próprias e se o app dos ramais funciona no celular.
+
 ## Plataforma 3.128.0 (motor 34.61.0)
 
 - Nova tela "Telefone" (menu, junto da Reunião): passo a passo em 9 etapas para ter número, ramais no celular, menu
