@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.127.0 (motor 34.61.0)
+
+- Reunião por vídeo: a aparência "Desenho" agora é a própria gêmea digital em ilustração (as fotos do vídeo passadas
+  por um filtro de pintura com sombras em degraus e traço de nanquim), com a mesma boca sincronizada com a voz, as
+  piscadas e o movimento suave, sem tremer. A ilustração antiga e o código dela saíram.
+
 ## 34.61.0 (plataforma 3.126.0)
 
 - Pós-venda por nota, mais esperto que um atendente: a pergunta agora cita o serviço e o profissional e pede uma nota de
