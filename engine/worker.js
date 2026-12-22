@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.60.0";
+const VERSAO = "34.61.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -2009,7 +2009,7 @@ async function registrarSaidaTaxa(c, to) {
 // orçamento de balcão, reunião marcada, e o WhatsApp parado (não entrega / trava geral).
 // Fica só no painel (Avisos e problemas): comprovante, valores a conferir, primeira cobrança ao profissional,
 // falhas pontuais de envio, trava de um contato só, acompanhamento sem resposta, profissional escrevendo sem caso aberto.
-const AVISOS_URGENTES = ["optout:", "promessa-vacuo:", "fechar:", "humano:", "apoio:", "prof-fora:", "guia-humano:", "guia-ia-humano:", "promessa:", "cancel:", "retorno:", "desist:", "semprest:", "semcat:", "janela-todos:",
+const AVISOS_URGENTES = ["optout:", "insatisfeito:", "promessa-vacuo:", "fechar:", "humano:", "apoio:", "prof-fora:", "guia-humano:", "guia-ia-humano:", "promessa:", "cancel:", "retorno:", "desist:", "semprest:", "semcat:", "janela-todos:",
   "prof-30:", "prof-fora-30:", "falha-aceite:", "ia:", "atraso:", "atrasadas:", "balcao:", "reuniao", "bloqueio:", "sem-confirmacao:", "limite:geral"];
 const AVISOS_SEMPRE = ["optout:", "promessa-vacuo:", "fechar:", "humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:geral", "guia-humano:", "promessa:", "prof-30:"];
 function avisoUrgente(c, chave) { return String(c.env.TELEGRAM_AVISOS || "").toLowerCase() === "todos" || AVISOS_URGENTES.some(p => String(chave || "").startsWith(p)); }
@@ -3235,6 +3235,16 @@ async function tratarRetorno(c, { tel, pessoa, d, msgs, anterior, forcado, chave
 // Fora da janela de 24 h do WhatsApp só sai com modelo aprovado (WHATSAPP_TEMPLATE_POS_VENDA: {{1}} nome, {{2}} serviço).
 const POS_POSITIVO = /\b(sim|tudo (certo|otimo|bem|perfeito|ok|joia|em ordem)|ficou (otimo|bom|perfeito|show|lindo|top|excelente)|(esta|ta) (otimo|perfeito|funcionando)|funcionando|resolveu|resolvido|show|top|maravilh|excelente|perfeito|amei|gostei|nota 10|deu certo)\b/;
 const POS_NEGATIVO = /\b(nao (ficou|funciona|resolveu|esta|ta|deu)|ainda (nao|esta|ta|com)|continua|problema|defeito|ruim|pessim|horrivel|reclam|errado|quebr|vazando|pingando|nao gostei|insatisfeit)\b/;
+// Elogio de verdade (não só "sim"): conta como cliente bem satisfeito quando não deu nota.
+const POS_ENTUSIASMO = /\b(otimo|otima|excelente|perfeit\w*|maravilh\w*|amei|adorei|nota (9|10|dez|mil)|show|top|incrivel|impecavel|caprich\w*|recomendo|muito (bom|boa|bem|satisfeit\w*)|super (bem|bom|satisfeit\w*)|lindo|linda|sensacional|nota dez)\b/;
+// Nota de 0 a 10 na resposta ("9", "nota 8", "10!", "dou 7", "8/10"); null se não deu nota.
+function notaPosVenda(texto) {
+  const t = String(texto || "").trim();
+  const m = t.match(/^(?:nota\s*|dou\s*(?:nota\s*)?|da\s*)?(\d{1,2})(?:[.,]\d)?(?:\s*\/\s*10)?(?!\d)\s*(?:$|[!.,]|(?:pra|para|pro|ao)\b)/) || t.match(/\b(?:nota|dou|daria)\s+(\d{1,2})(?!\d)/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 0 && n <= 10 ? n : null;
+}
 async function posVendaClientes(c) {
   if (/^(desligado|0|nao|não)$/i.test(String(c.env.POS_VENDA || "").trim())) return;
   const agora = c.agora(), h = horaSP(agora);
@@ -3260,7 +3270,8 @@ async function posVendaClientes(c) {
     const dentroJanela = desdeUltima >= 0 && desdeUltima < 23 * 3600000;
     let r;
     if (await naoQuerContato(c, tel)) { await marcar("PULADO"); continue; }
-    if (dentroJanela) r = await enviarAoCliente(c, { tel, pessoaId: pessoa?.id, casoId: caso.casoId, proativa: true, posVenda: true, texto: `Oi${nome ? ", " + nome : ""}! Passando para saber se ficou tudo certo com ${/^(o|a|os|as) /.test(servico) ? servico : "o serviço de " + servico}. Se algo não estiver bem, é só me contar por aqui. 😊`, chave: "posvenda:" + caso.casoId });
+    const prof = primeiroNome((await c.db.prepare("SELECT prestador_nome FROM d30_consultas WHERE caso_id=? AND status='CONFIRMADA' ORDER BY id DESC LIMIT 1").bind(caso.casoId).first().catch(() => null))?.prestador_nome || "");
+    if (dentroJanela) r = await enviarAoCliente(c, { tel, pessoaId: pessoa?.id, casoId: caso.casoId, proativa: true, posVenda: true, texto: `Oi${nome ? ", " + nome : ""}! Passando para saber como ficou ${/^(o|a|os|as) /.test(servico) ? servico : "o serviço de " + servico}${prof ? " e como foi o atendimento de " + prof : ""}. De 0 a 10, que nota você dá? Se algo não estiver bem, é só me contar por aqui. 😊`, chave: "posvenda:" + caso.casoId });
     else if (modelo) {
       r = await c.saida.template(tel, modelo, [nome || "tudo bem", servico], { papel: "cliente" });
       if (r.ok) await registrarMensagem(c, { pessoaId: pessoa?.id, casoId: caso.casoId, wamid: r.id, direcao: "SAIDA", origem: "IA", conteudo: `[Pós-venda] Pergunta se ficou tudo certo com ${servico}.` });
@@ -3291,21 +3302,58 @@ async function tratarPosVenda(c, { tel, pessoa, msgs, recentes, caso, chaveLote 
       return true;
     }
   }
+  // Resposta ao "o que faltou para ser 10?": vira sugestão para a equipe (uma vez), sem engolir um pedido novo.
+  const km = (recentes || []).find(x => x.fatos?.pos_venda_melhoria_aberta && agora - Number(x.fatos.pos_venda_resposta_ms || 0) < 3 * 86400000);
+  if (km) {
+    const bruto = msgs.map(m => m.conteudo).join(" / "), tx = norm(bruto);
+    km.fatos = { ...km.fatos, pos_venda_melhoria_aberta: false };
+    const pedidoNovo = tx.length > 300 || /\b(preciso|precisava|orcamento|quanto (custa|fica|sai)|agendar|marcar|outro servico|voces fazem)\b/.test(tx) || msgs.some(m => m.mediaId);
+    if (!pedidoNovo && tx.length >= 2) {
+      const nada = /^(nada|nao|tudo certo|ta otimo|esta otimo|foi tudo bem|nada nao|nao faltou nada)\b/.test(tx);
+      km.fatos.pos_venda_melhoria = txt(bruto, 400);
+      await c.db.prepare("UPDATE d30_casos SET fatos_json=? WHERE caso_id=?").bind(JSON.stringify(km.fatos), km.casoId).run();
+      for (const m of msgs) await c.db.prepare("UPDATE mensagens SET caso_id=? WHERE whatsapp_message_id=?").bind(km.casoId, m.wamid).run();
+      await evento(c, km.casoId, "POS_VENDA_SUGESTAO", km.fatos.pos_venda_melhoria);
+      if (!nada) await alertarEquipe(c, `💡 SUGESTÃO DE CLIENTE (nota ${km.fatos.pos_venda_nota ?? "—"}): ${primeiroNome(pessoa?.nome || "") || tel} sobre "${km.fatos.servico || km.fatos.problema || "o serviço"}" (caso #${km.casoId}):\n"${km.fatos.pos_venda_melhoria}"`, "sugestao:" + chaveLote, km.casoId);
+      await enviarAoCliente(c, { tel, pessoaId: pessoa.id, casoId: km.casoId, texto: nada ? "Que bom! Obrigado pela confiança. 😊" : "Anotado e já passei para a equipe. Obrigado por ajudar a gente a melhorar! 🙏", chave: chaveLote });
+      return true;
+    }
+    await c.db.prepare("UPDATE d30_casos SET fatos_json=? WHERE caso_id=?").bind(JSON.stringify(km.fatos), km.casoId).run();
+  }
   const k = (recentes || []).find(x => x.fatos?.pos_venda_aberto && agora - Number(x.fatos.pos_venda_ms || 0) < 7 * 86400000);
   if (!k) return false;
   const texto = norm(msgs.map(m => m.conteudo).join(" "));
-  const fechar = async (como) => { k.fatos = { ...k.fatos, pos_venda_aberto: false, pos_venda_resposta: como, pos_venda_resposta_ms: agora }; await c.db.prepare("UPDATE d30_casos SET fatos_json=? WHERE caso_id=?").bind(JSON.stringify(k.fatos), k.casoId).run(); };
+  const fechar = async (como, extra = {}) => { k.fatos = { ...k.fatos, ...extra, pos_venda_aberto: false, pos_venda_resposta: como, pos_venda_resposta_ms: agora }; await c.db.prepare("UPDATE d30_casos SET fatos_json=? WHERE caso_id=?").bind(JSON.stringify(k.fatos), k.casoId).run(); };
+  const nota = notaPosVenda(texto);
+  if (nota != null && nota <= 6 && !(POS_NEGATIVO.test(texto) || SINAL_RETORNO.test(texto))) {
+    // Nota baixa sem dizer o motivo: pede desculpa, pergunta o que houve e avisa a equipe. Sem pedir avaliação.
+    await fechar("INSATISFEITO", { pos_venda_nota: nota });
+    for (const m of msgs) await c.db.prepare("UPDATE mensagens SET caso_id=? WHERE whatsapp_message_id=?").bind(k.casoId, m.wamid).run();
+    const nome = primeiroNome(pessoa?.nome || "");
+    await enviarAoCliente(c, { tel, pessoaId: pessoa.id, casoId: k.casoId, texto: `Poxa${nome ? ", " + nome : ""}, sinto muito que não foi como você esperava. Me conta o que não ficou bom? Quero resolver isso com a equipe.`, chave: chaveLote });
+    await alertarEquipe(c, `⚠️ CLIENTE INSATISFEITO (nota ${nota}): ${nome || tel} sobre "${k.fatos.servico || k.fatos.problema || "o serviço"}" (caso #${k.casoId}). A DENIA perguntou o motivo; acompanhem a conversa.`, "insatisfeito:" + chaveLote, k.casoId);
+    await evento(c, k.casoId, "POS_VENDA_INSATISFEITO", "nota " + nota);
+    return true;
+  }
   if (POS_NEGATIVO.test(texto) || SINAL_RETORNO.test(texto)) {
     await fechar("PROBLEMA");
     await tratarRetorno(c, { tel, pessoa, d: { resposta: "", descricao_anexos: "" }, msgs, anterior: k, forcado: true, chaveLote });
     return true;
   }
-  if (POS_POSITIVO.test(texto) && texto.length < 220) {
-    await fechar("SATISFEITO");
+  if ((POS_POSITIVO.test(texto) || nota != null) && texto.length < 220) {
+    // Bem satisfeito (nota 9–10 ou elogio de verdade) → pedido caloroso de avaliação, sugerindo o que contar.
+    // Satisfeito "morno" (nota 7–8, "sim", "tudo certo") → agradece, pergunta o que faltou para ser 10 e convida para
+    // a avaliação sincera. O link vai para os dois: o Google proíbe pedir avaliação só a quem gostou.
+    const promotor = nota != null ? nota >= 9 : POS_ENTUSIASMO.test(texto);
+    await fechar("SATISFEITO", { pos_venda_nota: nota, pos_venda_nivel: promotor ? "PROMOTOR" : "NEUTRO", pos_venda_melhoria_aberta: !promotor });
     for (const m of msgs) await c.db.prepare("UPDATE mensagens SET caso_id=? WHERE whatsapp_message_id=?").bind(k.casoId, m.wamid).run();
     const link = await linkAvaliacao(c, k);
     const nome = primeiroNome(pessoa?.nome || "");
-    let t = link ? `Que bom${nome ? ", " + nome : ""}! 😊 Se puder, deixa uma avaliação pra gente no Google, ajuda muito outras pessoas a nos encontrarem: ${link}` : `Que bom${nome ? ", " + nome : ""}! 😊 Obrigado pela confiança. Quando precisar, é só chamar.`;
+    const prof = primeiroNome((await c.db.prepare("SELECT prestador_nome FROM d30_consultas WHERE caso_id=? AND status='CONFIRMADA' ORDER BY id DESC LIMIT 1").bind(k.casoId).first().catch(() => null))?.prestador_nome || "");
+    const servicoTxt = String(k.fatos?.servico || k.fatos?.problema || "").toLowerCase();
+    let t;
+    if (promotor) t = link ? `Que alegria${nome ? ", " + nome : ""}! 😊 Fico muito feliz. Você me ajudaria com uma avaliação no Google? Leva 1 minutinho e ajuda outras pessoas a nos encontrarem${servicoTxt || prof ? ". Se puder, conta " + [servicoTxt ? "qual foi o serviço" : "", prof ? "como foi o atendimento de " + prof : ""].filter(Boolean).join(" e ") : ""}: ${link}` : `Que alegria${nome ? ", " + nome : ""}! 😊 Obrigado pela confiança. Quando precisar, é só chamar.`;
+    else t = `Obrigado${nome ? ", " + nome : ""}! 😊 E me diz uma coisa: o que faltou para ser nota 10? Quero levar para a equipe.${link ? `\n\nSe quiser deixar sua opinião sincera no Google, também ajuda muito: ${link}` : ""}`;
     const temFoto = await c.db.prepare("SELECT 1 FROM d30_midias WHERE caso_id=? AND enviado_para='FOTO_SERVICO' LIMIT 1").bind(k.casoId).first().catch(() => null);
     if (temFoto && !k.fatos?.foto_consentimento) {
       t += "\n\nE uma pergunta: podemos mostrar a foto do serviço nas nossas redes? Sem nada pessoal, sem nome e sem endereço. É só responder sim ou não. 🙏";
@@ -3313,7 +3361,7 @@ async function tratarPosVenda(c, { tel, pessoa, msgs, recentes, caso, chaveLote 
       await c.db.prepare("UPDATE d30_casos SET fatos_json=? WHERE caso_id=?").bind(JSON.stringify(k.fatos), k.casoId).run();
     }
     await enviarAoCliente(c, { tel, pessoaId: pessoa.id, casoId: k.casoId, texto: t, chave: chaveLote });
-    await evento(c, k.casoId, "POS_VENDA_SATISFEITO", link ? "Avaliação no Google pedida" : "");
+    await evento(c, k.casoId, "POS_VENDA_SATISFEITO", `${promotor ? "promotor" : "neutro"}${nota != null ? " nota " + nota : ""}${link ? " · avaliação no Google pedida" : ""}`);
     return true;
   }
   return false; // resposta que não dá para entender sozinha: segue para a IA (ela vê o pós-venda no contexto)

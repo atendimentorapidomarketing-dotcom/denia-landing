@@ -1883,6 +1883,33 @@ test("Prova 4 — pós-venda: 3 dias depois pergunta ao cliente; 'ficou ótimo' 
   assert.equal(f.pos_venda_resposta, "SATISFEITO");
 });
 
+test("Prova 4b — pós-venda por nota: 10 pede avaliação calorosa; 8 pergunta o que faltou (e convida para avaliação sincera) e a sugestão vai à equipe; 4 pede desculpa e alerta sem link", async () => {
+  const cenario = async (resposta) => {
+    const a = await criarAmbiente({ inicio: "2026-10-07T11:00:00-03:00", env: { WHATSAPP_USAR_MODELOS: "1", WHATSAPP_TEMPLATE_POS_VENDA: "pos_venda", LINK_AVALIACAO_GOOGLE: "https://g.page/r/central/review" } });
+    const caso = await clienteComServicoConcluido(a);
+    a.DB.db.prepare("UPDATE d30_casos SET atualizado_ms=? WHERE caso_id=?").run(a.agora - 3.2 * 86400000, caso);
+    await a.cron();
+    a.llmCliente = () => { throw new Error("não deveria chamar a IA"); };
+    await a.cliente(CLI, resposta);
+    return { a, caso, f: () => JSON.parse(a.DB.q("SELECT fatos_json FROM d30_casos WHERE caso_id=?", caso)[0].fatos_json) };
+  };
+  let { a, f } = await cenario("10");
+  assert.match(a.ultimoPara(CLI), /alegria[\s\S]*avaliação no Google[\s\S]*g\.page/);
+  assert.equal(f().pos_venda_nota, 10); assert.equal(f().pos_venda_nivel, "PROMOTOR");
+  ({ a, f } = await cenario("8"));
+  assert.match(a.ultimoPara(CLI), /faltou para ser nota 10[\s\S]*opinião sincera[\s\S]*g\.page/);
+  assert.equal(f().pos_venda_nivel, "NEUTRO");
+  await a.cliente(CLI, "o técnico chegou meia hora atrasado");
+  assert.match(a.ultimoPara(CLI), /passei para a equipe/);
+  assert.ok(a.DB.q("SELECT descricao FROM d30_eventos WHERE tipo='AVISO_PAINEL'").some(e => /SUGESTÃO DE CLIENTE \(nota 8\)[\s\S]*atrasado/.test(e.descricao)), "sugestão chega à equipe pelo painel");
+  assert.match(f().pos_venda_melhoria, /atrasado/);
+  ({ a, f } = await cenario("nota 4"));
+  assert.match(a.ultimoPara(CLI), /sinto muito[\s\S]*o que não ficou bom/);
+  assert.doesNotMatch(a.ultimoPara(CLI), /g\.page/);
+  assert.ok(a.telegram.some(t => /CLIENTE INSATISFEITO \(nota 4\)/.test(t)));
+  assert.equal(f().pos_venda_resposta, "INSATISFEITO");
+});
+
 test("Prova 5 — pós-venda com problema vira garantia (sem valor) e avisa a equipe", async () => {
   const a = await criarAmbiente({ inicio: "2026-10-07T11:00:00-03:00", env: { WHATSAPP_USAR_MODELOS: "1", WHATSAPP_TEMPLATE_POS_VENDA: "pos_venda" } });
   const caso = await clienteComServicoConcluido(a);

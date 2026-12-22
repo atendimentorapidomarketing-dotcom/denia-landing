@@ -1,5 +1,16 @@
 # Changelog — DENIA Engine
 
+## 34.61.0 (plataforma 3.126.0)
+
+- Pós-venda por nota, mais esperto que um atendente: a pergunta agora cita o serviço e o profissional e pede uma nota de
+  0 a 10. Nota 9–10 (ou elogio de verdade) → pedido caloroso de avaliação no Google, no perfil certo daquele tipo de
+  serviço, sugerindo contar qual foi o serviço e como foi o atendimento. Nota 7–8 ou só "sim" → agradece, pergunta o que
+  faltou para ser 10 (a resposta vira sugestão no painel) e convida para a avaliação sincera. Nota 0–6 → pede desculpa,
+  pergunta o motivo, NÃO manda link e avisa a equipe na hora (Telegram). Problema descrito continua virando garantia.
+  A nota, o nível (promotor/neutro) e a sugestão ficam guardados no atendimento.
+- Respeita a regra do Google de não pedir avaliação só a quem gostou: quem ficou satisfeito sempre recebe o link;
+  quem teve problema é atendido primeiro.
+
 ## Plataforma 3.125.0 (motor 34.60.0)
 
 - Reunião por vídeo: boca sem pulos e rosto sem tremer. A boca muda no máximo 2 degraus por vez, só quando o som muda de
