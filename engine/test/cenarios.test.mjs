@@ -1348,6 +1348,27 @@ test("Equipe pelo Telegram pede para mexer no Google: a plataforma executa e a D
   assert.match(a.telegramMsgs.at(-1).texto, /⚠️ Não mexi no Google: Este recurso faz parte do plano Pro\./);
 });
 
+test("Equipe pelo Telegram: a DENIA lembra da conversa (pergunta, resposta e complemento) e do caso no fio", async () => {
+  const PLATAFORMA = { fetch: async () => new Response(JSON.stringify({ acoes: [], pergunta: "Qual perfil? Tenho Infomix e Conserta Info." }), { headers: { "content-type": "application/json" } }) };
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: "token-de-servico-123456", PLATAFORMA } });
+  await (await a.http("/api/telegram/conectar", { method: "POST", body: "{}" })).json();
+  a.llmEquipe = () => ({ caso_id: 0, acoes: [{ tipo: "GOOGLE", pedido: "marca fechado no dia 25 de dezembro" }], resposta: "", pergunta: "" });
+  await a.equipe("@DeniaBot marca fechado no Google no dia 25 de dezembro");
+  const perguntaDela = a.telegramMsgs.at(-1);
+  assert.match(perguntaDela.texto, /Qual perfil\?/);
+  // A equipe responde a pergunta só com o nome: a DENIA recebe a conversa e o fio com o pedido original.
+  let entrada = "";
+  a.llmEquipe = e => { entrada = e; return { caso_id: 0, acoes: [], resposta: "Certo.", pergunta: "" }; };
+  await a.equipe("a Conserta Info", { responde: perguntaDela.id });
+  assert.match(entrada, /CONVERSA RECENTE NO GRUPO[\s\S]*Ana: @DeniaBot marca fechado no Google no dia 25 de dezembro[\s\S]*DENIA: [\s\S]*Qual perfil\?/);
+  assert.match(entrada, /FIO DESTA MENSAGEM[\s\S]*marca fechado no Google no dia 25[\s\S]*Qual perfil\?/);
+  // Um complemento depois: ainda lembra das duas mensagens anteriores.
+  await a.equipe("@DeniaBot e no dia 1º também");
+  assert.match(entrada, /dia 25 de dezembro[\s\S]*Qual perfil\?[\s\S]*Ana: a Conserta Info/);
+  assert.match(entrada, /MENSAGEM DE Ana \(equipe\):\n@DeniaBot e no dia 1º também/);
+  assert.doesNotMatch(entrada.split("MENSAGEM DE")[0].split("CONVERSA RECENTE")[1], /e no dia 1º também/, "a mensagem atual não se repete no histórico");
+});
+
 test("Telegram da equipe na mudança para a Hostinger: troca o endereço antigo da Central, nunca o de outro sistema", async () => {
   const a = await criarAmbiente();
   a.tgWebhook = "https://denia.velho.workers.dev/telegram"; // ligado antes, na Cloudflare

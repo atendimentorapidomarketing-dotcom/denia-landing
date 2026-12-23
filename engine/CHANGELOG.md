@@ -1,5 +1,13 @@
 # Changelog — DENIA Engine
 
+## 34.66.0 (plataforma 3.134.0)
+
+- Memória da conversa com a equipe no Telegram: tudo o que a equipe escreve e o que a DENIA responde fica em
+  `d30_tg_conversa` (30 dias). Cada nova mensagem chega à IA com a conversa recente do grupo (últimas 6 h, até 24
+  mensagens) e o fio de respostas (resposta da resposta). Ela junta a resposta da equipe à pergunta que fez, não
+  pergunta de novo o que já foi dito, monta o pedido do Google completo com as informações das mensagens anteriores e
+  recupera o caso quando a equipe responde a uma resposta dela (não só aos avisos).
+
 ## 34.65.0 (plataforma 3.134.0)
 
 - Diagnóstico do Google pelo Telegram (`google_diagnostico`): a equipe pergunta "verifica se a Conserta Info está
