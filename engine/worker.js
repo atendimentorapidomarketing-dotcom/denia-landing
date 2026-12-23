@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.65.0";
+const VERSAO = "34.66.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -547,6 +547,8 @@ const SQL_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS d30_acompanhamentos (caso_id INTEGER PRIMARY KEY, consulta_id INTEGER, quando_ms INTEGER, status TEXT NOT NULL, perguntado_ms INTEGER, atualizado_ms INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS d30_acomp_status ON d30_acompanhamentos(status, quando_ms)`,
   `CREATE TABLE IF NOT EXISTS d30_tg_msgs (message_id INTEGER PRIMARY KEY, caso_id INTEGER, telefone TEXT, texto TEXT, criado_ms INTEGER NOT NULL)`,
+  // Memória da conversa com a equipe no grupo do Telegram (o que a equipe escreveu e o que a DENIA respondeu).
+  `CREATE TABLE IF NOT EXISTS d30_tg_conversa (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER, responde_a INTEGER, autor TEXT, de_denia INTEGER NOT NULL DEFAULT 0, texto TEXT, caso_id INTEGER, criado_ms INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS d30_treinamento (versao INTEGER PRIMARY KEY AUTOINCREMENT, json TEXT NOT NULL, autor TEXT, criado_ms INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS d30_eventos (id INTEGER PRIMARY KEY AUTOINCREMENT, caso_id INTEGER, tipo TEXT NOT NULL, descricao TEXT, dados TEXT, criado_ms INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS d30_eventos_ms ON d30_eventos(criado_ms)`,
@@ -5076,6 +5078,7 @@ async function cron(c) {
     await c.db.prepare("DELETE FROM d30_fila WHERE recebido_ms < ?").bind(agora - 7 * 86400000).run();
     await c.db.prepare("DELETE FROM d30_saidas WHERE criado_ms < ?").bind(agora - 2 * 86400000).run();
     await c.db.prepare("DELETE FROM d30_tg_msgs WHERE criado_ms < ?").bind(agora - 30 * 86400000).run().catch(() => { });
+    await c.db.prepare("DELETE FROM d30_tg_conversa WHERE criado_ms < ?").bind(agora - 30 * 86400000).run().catch(() => { });
     await c.db.prepare("DELETE FROM d30_guardadas WHERE criado_ms < ?").bind(agora - 14 * 86400000).run().catch(() => { });
     // Telefones da equipe e técnicos do D1, para a contingência nunca respondê-los.
     if (c.env.MEMORIA) {
@@ -7290,6 +7293,7 @@ acoes (só o que a equipe pediu claramente; pode ser mais de uma):
 - {"tipo":"INSTRUCAO","titulo":"","conteudo":""}: a equipe está ENSINANDO ou corrigindo a DENIA para as próximas conversas (jeito de falar, regra, o que fazer em tal situação, preço, quem atende) ou respondendo a uma DÚVIDA DA DENIA. titulo: 3 a 8 palavras. conteudo: a orientação pronta, no imperativo, válida para qualquer conversa, sem nomes nem telefones (ex.: "Não use emojis com clientes novos."). Não precisa de caso_id. Não vale na hora: vai para o administrador aprovar.
 caso_id: o caso de que a equipe está falando (o do AVISO, ou o que ela citou pelo número, pelo nome do cliente ou pelo serviço, entre os CASOS ABERTOS). 0 se não for sobre um caso.
 resposta: o que você diz à equipe no Telegram, curto e direto, em português do Brasil (ex.: responder "quem faz estofado?" com os nomes da lista). Não diga que fez algo: o sistema confirma cada ação.
+MEMÓRIA: leia a CONVERSA RECENTE e o FIO. Se você fez uma pergunta e a equipe está respondendo (mesmo sem citar o assunto, ex.: "a Conserta Info", "sim", "às 14h"), junte a resposta ao pedido anterior e continue de onde parou; nunca trate a resposta como um pedido novo e solto, e nunca pergunte de novo o que a equipe já disse. Em GOOGLE, "pedido" deve ser o pedido COMPLETO, juntando tudo o que a equipe disse nas mensagens anteriores sobre ele. O caso_id pode vir da conversa recente.
 pergunta: se não der para saber o caso, o profissional ou o que fazer, pergunte aqui e deixe acoes vazia. NUNCA chute caso ou profissional. Nunca invente telefone. Nunca mande valor ao cliente que a equipe não disse.`;
 // Instruções em que a DENIA fala com pessoas (clientes, profissionais, equipe, visitantes do guia): recebem o núcleo.
 const PERSONAS_COM_NUCLEO = new Set([INSTRUCOES_CLIENTE, INSTRUCOES_PRESTADOR, INSTRUCOES_PROFISSIONAL_SEM_CASO, INSTRUCOES_PROFISSIONAL_AGENDADO, INSTRUCOES_GUIA, INSTRUCOES_EQUIPE]);
@@ -7347,11 +7351,33 @@ async function processarTelegramEquipe(c, upd) {
   }
 }
 // Responde no grupo; se o Telegram recusar a resposta encadeada, manda solta. Guarda a falha para o diagnóstico.
-async function enviarAEquipe(c, texto, responderA) {
+async function enviarAEquipe(c, texto, responderA, casoId = null) {
   let r = await c.saida.telegram(texto, { responderA }).catch(e => ({ ok: false, erro: e?.message }));
   if (r && r.ok === false && responderA) r = await c.saida.telegram(texto).catch(e => ({ ok: false, erro: e?.message }));
+  if (r && r.ok !== false) await guardarNaConversa(c, { message_id: r.id || null, responde_a: responderA || null, autor: "DENIA", de_denia: 1, texto, caso_id: casoId });
   if (r && r.ok === false) await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('tg_falha_resposta',?)").bind(JSON.stringify({ erro: txt(r.erro, 200), em: c.agora() })).run().catch(() => { });
   return r;
+}
+
+async function guardarNaConversa(c, x) {
+  await c.db.prepare("INSERT INTO d30_tg_conversa(message_id,responde_a,autor,de_denia,texto,caso_id,criado_ms) VALUES(?,?,?,?,?,?,?)")
+    .bind(x.message_id ? Number(x.message_id) : null, x.responde_a ? Number(x.responde_a) : null, txt(x.autor, 60), x.de_denia ? 1 : 0, txt(x.texto, 2000), x.caso_id || null, c.agora()).run().catch(() => { });
+}
+// O que foi conversado no grupo nas últimas horas, e o fio de respostas da mensagem atual (resposta da resposta...).
+async function conversaRecenteEquipe(c, m) {
+  const r = await c.db.prepare("SELECT * FROM d30_tg_conversa WHERE criado_ms > ? ORDER BY id DESC LIMIT 24").bind(c.agora() - 6 * 3600000).all().catch(() => null);
+  const linhas = (r?.results || []).filter(x => Number(x.message_id) !== Number(m.message_id)).reverse();
+  const fmt = x => `[${dataHoraSP(x.criado_ms).slice(-5)}] ${x.de_denia ? "DENIA" : x.autor || "Equipe"}: ${txt(x.texto, 600)}`;
+  // Fio: segue as respostas para trás a partir da mensagem que a pessoa respondeu.
+  const fio = [];
+  let alvo = m.reply_to_message?.message_id ? Number(m.reply_to_message.message_id) : 0;
+  for (let i = 0; alvo && i < 8; i++) {
+    const x = await c.db.prepare("SELECT * FROM d30_tg_conversa WHERE message_id=? ORDER BY id DESC LIMIT 1").bind(alvo).first().catch(() => null);
+    if (!x) break;
+    fio.unshift(x); alvo = Number(x.responde_a || 0);
+  }
+  const casoDoFio = [...fio].reverse().find(x => x.caso_id)?.caso_id || 0;
+  return { recente: linhas.map(fmt).join("\n"), fio: fio.map(fmt).join("\n"), casoDoFio };
 }
 
 async function processarTelegramEquipeInterno(c, upd) {
@@ -7364,11 +7390,16 @@ async function processarTelegramEquipeInterno(c, upd) {
   }
   if (!(await reservarChave(c, "tg-upd:" + upd.update_id))) return;
   await carregarTelsExtras(c);
-  const responder = t => enviarAEquipe(c, t, m.message_id);
   const quem = txt([m.from?.first_name, m.from?.last_name].filter(Boolean).join(" "), 60) || "Equipe";
+  let casoAtual = null;
+  const responder = t => enviarAEquipe(c, t, m.message_id, casoAtual);
+  const memoria = await conversaRecenteEquipe(c, m);
+  await guardarNaConversa(c, { message_id: m.message_id, responde_a: m.reply_to_message?.message_id || null, autor: quem, texto: m.text });
   const aviso = m.reply_to_message?.message_id ? await c.db.prepare("SELECT * FROM d30_tg_msgs WHERE message_id=?").bind(Number(m.reply_to_message.message_id)).first().catch(() => null) : null;
   const textoAviso = aviso?.texto || txt(m.reply_to_message?.text, 1500);
   let casoAviso = aviso?.caso_id ? await carregarCasoPorId(c, aviso.caso_id) : null;
+  // Respondeu a uma resposta da DENIA (não a um aviso): o caso vem do fio da conversa.
+  if (!casoAviso && memoria.casoDoFio) casoAviso = await carregarCasoPorId(c, memoria.casoDoFio).catch(() => null);
   if (!casoAviso && aviso?.telefone) {
     const pes = await buscarPessoa(c, aviso.telefone).catch(() => null);
     if (pes) casoAviso = (await carregarCasos(c, pes).catch(() => ({ ativo: null })))?.ativo || null;
@@ -7384,6 +7415,12 @@ async function processarTelegramEquipeInterno(c, upd) {
   let d;
   try {
     d = await openaiJSON(c, INSTRUCOES_EQUIPE, `DATA E HORA: ${dataHoraSP(c.agora())}
+CONVERSA RECENTE NO GRUPO (mais antigas primeiro; use para entender o que a equipe já disse e o que você já perguntou):
+${memoria.recente || "(nada nas últimas horas)"}
+
+FIO DESTA MENSAGEM (ela está respondendo a isto):
+${memoria.fio || "(não é resposta a uma conversa)"}
+
 MENSAGEM DE ${quem} (equipe):
 ${txt(m.text, 2000)}
 
@@ -7424,6 +7461,8 @@ Responda em JSON.`, [], 700);
   }
   const acoes = todas.filter(x => !["INSTRUCAO", "GOOGLE"].includes(String(x?.tipo || "").toUpperCase()));
   const casoId = Number(d?.caso_id || 0) || casoAviso?.casoId || 0;
+  casoAtual = casoId || null;
+  if (casoId) await c.db.prepare("UPDATE d30_tg_conversa SET caso_id=? WHERE message_id=? AND de_denia=0").bind(casoId, Number(m.message_id)).run().catch(() => { });
   const caso = casoId ? await carregarCasoPorId(c, casoId) : null;
   if (!acoes.length) {
     if (txt(d?.pergunta, 500)) linhas.push(txt(d.pergunta, 500));
