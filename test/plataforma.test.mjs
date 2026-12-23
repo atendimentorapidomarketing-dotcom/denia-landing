@@ -1854,6 +1854,24 @@ test("Chatbot — cliente manda várias mensagens seguidas: uma resposta só (me
   assert.match(entradas.at(-1), /MENSAGEM NOVA DO CLIENTE: "obrigado"/);
 });
 
+test("Chatbot: mudar a ordem das lojas de um botão (setas ↑ ↓, também no celular) muda a ordem que o cliente recebe", async () => {
+  const { p, inf } = await duasEmpresasComChatbot();
+  const z = (c, op) => p.req(`/api/orgs/${inf}/zap/${c}`, { quem: "admin", ...(op || {}) });
+  const post = (c, corpo) => z(c, { metodo: "POST", corpo });
+  const lista = (await post("itens", { tipo: "LISTA", titulo: "Troca de tela", texto: "Lojas:", pai_id: 0, extra: { estilo: "CARTOES" } })).dados.id;
+  for (const [nome, w] of [["Alfa", "21911111111"], ["Beta", "21922222222"], ["Gama", "21933333333"]]) await post("catalogo", { nome, whatsapp: w, itens: [lista] });
+  const cat = (await z("itens")).dados.catalogo, id = n => cat.find(c => c.nome === n).id;
+  assert.equal((await post(`itens/${lista}/lojas-ordem`, { ids: [id("Gama"), id("Alfa"), id("Beta")] })).status, 200);
+  assert.deepEqual((await z("itens")).dados.ordem_lojas[lista], [id("Gama"), id("Alfa"), id("Beta")], "a ordem fica salva");
+  assert.equal((await post("itens/999999/lojas-ordem", { ids: [id("Alfa")] })).status, 404, "botão de outra empresa ou inexistente");
+  const CLI = "5521955554444";
+  await webhookZap(p, "111111111111", { from: CLI, type: "text", text: { body: "oi" } });
+  const antes = enviadosPara(p, CLI).length;
+  await clicar(p, "111111111111", CLI, "z:i:" + lista);
+  const urls = enviadosPara(p, CLI).slice(antes).filter(x => x.corpo.interactive?.type === "cta_url").map(x => x.corpo.interactive.action.parameters.url);
+  assert.deepEqual(urls, ["https://wa.me/5521933333333", "https://wa.me/5521911111111", "https://wa.me/5521922222222"], "o cliente recebe na ordem nova");
+});
+
 test("Fluxo de botões (como no Botpress) — submenus, lojas em cartões, imagem, link, carrossel e aviso de NOVO CLIENTE no Telegram", async () => {
   const { p, inf } = await duasEmpresasComChatbot();
   const z = (c, op) => p.req(`/api/orgs/${inf}/zap/${c}`, { quem: "admin", ...(op || {}) });

@@ -1980,3 +1980,7 @@ body.modo-espera .avisos, body.modo-espera #avisos { z-index: 960; }
 .tel-gravacoes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
 .tel-gravacao { padding: 14px; }
 .btn.gravando { background: #c62828; border-color: #c62828; }
+/* Setas de ordem das lojas: sempre visíveis (no celular não há "passar o mouse") e fáceis de tocar. */
+.fx-loja > span:not(.fx-loja-ordem) { flex: 1; }
+.fx-loja .fx-loja-ordem { display: flex; gap: 4px; opacity: 1; flex-shrink: 0; }
+@media (max-width: 720px) { .fx-loja .fx-seta-ordem { width: 36px; height: 36px; font-size: 16px; } }

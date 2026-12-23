@@ -4402,9 +4402,22 @@
       const desenharLojas = () => {
         const q = busca.value.trim().toLowerCase();
         const todas = [...lojasDe(item.id), ...d.catalogo.filter(c => !ligadas.has(c.id) && q && [c.nome, c.local, c.descricao].join(" ").toLowerCase().includes(q))];
+        const ordemAtual = lojasDe(item.id);
+        // Subir/descer a loja no botão (funciona no toque do celular): troca com a vizinha e salva a ordem toda.
+        const moverLoja = async (e, c, passo) => {
+          e.preventDefault(); e.stopPropagation();
+          const ids = ordemAtual.map(x => x.id), i = ids.indexOf(c.id), j = i + passo;
+          if (i < 0 || j < 0 || j >= ids.length) return;
+          [ids[i], ids[j]] = [ids[j], ids[i]];
+          d.ordem_lojas = { ...(d.ordem_lojas || {}), [item.id]: ids }; desenharLojas(); marcar("Salvando…");
+          try { await zap(`itens/${item.id}/lojas-ordem`, { metodo: "POST", corpo: { ids } }); marcar("Salvo ✓"); } catch (er) { marcar(""); aviso(er.message, "erro"); await recarregar(); }
+        };
         lista.replaceChildren(...(todas.length ? todas.map(c => h("label", { class: "fx-loja" + (ligadas.has(c.id) ? " ligada" : "") },
           h("input", { type: "checkbox", checked: ligadas.has(c.id), disabled: !podeEditar, onchange: e => alternar(c, e.target.checked) }),
           h("span", {}, h("strong", { text: [c.local, c.nome].filter(Boolean).join(" - ") }), h("small", { text: c.link || c.whatsapp || c.telefone || "sem link nem WhatsApp" })),
+          podeEditar && ligadas.has(c.id) && ordemAtual.length > 1 ? h("span", { class: "fx-btn-ordem fx-loja-ordem" },
+            h("button", { type: "button", class: "fx-seta-ordem", "aria-label": "Subir a loja", title: "Subir", disabled: ordemAtual[0].id === c.id, onclick: e => moverLoja(e, c, -1) }, "↑"),
+            h("button", { type: "button", class: "fx-seta-ordem", "aria-label": "Descer a loja", title: "Descer", disabled: ordemAtual[ordemAtual.length - 1].id === c.id, onclick: e => moverLoja(e, c, 1) }, "↓")) : null,
           podeEditar ? h("button", { type: "button", class: "fx-seta-ordem fx-editar-loja", "aria-label": "Editar a loja", title: "Editar nome, link e WhatsApp", onclick: e => { e.preventDefault(); e.stopPropagation(); editarLoja(c); } }, "✏️") : null)) :
           [h("p", { class: "fx-vazio", text: d.catalogo.length ? "Nenhuma loja ligada ainda. Busque acima ou cadastre uma nova." : "Nenhuma loja cadastrada. Cadastre aqui embaixo ou importe a planilha em Contatos e lojas." })]));
       };
