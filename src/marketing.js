@@ -1647,6 +1647,38 @@ const horariosEmTexto = periods => {
   return Object.keys(NOME_DIA_GBP).map(d => `${NOME_DIA_GBP[d]} ${por[d] ? por[d].join(" e ") : "fechado"}`).join("; ");
 };
 // Lê o perfil (google_perfil) ou prepara/aplica a mudança (google_perfil_mudar). Sem confirmado=true só mostra o que vai mudar.
+// Data de um horário especial do Google ({year,month,day}) em AAAA-MM-DD.
+const dataGbp = d => d && d.year ? `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}` : "";
+const horaTxt = t => t ? `${String(t.hours || 0).padStart(2, "0")}:${String(t.minutes || 0).padStart(2, "0")}` : "";
+// Como cada perfil está num dia (feriado): fechado, horário especial ou nada marcado (o Google mostra o horário normal).
+function situacaoNoDia(feriados, data) {
+  const p = (feriados || []).find(x => { const ini = dataGbp(x.startDate), fim = dataGbp(x.endDate) || ini; return ini && ini <= data && data <= fim; });
+  if (!p) return { marcado: false, texto: "sem horário especial (o Google mostra o horário normal)" };
+  return p.closed ? { marcado: true, fechado: true, texto: "fechado" } : { marcado: true, fechado: false, texto: `horário especial ${horaTxt(p.openTime)}–${horaTxt(p.closeTime)}` };
+}
+// Confere um dia em todos os perfis do Google da empresa.
+export async function conferirDataGoogle(a, marcasOrg, contexto) {
+  const tipo = "google_conferir_data";
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(String(a?.data || "")) ? a.data : "";
+  if (!data) return { tipo, ok: false, resumo: "Diga o dia (por exemplo 25/12)." };
+  if (!marcasOrg.length) return { tipo, ok: false, resumo: "Não há perfis (marcas) cadastrados na plataforma." };
+  const dataBr = data.split("-").reverse().join("/");
+  const fechados = [], abertos = [], semNada = [], fora = [];
+  for (const m of marcasOrg.slice(0, 30)) {
+    const r = await contexto.mk("GET", `google/perfil?marca=${m.id}`);
+    if (r.status >= 400) { fora.push(`${m.nome} (${r.dados?.erro || "erro ao ler"})`); continue; }
+    if (!r.dados?.conectada) { fora.push(`${m.nome} (Google não conectado)`); continue; }
+    const s = situacaoNoDia(r.dados.perfil?.feriados, data);
+    (s.fechado ? fechados : s.marcado ? abertos : semNada).push(s.marcado && !s.fechado ? `${m.nome} (${s.texto})` : m.nome);
+  }
+  const linhas = [`Dia ${dataBr} nos perfis do Google:`,
+    `🔴 NÃO marcados como fechados (${semNada.length + abertos.length}): ${[...semNada.map(n => n + " — sem horário especial"), ...abertos].join("; ") || "nenhum"}.`,
+    `🟢 Marcados como fechados (${fechados.length}): ${fechados.join(", ") || "nenhum"}.`];
+  if (fora.length) linhas.push(`⚪ Não consegui ler (${fora.length}): ${fora.join("; ")}.`);
+  if (semNada.length + abertos.length) linhas.push(`Se quiser, peça: "marca todos como fechado no dia ${dataBr}".`);
+  return { tipo, ok: fora.length < marcasOrg.slice(0, 30).length, resumo: linhas.join("\n") };
+}
+
 export async function perfilGooglePorVoz(a, marca, contexto) {
   const tipo = a.tipo;
   const falhou = r => r.status >= 400 ? (r.dados?.erro || "Não foi possível fazer agora.") : "";
@@ -1661,6 +1693,7 @@ export async function perfilGooglePorVoz(a, marca, contexto) {
       `Descrição: ${pf.descricao ? pf.descricao.slice(0, 400) : "vazia"}.`,
       `Telefone: ${pf.telefone || "nenhum"}. Site: ${pf.site || "nenhum"}.`,
       `Horário: ${horariosEmTexto(pf.horarios)}.`,
+      `Horários especiais (feriados): ${(pf.feriados || []).map(x => `${dataGbp(x.startDate).split("-").reverse().join("/")} ${x.closed ? "fechado" : `${horaTxt(x.openTime)}–${horaTxt(x.closeTime)}`}`).slice(0, 20).join("; ") || "nenhum marcado"}.`,
       pf.servicos?.length ? `Serviços: ${pf.servicos.map(x => x.nome).slice(0, 25).join(", ")}.` : "Nenhum serviço cadastrado."
     ].join("\n") };
   }
@@ -2071,16 +2104,22 @@ Ações disponíveis (campo "acoes"):
 - {"tipo":"relatorio_google","marca":"nome"} — gera o relatório de especialista da marca.
 - {"tipo":"google_perfil","marca":"nome"} — lê o perfil: categorias, descrição, telefone, site, horários e serviços.
 - {"tipo":"google_perfil_mudar","marca":"nome","categoria_principal":"","adicionar_categorias":[],"remover_categorias":[],"descricao":"texto completo (até 750 letras, sem link nem telefone)","telefone":"","site":"https://...","horarios":[{"dia":"sabado","abre":"08:00","fecha":"12:00"},{"dia":"domingo","fechado":true}],"feriados":[{"data":"AAAA-MM-DD","fechado":true}],"servicos_adicionar":[{"nome":"","descricao":""}],"confirmado":true} — muda o perfil. Inclua SÓ os campos pedidos (nos horários, só os dias que mudam) e SEMPRE "confirmado":true.
+- {"tipo":"google_conferir_data","data":"AAAA-MM-DD"} — confere em TODOS os perfis do Google da empresa o horário especial daquele dia (feriado): quais estão marcados como fechados, quais têm horário especial e quais NÃO têm nada marcado. Use para "verifique quais não estão fechados no dia 25", "confere o horário de feriado".
+- Em google_perfil_mudar você pode usar "marca":"todas" para aplicar a mesma mudança em todos os perfis conectados (ex.: "marca todos como fechado no dia 25/12" → {"tipo":"google_perfil_mudar","marca":"todas","feriados":[{"data":"AAAA-12-25","fechado":true}],"confirmado":true}).
 - {"tipo":"criar_post","marca":"nome","canais":["google"],"tema":"sobre o que é","publicar":true|false} — cria um post para o perfil do Google. publicar=true quando a equipe pede para postar/publicar agora; false quando pede para preparar (vai para aprovação).
 Datas: hoje é ${new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10)} (horário de Brasília). Marcas: ${marcasOrg.map(m => m.nome).join(", ") || "nenhuma cadastrada"}.
 Se o pedido NÃO for sobre o Google, deixe acoes vazia e diga isso em "pergunta".
 Responda SEMPRE em JSON: {"resposta":"uma frase curta sobre o que vai fazer","acoes":[],"pergunta":""}
 DADOS DO PAINEL (agora):
 ${contexto.dados}`), [{ papel: "usuario", texto: pedido }], 1200);
-      const acoes = (Array.isArray(r?.acoes) ? r.acoes : []).filter(a => ACOES_GOOGLE.includes(String(a?.tipo)) || String(a?.tipo) === "criar_post").slice(0, 4);
+      const ehTodas = m => /^(todas|todos|\*|all)$/i.test(String(m || "").trim());
+      const acoes = (Array.isArray(r?.acoes) ? r.acoes : []).filter(a => ACOES_GOOGLE.includes(String(a?.tipo)) || ["criar_post", "google_conferir_data"].includes(String(a?.tipo))).slice(0, 4)
+        // "todas": a mesma mudança em cada perfil (marca) da empresa.
+        .flatMap(a => String(a.tipo) === "google_perfil_mudar" && ehTodas(a.marca) ? marcasOrg.slice(0, 30).map(m => ({ ...a, marca: m.nome })) : [a]);
       const feitas = [];
       for (const a0 of acoes) {
         const tipo = String(a0.tipo);
+        if (tipo === "google_conferir_data") { feitas.push(await conferirDataGoogle(a0, marcasOrg, contexto).catch(e => ({ tipo, ok: false, resumo: e?.message || "Não consegui conferir agora." }))); continue; }
         const a = tipo === "google_perfil_mudar" ? { ...a0, confirmado: true } : tipo === "criar_post" ? { ...a0, canais: ["google"], com_arte: false } : a0;
         try {
           const f = await executarAcao(a, { env, orgId, papel, marcasOrg, contexto, txt });

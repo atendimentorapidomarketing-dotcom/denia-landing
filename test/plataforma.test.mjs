@@ -654,6 +654,24 @@ test("Equipe pelo Telegram mexe no Google: a ponte do motor (com o token da cone
   assert.ok(JSON.stringify(aud).includes("Pedido de Ana pelo Telegram"), "fica na auditoria quem pediu");
 });
 
+test("Google pelo Telegram: confere um dia (feriado) em todos os perfis e diz quais não estão fechados", async () => {
+  const { conferirDataGoogle } = await import("../src/marketing.js");
+  const perfis = {
+    1: { conectada: true, perfil: { feriados: [{ startDate: { year: 2026, month: 12, day: 25 }, closed: true }] } },
+    2: { conectada: true, perfil: { feriados: [{ startDate: { year: 2026, month: 12, day: 25 }, openTime: { hours: 8 }, closeTime: { hours: 12 } }] } },
+    3: { conectada: true, perfil: { feriados: [{ startDate: { year: 2026, month: 12, day: 31 }, closed: true }] } },
+    4: { conectada: false }
+  };
+  const contexto = { mk: async (m, url) => ({ status: 200, dados: perfis[Number(url.match(/marca=(\d+)/)[1])] }) };
+  const r = await conferirDataGoogle({ data: "2026-12-25" }, [{ id: 1, nome: "Alfa" }, { id: 2, nome: "Beta" }, { id: 3, nome: "Gama" }, { id: 4, nome: "Delta" }], contexto);
+  assert.equal(r.ok, true);
+  assert.match(r.resumo, /Dia 25\/12\/2026/);
+  assert.match(r.resumo, /NÃO marcados como fechados \(2\): Gama — sem horário especial; Beta \(horário especial 08:00–12:00\)/);
+  assert.match(r.resumo, /Marcados como fechados \(1\): Alfa\./);
+  assert.match(r.resumo, /Não consegui ler \(1\): Delta \(Google não conectado\)/);
+  assert.match(r.resumo, /marca todos como fechado no dia 25\/12\/2026/);
+});
+
 test("Assistente DENIA — executa comandos de voz: cria post, muda o treinamento e respeita o perfil", async () => {
   const p = await criarPlataforma({ OPENAI_API_KEY: "sk-teste", DENIA_PLATFORM_SERVICE_TOKEN: TOKEN_ENGINE });
   p.env.ENGINE = { fetch: async (req) => p.engine.worker.fetch(req, p.engine.env, { waitUntil() { } }) };

@@ -1,5 +1,15 @@
 # Changelog — DENIA Engine
 
+## 34.63.0 (plataforma 3.132.0)
+
+- Telegram da equipe nunca fica sem resposta: avisa na hora "⏳ Recebi… estou fazendo no Google" antes de pedidos
+  demorados; qualquer erro no meio vira mensagem no grupo; se a IA não entender, diz isso e pede de outro jeito; se o
+  Telegram recusar a resposta encadeada, manda solta (a falha fica em `tg_falha_resposta` para o diagnóstico).
+- Google pela equipe: nova verificação `google_conferir_data` confere um dia (feriado) em todos os perfis do Google da
+  empresa e lista quais NÃO estão marcados como fechados, quais têm horário especial e quais não deu para ler.
+  `google_perfil_mudar` aceita `"marca":"todas"` (ex.: "marca todos como fechado no dia 25/12"). A leitura do perfil
+  passa a mostrar os horários especiais.
+
 ## 34.62.0 (plataforma 3.131.0)
 
 - Equipe pelo Telegram mexe no Google: quando alguém da equipe pede no grupo da Central algo no Google Meu Negócio
