@@ -677,6 +677,27 @@ test("Google pelo Telegram: confere um dia (feriado) nos perfis conectados e diz
   assert.ok(!pedidos.includes("google/horario-especial?marca=4"), "não tenta ler marca sem conexão");
 });
 
+test("Google pelo Telegram: diagnóstico aponta marca repetida, perfil ligado a duas marcas e conexão com problema", async () => {
+  const { diagnosticoGoogle } = await import("../src/marketing.js");
+  const contexto = { mk: async (m, url) => {
+    if (url === "google/estado") return { status: 200, dados: { contas: [
+      { marca_id: 5, local_nome: "locations/9", local_titulo: "Conserta Info", conexao_erro: "A conta do Google usada não administra mais este perfil. Clique em Reconectar." },
+      { marca_id: 7, local_nome: "locations/9", local_titulo: "Conserta Info" },
+      { marca_id: 1, local_nome: "locations/1", local_titulo: "Alfa", total_google: 40, media_google: 4.8 }] } };
+    const id = Number(url.match(/marca=(\d+)/)[1]);
+    return id === 5 ? { status: 403, dados: { erro: "sem permissão" } } : { status: 200, dados: { conectada: true, feriados: [] } };
+  } };
+  const marcas = [{ id: 1, nome: "Alfa" }, { id: 5, nome: "Conserta Info" }, { id: 6, nome: "Conserta  info" }, { id: 7, nome: "Conserta Info Centro" }];
+  const r = await diagnosticoGoogle({ marca: "conserta info" }, marcas, contexto);
+  assert.match(r.resumo, /Marcas repetidas: "Conserta Info" \(nº 5, conectada\) e "Conserta  info" \(nº 6, sem Google\)/);
+  assert.match(r.resumo, /Mesmo perfil do Google ligado a mais de uma marca: Conserta Info → Conserta Info e Conserta Info Centro/);
+  assert.match(r.resumo, /🔴 Conserta Info \(perfil "Conserta Info"\): A conta do Google usada não administra mais este perfil/);
+  assert.match(r.resumo, /🟢 Conserta Info Centro/);
+  assert.doesNotMatch(r.resumo, /Alfa/, "filtra pela marca pedida");
+  const todos = await diagnosticoGoogle({}, marcas, contexto);
+  assert.match(todos.resumo, /🟢 Alfa \(perfil "Alfa"\): conectada e funcionando · 40 avaliações, nota 4\.8/);
+});
+
 test("Assistente DENIA — executa comandos de voz: cria post, muda o treinamento e respeita o perfil", async () => {
   const p = await criarPlataforma({ OPENAI_API_KEY: "sk-teste", DENIA_PLATFORM_SERVICE_TOKEN: TOKEN_ENGINE });
   p.env.ENGINE = { fetch: async (req) => p.engine.worker.fetch(req, p.engine.env, { waitUntil() { } }) };

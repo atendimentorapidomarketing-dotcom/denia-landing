@@ -1702,6 +1702,41 @@ export async function conferirDataGoogle(a, marcasOrg, contexto) {
   return { tipo, ok: true, resumo: linhas.join("\n") };
 }
 
+// Diagnóstico dos perfis do Google na plataforma (só desta empresa): repetidos, conexões e leitura agora.
+export async function diagnosticoGoogle(a, marcasOrg, contexto) {
+  const tipo = "google_diagnostico";
+  const norm = t => semAcento(String(t || "")).replace(/[^a-z0-9]/g, "");
+  const est = await contexto.mk("GET", "google/estado");
+  if (est.status >= 400) return { tipo, ok: false, resumo: est.dados?.erro || "Não consegui ler as conexões do Google." };
+  const contas = est.dados?.contas || [];
+  const contaDe = id => contas.find(c => Number(c.marca_id) === Number(id));
+  const filtro = norm(a?.marca);
+  const alvo = filtro ? marcasOrg.filter(m => norm(m.nome).includes(filtro) || filtro.includes(norm(m.nome)) || norm(contaDe(m.id)?.local_titulo).includes(filtro)) : marcasOrg;
+  if (!alvo.length) return { tipo, ok: true, resumo: `Não achei nenhuma marca "${a.marca}" nesta empresa da plataforma. Marcas: ${marcasOrg.map(m => m.nome).join(", ") || "nenhuma"}. Se ela existe, pode estar cadastrada em outra empresa da plataforma.` };
+  const linhas = [`Diagnóstico do Google${filtro ? ` (${a.marca})` : ""} — ${alvo.length} marca(s):`];
+  // Repetidas pelo nome.
+  const grupos = new Map();
+  for (const m of alvo) { const n = norm(m.nome); grupos.set(n, [...(grupos.get(n) || []), m]); }
+  const repetidas = [...grupos.values()].filter(g => g.length > 1);
+  linhas.push(repetidas.length ? `🟠 Marcas repetidas: ${repetidas.map(g => g.map(m => `"${m.nome}" (nº ${m.id}${contaDe(m.id) ? ", conectada" : ", sem Google"})`).join(" e ")).join("; ")}. Desative a cópia sem Google em Marcas.` : "🟢 Nenhuma marca repetida.");
+  // Mesmo perfil do Google ligado a duas marcas.
+  const porLocal = new Map();
+  for (const c of contas) if (c.local_nome) porLocal.set(c.local_nome, [...(porLocal.get(c.local_nome) || []), c]);
+  const dup = [...porLocal.values()].filter(g => g.length > 1 && g.some(c => alvo.some(m => Number(m.id) === Number(c.marca_id))));
+  if (dup.length) linhas.push(`🟠 Mesmo perfil do Google ligado a mais de uma marca: ${dup.map(g => `${g[0].local_titulo || g[0].local_nome} → ${g.map(c => marcasOrg.find(m => Number(m.id) === Number(c.marca_id))?.nome || "marca " + c.marca_id).join(" e ")}`).join("; ")}.`);
+  for (const m of alvo.slice(0, 30)) {
+    const c = contaDe(m.id);
+    if (!c) { linhas.push(`⚪ ${m.nome}: sem Google conectado nesta empresa.`); continue; }
+    const r = await contexto.mk("GET", `google/horario-especial?marca=${m.id}`);
+    const leu = r.status < 400 && r.dados?.conectada;
+    const perfil = c.local_titulo ? ` (perfil "${c.local_titulo}")` : "";
+    if (c.conexao_erro) linhas.push(`🔴 ${m.nome}${perfil}: ${c.conexao_erro}${leu ? " (mas a leitura agora funcionou)" : ""}`);
+    else if (!leu) linhas.push(`🔴 ${m.nome}${perfil}: conectada, mas o Google recusou a leitura agora — ${r.dados?.erro || "erro sem detalhe"}.`);
+    else linhas.push(`🟢 ${m.nome}${perfil}: conectada e funcionando${c.total_google ? ` · ${c.total_google} avaliações, nota ${Number(c.media_google || 0).toFixed(1)}` : ""}.`);
+  }
+  return { tipo, ok: true, resumo: linhas.join("\n") };
+}
+
 export async function perfilGooglePorVoz(a, marca, contexto) {
   const tipo = a.tipo;
   const falhou = r => r.status >= 400 ? (r.dados?.erro || "Não foi possível fazer agora.") : "";
@@ -2128,6 +2163,7 @@ Ações disponíveis (campo "acoes"):
 - {"tipo":"google_perfil","marca":"nome"} — lê o perfil: categorias, descrição, telefone, site, horários e serviços.
 - {"tipo":"google_perfil_mudar","marca":"nome","categoria_principal":"","adicionar_categorias":[],"remover_categorias":[],"descricao":"texto completo (até 750 letras, sem link nem telefone)","telefone":"","site":"https://...","horarios":[{"dia":"sabado","abre":"08:00","fecha":"12:00"},{"dia":"domingo","fechado":true}],"feriados":[{"data":"AAAA-MM-DD","fechado":true}],"servicos_adicionar":[{"nome":"","descricao":""}],"confirmado":true} — muda o perfil. Inclua SÓ os campos pedidos (nos horários, só os dias que mudam) e SEMPRE "confirmado":true.
 - {"tipo":"google_conferir_data","data":"AAAA-MM-DD"} — confere em TODOS os perfis do Google da empresa o horário especial daquele dia (feriado): quais estão marcados como fechados, quais têm horário especial e quais NÃO têm nada marcado. Use para "verifique quais não estão fechados no dia 25", "confere o horário de feriado".
+- {"tipo":"google_diagnostico","marca":"nome ou vazio para todos"} — confere os perfis do Google na plataforma: marcas repetidas, qual está conectada a qual perfil do Google, perfis do Google ligados a duas marcas, conexões com problema (acesso cortado, precisa reconectar) e se a DENIA consegue ler o perfil agora. Use para "verifica se está duplicado", "tem algum problema no Google da X?".
 - Em google_perfil_mudar você pode usar "marca":"todas" para aplicar a mesma mudança em todos os perfis conectados (ex.: "marca todos como fechado no dia 25/12" → {"tipo":"google_perfil_mudar","marca":"todas","feriados":[{"data":"AAAA-12-25","fechado":true}],"confirmado":true}).
 - {"tipo":"criar_post","marca":"nome","canais":["google"],"tema":"sobre o que é","publicar":true|false} — cria um post para o perfil do Google. publicar=true quando a equipe pede para postar/publicar agora; false quando pede para preparar (vai para aprovação).
 Datas: hoje é ${new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10)} (horário de Brasília). Marcas: ${marcasOrg.map(m => m.nome).join(", ") || "nenhuma cadastrada"}.
@@ -2136,7 +2172,7 @@ Responda SEMPRE em JSON: {"resposta":"uma frase curta sobre o que vai fazer","ac
 DADOS DO PAINEL (agora):
 ${contexto.dados}`), [{ papel: "usuario", texto: pedido }], 1200);
       const ehTodas = m => /^(todas|todos|\*|all)$/i.test(String(m || "").trim());
-      const brutas = (Array.isArray(r?.acoes) ? r.acoes : []).filter(a => ACOES_GOOGLE.includes(String(a?.tipo)) || ["criar_post", "google_conferir_data"].includes(String(a?.tipo))).slice(0, 4);
+      const brutas = (Array.isArray(r?.acoes) ? r.acoes : []).filter(a => ACOES_GOOGLE.includes(String(a?.tipo)) || ["criar_post", "google_conferir_data", "google_diagnostico"].includes(String(a?.tipo))).slice(0, 4);
       // "todas": a mesma mudança em cada perfil com Google conectado (marcas repetidas ou sem conexão ficam de fora).
       let conectadas = marcasOrg;
       if (brutas.some(a => ehTodas(a.marca))) {
@@ -2148,6 +2184,7 @@ ${contexto.dados}`), [{ papel: "usuario", texto: pedido }], 1200);
       const feitas = [];
       for (const a0 of acoes) {
         const tipo = String(a0.tipo);
+        if (tipo === "google_diagnostico") { feitas.push(await diagnosticoGoogle(a0, marcasOrg, contexto).catch(e => ({ tipo, ok: false, resumo: e?.message || "Não consegui conferir agora." }))); continue; }
         if (tipo === "google_conferir_data") { feitas.push(await conferirDataGoogle(a0, marcasOrg, contexto).catch(e => ({ tipo, ok: false, resumo: e?.message || "Não consegui conferir agora." }))); continue; }
         const a = tipo === "google_perfil_mudar" ? { ...a0, confirmado: true } : tipo === "criar_post" ? { ...a0, canais: ["google"], com_arte: false } : a0;
         try {
