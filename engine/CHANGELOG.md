@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.130.0 (motor 34.61.0)
+
+- Chatbot (Menu): cada loja ligada a um botão ganhou as setas ↑ ↓ para mudar a ordem, sempre visíveis e grandes o
+  bastante para o toque no celular. A ordem é salva na hora (rota nova `itens/:id/lojas-ordem`, com auditoria) e é a
+  mesma em que o cliente recebe as lojas no WhatsApp. Antes só dava para ligar/desligar lojas; a ordem só mudava
+  importando o fluxo.
+
 ## Plataforma 3.129.0 (motor 34.61.0)
 
 - Tela "Telefone": o atendimento por telefone é só com as gravações na voz da própria pessoa (sem a DENIA conversar).

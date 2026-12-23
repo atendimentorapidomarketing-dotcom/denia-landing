@@ -1479,6 +1479,19 @@ export async function rotasZap(request, env, k, orgId, papel, resto) {
     catch (e) { return json({ erro: e.message || "Não consegui ler o arquivo do Botpress." }, 400); }
   }
   // Reordenar os botões de um bloco (a ordem em que o cliente vê).
+  // Ordem das lojas dentro de um botão (a mesma em que o cliente recebe): ids na ordem nova.
+  const mOrdLoja = r.match(/^itens\/(\d+)\/lojas-ordem$/);
+  if (mOrdLoja && metodo === "POST") {
+    const negado = precisa("AGENTE"); if (negado) return negado;
+    const { corpo, erro } = await ler(); if (erro) return erro;
+    const itemId = Number(mOrdLoja[1]);
+    const item = await env.DB.prepare("SELECT id, titulo FROM plt_zap_itens WHERE id=? AND org_id=?").bind(itemId, orgId).first();
+    if (!item) return json({ erro: "Botão não encontrado." }, 404);
+    const ids = [...new Set((Array.isArray(corpo.ids) ? corpo.ids : []).map(Number).filter(Boolean))].slice(0, 500);
+    if (ids.length) await env.DB.batch(ids.map((cid, n) => env.DB.prepare("UPDATE plt_zap_cat_itens SET ordem=? WHERE item_id=? AND catalogo_id=? AND catalogo_id IN (SELECT id FROM plt_zap_catalogo WHERE org_id=?)").bind(n + 1, itemId, cid, orgId)));
+    await auditar(env, request, sessao, orgId, "CHATBOT", `Ordem das lojas do botão "${item.titulo}"`);
+    return json({ ok: true });
+  }
   if (r === "itens/ordem" && metodo === "POST") {
     const negado = precisa("AGENTE"); if (negado) return negado;
     const { corpo, erro } = await ler(); if (erro) return erro;
