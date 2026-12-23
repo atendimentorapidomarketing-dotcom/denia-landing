@@ -626,6 +626,34 @@ test("Assistente DENIA — conversa com os dados do painel e fala em voz", async
   assert.match(voz.r.headers.get("permissions-policy"), /microphone=\(self\)/);
 });
 
+test("Equipe pelo Telegram mexe no Google: a ponte do motor (com o token da conexão) executa só ações do Google e diz o que fez", async () => {
+  const p = await criarPlataforma({ OPENAI_API_KEY: "sk-teste", DENIA_PLATFORM_SERVICE_TOKEN: TOKEN_ENGINE });
+  p.env.ENGINE = { fetch: async (req) => p.engine.worker.fetch(req, p.engine.env, { waitUntil() { } }) };
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  await p.req("/api/orgs/1/mk/marcas", { metodo: "POST", quem: "admin", corpo: { nome: "Clínica Sol", instagram: "@clinicasol" } });
+  let instrucoes = "";
+  p.openai = (url, corpo) => {
+    if (/pediu pelo grupo do Telegram/.test(corpo.instructions || "")) {
+      instrucoes = corpo.instructions;
+      return { output: [{ content: [{ type: "output_text", text: JSON.stringify({ resposta: "Vou postar.", acoes: [
+        { tipo: "criar_post", marca: "clinica sol", canais: ["instagram"], tema: "horário de Natal", publicar: false },
+        { tipo: "treinar", campo: "regras", modo: "substituir", texto: "apaga tudo" }
+      ], pergunta: "" }) }] }] };
+    }
+    return { output: [{ content: [{ type: "output_text", text: JSON.stringify({ titulo: "Horário de Natal", legenda: "Funcionamos até 18h.", hashtags: "#natal", chamada: "Venha", ideia_imagem: "Árvore" }) }] }] };
+  };
+  const negado = await p.req("/api/google/telegram-comando", { metodo: "POST", cabecalhos: { authorization: "Bearer token-errado-1234567890" }, corpo: { pedido: "posta no Google", quem: "Ana" } });
+  assert.equal(negado.status, 401, "sem o token da conexão, nada");
+  const r = await p.req("/api/google/telegram-comando", { metodo: "POST", cabecalhos: { authorization: "Bearer " + TOKEN_ENGINE }, corpo: { pedido: "posta no Google da Clínica Sol o horário de Natal", quem: "Ana" } });
+  assert.equal(r.status, 200, JSON.stringify(r.dados));
+  assert.match(instrucoes, /JÁ É a confirmação/); assert.match(instrucoes, /Clínica Sol/);
+  assert.deepEqual(r.dados.acoes.map(a => [a.tipo, a.ok]), [["criar_post", true]], "só ações do Google: o 'treinar' é descartado");
+  const posts = (await p.req("/api/orgs/1/mk/posts?status=AGUARDANDO", { quem: "admin" })).dados.posts;
+  assert.equal(posts.length, 1); assert.match(JSON.stringify(posts[0].canais), /google/); assert.doesNotMatch(JSON.stringify(posts[0].canais), /instagram/, "o post vai só para o Google");
+  const aud = (await p.req("/api/orgs/1/auditoria", { quem: "admin" })).dados;
+  assert.ok(JSON.stringify(aud).includes("Pedido de Ana pelo Telegram"), "fica na auditoria quem pediu");
+});
+
 test("Assistente DENIA — executa comandos de voz: cria post, muda o treinamento e respeita o perfil", async () => {
   const p = await criarPlataforma({ OPENAI_API_KEY: "sk-teste", DENIA_PLATFORM_SERVICE_TOKEN: TOKEN_ENGINE });
   p.env.ENGINE = { fetch: async (req) => p.engine.worker.fetch(req, p.engine.env, { waitUntil() { } }) };

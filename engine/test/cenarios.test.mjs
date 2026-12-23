@@ -1308,6 +1308,35 @@ test("Equipe pelo Telegram: responde o aviso 'a equipe decide' e a DENIA consult
   assert.match(a.telegramMsgs.at(-1).texto, /De qual atendimento você está falando/);
 });
 
+test("Equipe pelo Telegram pede para mexer no Google: a plataforma executa e a DENIA diz no grupo o que fez e o que não deu", async () => {
+  const pedidos = [];
+  let resposta = { resposta: "Vou mudar.", acoes: [{ tipo: "google_perfil_mudar", ok: true, resumo: "Horário de sábado no Google: 08:00 às 12:00." }] }, status = 200;
+  const PLATAFORMA = { fetch: async req => { pedidos.push({ url: req.url, auth: req.headers.get("authorization"), corpo: await req.json() }); return new Response(JSON.stringify(resposta), { status, headers: { "content-type": "application/json" } }); } };
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: "token-de-servico-123456", PLATAFORMA } });
+  await (await a.http("/api/telegram/conectar", { method: "POST", body: "{}" })).json();
+  a.llmEquipe = () => ({ caso_id: 0, acoes: [{ tipo: "GOOGLE", pedido: "muda o horário de sábado no Google para 8h às 12h" }], resposta: "", pergunta: "" });
+  await a.equipe("@DeniaBot muda o horário de sábado no Google pra 8h às 12h");
+  assert.equal(pedidos.length, 1, "repassa à plataforma");
+  assert.match(pedidos[0].url, /\/api\/google\/telegram-comando$/);
+  assert.equal(pedidos[0].auth, "Bearer token-de-servico-123456");
+  assert.match(pedidos[0].corpo.pedido, /sábado/); assert.ok(pedidos[0].corpo.quem);
+  assert.match(a.telegramMsgs.at(-1).texto, /✅ Google: Horário de sábado no Google: 08:00 às 12:00\./);
+  // Uma ação deu certo e outra não: diz as duas.
+  resposta = { acoes: [{ tipo: "atualizar_google", ok: true, resumo: "Avaliações atualizadas." }, { tipo: "responder_avaliacoes", ok: false, resumo: "A marca não está conectada ao Google." }] };
+  a.llmEquipe = () => ({ caso_id: 0, acoes: [{ tipo: "GOOGLE", pedido: "atualiza e responde as avaliações" }], resposta: "", pergunta: "" });
+  await a.equipe("@DeniaBot atualiza e responde as avaliações do Google");
+  assert.match(a.telegramMsgs.at(-1).texto, /✅ Google: Avaliações atualizadas\.[\s\S]*⚠️ Google, não consegui: A marca não está conectada ao Google\./);
+  // Faltou informação: não faz e diz por quê.
+  resposta = { acoes: [], pergunta: "Qual marca? Tenho Infomix e Central." };
+  a.llmEquipe = () => ({ caso_id: 0, acoes: [{ tipo: "GOOGLE", pedido: "posta no Google" }], resposta: "", pergunta: "" });
+  await a.equipe("@DeniaBot posta no Google");
+  assert.match(a.telegramMsgs.at(-1).texto, /⚠️ Não mexi no Google: Qual marca\?/);
+  // A plataforma recusou (ex.: plano sem marketing): avisa que não fez.
+  resposta = { erro: "Este recurso faz parte do plano Pro." }; status = 402;
+  await a.equipe("@DeniaBot posta no Google da Infomix sobre o Natal");
+  assert.match(a.telegramMsgs.at(-1).texto, /⚠️ Não mexi no Google: Este recurso faz parte do plano Pro\./);
+});
+
 test("Telegram da equipe na mudança para a Hostinger: troca o endereço antigo da Central, nunca o de outro sistema", async () => {
   const a = await criarAmbiente();
   a.tgWebhook = "https://denia.velho.workers.dev/telegram"; // ligado antes, na Cloudflare

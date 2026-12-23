@@ -2052,6 +2052,44 @@ ${contexto.dados}`), msgs, 1600);
       const resposta = txt(r?.resposta, 3000) || (feitas.length ? "Pronto." : "Desculpe, não consegui responder agora. Pode repetir?");
       return json({ resposta, acoes: feitas });
     }
+    // Pedido da EQUIPE pelo Telegram da Central para mexer no Google (o motor da IA repassa, autenticado pelo token
+    // da conexão). Só ações do Google Meu Negócio. O pedido da equipe já é a confirmação: executa e devolve, ação por
+    // ação, o que foi feito e o que não deu, para a DENIA responder no grupo.
+    if (resto === "assistente/telegram-google" && request.method === "POST") {
+      const l = await lerCorpo(request, 8000);
+      if (l.erro) return l.erro;
+      const pedido = txt(l.corpo.pedido, 2000), quem = txt(l.corpo.quem, 60) || "Equipe";
+      if (!pedido) return json({ erro: "Pedido vazio." }, 400);
+      await garantir(env);
+      const marcasOrg = (await env.DB.prepare("SELECT id, nome FROM plt_mk_marcas WHERE org_id=? AND ativa=1 ORDER BY nome").bind(orgId).all())?.results || [];
+      const r = await iaJSONConversa(env, comNucleo(`Você é a DENIA. ${quem}, da EQUIPE da empresa "${contexto.empresa}", pediu pelo grupo do Telegram uma coisa no GOOGLE MEU NEGÓCIO (perfil da empresa no Google). Transforme o pedido em ações e responda em português do Brasil.
+O pedido da equipe JÁ É a confirmação: não pergunte "posso?". Mas só inclua ação quando o pedido for claro; se faltar algo essencial (qual marca, havendo mais de uma; qual horário; qual texto), deixe acoes vazia e pergunte em "pergunta".
+Ações disponíveis (campo "acoes"):
+- {"tipo":"google_resumo","marca":"nome"} — lê nota, avaliações sem resposta, desempenho de 30 dias e buscas (para perguntas sobre o Google).
+- {"tipo":"atualizar_google","marca":"nome"} — busca agora as avaliações e o desempenho.
+- {"tipo":"responder_avaliacoes","marca":"nome","publicar":true|false} — escreve uma resposta para cada avaliação sem resposta. publicar=true quando a equipe pede para responder/publicar; false quando pede só para preparar/sugerir. As graves ou que podem violar as regras do Google nunca são publicadas sozinhas.
+- {"tipo":"relatorio_google","marca":"nome"} — gera o relatório de especialista da marca.
+- {"tipo":"google_perfil","marca":"nome"} — lê o perfil: categorias, descrição, telefone, site, horários e serviços.
+- {"tipo":"google_perfil_mudar","marca":"nome","categoria_principal":"","adicionar_categorias":[],"remover_categorias":[],"descricao":"texto completo (até 750 letras, sem link nem telefone)","telefone":"","site":"https://...","horarios":[{"dia":"sabado","abre":"08:00","fecha":"12:00"},{"dia":"domingo","fechado":true}],"feriados":[{"data":"AAAA-MM-DD","fechado":true}],"servicos_adicionar":[{"nome":"","descricao":""}],"confirmado":true} — muda o perfil. Inclua SÓ os campos pedidos (nos horários, só os dias que mudam) e SEMPRE "confirmado":true.
+- {"tipo":"criar_post","marca":"nome","canais":["google"],"tema":"sobre o que é","publicar":true|false} — cria um post para o perfil do Google. publicar=true quando a equipe pede para postar/publicar agora; false quando pede para preparar (vai para aprovação).
+Datas: hoje é ${new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10)} (horário de Brasília). Marcas: ${marcasOrg.map(m => m.nome).join(", ") || "nenhuma cadastrada"}.
+Se o pedido NÃO for sobre o Google, deixe acoes vazia e diga isso em "pergunta".
+Responda SEMPRE em JSON: {"resposta":"uma frase curta sobre o que vai fazer","acoes":[],"pergunta":""}
+DADOS DO PAINEL (agora):
+${contexto.dados}`), [{ papel: "usuario", texto: pedido }], 1200);
+      const acoes = (Array.isArray(r?.acoes) ? r.acoes : []).filter(a => ACOES_GOOGLE.includes(String(a?.tipo)) || String(a?.tipo) === "criar_post").slice(0, 4);
+      const feitas = [];
+      for (const a0 of acoes) {
+        const tipo = String(a0.tipo);
+        const a = tipo === "google_perfil_mudar" ? { ...a0, confirmado: true } : tipo === "criar_post" ? { ...a0, canais: ["google"], com_arte: false } : a0;
+        try {
+          const f = await executarAcao(a, { env, orgId, papel, marcasOrg, contexto, txt });
+          feitas.push(f);
+          if (tipo === "criar_post" && a0.publicar === true && f?.ok && f.posts?.[0]) feitas.push(await executarAcao({ tipo: "publicar_post", post_id: f.posts[0] }, { env, orgId, papel, marcasOrg, contexto, txt }));
+        } catch (e) { feitas.push({ tipo, ok: false, resumo: e?.message || "Não foi possível fazer agora." }); }
+      }
+      return json({ resposta: txt(r?.resposta, 600), pergunta: acoes.length ? "" : txt(r?.pergunta, 600), acoes: feitas.map(f => ({ tipo: f?.tipo || "acao", ok: Boolean(f?.ok), resumo: txt(f?.resumo, 900) })) });
+    }
     // Conversa de voz ao vivo (como o modo de voz do ChatGPT): o navegador fala direto com a voz em tempo real
     // da OpenAI usando uma chave temporária de 1 minuto; a chave de verdade nunca sai do servidor.
     if (resto === "assistente/ao-vivo" && request.method === "POST") {

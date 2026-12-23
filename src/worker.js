@@ -47,7 +47,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.130.0";
+const VERSAO = "3.131.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -841,6 +841,33 @@ async function agendaPelaIA(request, env) {
   }
   return json({ tratado: false }, autorizado ? 200 : 401);
 }
+// A equipe pede pelo Telegram da Central que a DENIA mexa no Google: o motor da IA repassa aqui, autenticado pelo token
+// da conexão daquela empresa. Age como o dono da empresa (mesmas rotas e permissões do painel) e registra na auditoria
+// quem pediu pelo Telegram. Devolve o que foi feito e o que não deu, ação por ação.
+async function googlePeloTelegram(request, env) {
+  await garantirSchema(env);
+  const token = String(request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  const { corpo } = await lerCorpo(request, 6000);
+  const pedido = txt(corpo?.pedido, 2000), quem = txt(corpo?.quem, 60) || "Equipe";
+  if (token.length < 16 || !pedido) return json({ erro: "Pedido inválido." }, 400);
+  const orgs = (await env.DB.prepare("SELECT id FROM plt_organizacoes WHERE status='ATIVA' ORDER BY id LIMIT 50").all()).results || [];
+  for (const o of orgs) {
+    const con = await conexaoDa(env, o.id);
+    if (!con || !iguaisSeguro(con.token || "", token)) continue;
+    const dono = await env.DB.prepare("SELECT u.id, u.email, u.nome FROM plt_membros m JOIN plt_usuarios u ON u.id=m.usuario_id WHERE m.org_id=? AND m.papel IN ('OWNER','ADMIN') AND u.ativo=1 ORDER BY CASE m.papel WHEN 'OWNER' THEN 0 ELSE 1 END, m.usuario_id LIMIT 1").bind(o.id).first();
+    // Sem dono nem administrador na empresa (ex.: a Central, cuidada pela administradora geral): age como ela.
+    const geral = dono ? null : await env.DB.prepare("SELECT id, email, nome FROM plt_usuarios WHERE super_admin=1 AND ativo=1 ORDER BY id LIMIT 1").first();
+    const quemAge = dono || geral;
+    if (!quemAge) return json({ erro: "A empresa não tem um responsável (dono ou administrador) ativo na plataforma." }, 409);
+    const sessao = { usuario: { id: quemAge.id, email: quemAge.email, nome: quemAge.nome, super_admin: !dono } };
+    const req = new Request(new URL(`/api/orgs/${o.id}/assistente/telegram-google`, request.url), { method: "POST", headers: { "content-type": "application/json", "x-denia": "1", origin: new URL(request.url).origin }, body: JSON.stringify({ pedido, quem }) });
+    const r = await apiOrg(req, env, sessao, o.id, "assistente/telegram-google");
+    const d = await r.json().catch(() => ({}));
+    await auditar(env, request, sessao, o.id, "GOOGLE", `Pedido de ${quem} pelo Telegram: ${txt(pedido, 160)} → ${(d.acoes || []).map(a => (a.ok ? "feito: " : "falhou: ") + txt(a.resumo, 80)).join(" | ") || txt(d.erro || d.pergunta, 120) || "nada feito"}`);
+    return json(r.status >= 400 ? { erro: d.erro || "Não foi possível fazer agora.", codigo: d.codigo } : d, r.status >= 400 ? r.status : 200);
+  }
+  return json({ erro: "Não autorizado." }, 401);
+}
 // Envio da agenda pelo WhatsApp da empresa: o chatbot da plataforma, ou — quando o número é atendido pela IA
 // (ex.: a oficina da Central) — pelo próprio motor da IA.
 function kitAgendaZap(env, kz) {
@@ -1396,7 +1423,7 @@ async function apiOrg(request, env, sessao, orgId, resto, ctx) {
           : await proxyEngine(req, env, sessao, orgId, papel, rota);
       return { status: r.status, dados: await r.json().catch(() => ({})) };
     };
-    const ctx = ["assistente/conversa", "assistente/ao-vivo", "assistente/contexto"].includes(resto) ? await contextoAssistente(env, orgId) : { empresa: "", dados: "" };
+    const ctx = ["assistente/conversa", "assistente/ao-vivo", "assistente/contexto", "assistente/telegram-google"].includes(resto) ? await contextoAssistente(env, orgId) : { empresa: "", dados: "" };
     return apiAssistente(request, comRecurso(await comIA(env, orgId), "assistente"), kit, orgId, papel, resto, { ...ctx, mk: interno("mk"), engine: interno("engine"), tp: interno("tp"), adm: interno("adm") });
   }
 
@@ -1599,6 +1626,7 @@ async function api(request, env, caminho, ctx) {
   if (caminho === "/api/microsoft/retorno" && metodo === "GET") { await garantirAdmin(env); return retornoMicrosoft(request, env, kitBase(env)); }
   // A IA do atendimento (número da oficina) repassa o que a equipe escreveu: se for comando da agenda, a plataforma trata.
   if (caminho === "/api/agenda/zap-comando" && metodo === "POST") return agendaPelaIA(request, env);
+  if (caminho === "/api/google/telegram-comando" && metodo === "POST") return googlePeloTelegram(request, env);
 
   const sessao = await lerSessao(request, env);
   if (!sessao) return json({ erro: "Sua sessão expirou. Entre novamente." }, 401);

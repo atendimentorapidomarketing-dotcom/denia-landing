@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.61.0";
+const VERSAO = "34.62.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -7286,6 +7286,7 @@ acoes (só o que a equipe pediu claramente; pode ser mais de uma):
 - {"tipo":"PAUSAR"}: a equipe vai assumir a conversa com o cliente (a DENIA para de responder por 12 h).
 - {"tipo":"RETOMAR"}: a DENIA volta a atender o cliente.
 - {"tipo":"ETAPA","etapa":""}: mudar a etapa (COLETANDO, AGUARDANDO_PRESTADOR, AGUARDANDO_CLIENTE, EQUIPE, AGENDADO, EM_ANDAMENTO, CONCLUIDO, CANCELADO).
+- {"tipo":"GOOGLE","pedido":""}: a equipe pediu algo no GOOGLE MEU NEGÓCIO (perfil da empresa no Google): responder avaliações, mudar horário/feriado/telefone/site/descrição/categorias/serviços do perfil, postar no Google, ver nota/avaliações/desempenho, atualizar ou gerar relatório. pedido: o pedido da equipe completo, com todos os detalhes que ela deu (dias, horários, textos, marca). Não precisa de caso_id. A plataforma executa e o sistema confirma no grupo o que foi feito e o que não deu.
 - {"tipo":"INSTRUCAO","titulo":"","conteudo":""}: a equipe está ENSINANDO ou corrigindo a DENIA para as próximas conversas (jeito de falar, regra, o que fazer em tal situação, preço, quem atende) ou respondendo a uma DÚVIDA DA DENIA. titulo: 3 a 8 palavras. conteudo: a orientação pronta, no imperativo, válida para qualquer conversa, sem nomes nem telefones (ex.: "Não use emojis com clientes novos."). Não precisa de caso_id. Não vale na hora: vai para o administrador aprovar.
 caso_id: o caso de que a equipe está falando (o do AVISO, ou o que ela citou pelo número, pelo nome do cliente ou pelo serviço, entre os CASOS ABERTOS). 0 se não for sobre um caso.
 resposta: o que você diz à equipe no Telegram, curto e direto, em português do Brasil (ex.: responder "quem faz estofado?" com os nomes da lista). Não diga que fez algo: o sistema confirma cada ação.
@@ -7316,6 +7317,24 @@ function acharPrestador(a) {
     return { id: "EQ-" + tel, area, nome: txt(a?.nome, 60) || "Profissional", telefone: tel.startsWith("55") ? tel : "55" + tel };
   }
   return null;
+}
+
+// Repassa à plataforma um pedido da equipe para mexer no Google e devolve as linhas para o grupo: sempre diz, ação por
+// ação, se fez (✅) ou não (⚠️) — nunca fica sem resposta.
+async function googlePelaEquipe(c, pedido, quem) {
+  const token = String(c.env.DENIA_PLATFORM_SERVICE_TOKEN || "");
+  if (token.length < 16 || !c.env.PLATAFORMA) return ["⚠️ Não mexi no Google: esta IA não está ligada à plataforma (falta DENIA_PLATFORM_SERVICE_TOKEN)."];
+  let r, d;
+  try {
+    r = await c.env.PLATAFORMA.fetch(new Request("https://plataforma.interna/api/google/telegram-comando", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-denia": "1" }, body: JSON.stringify({ pedido, quem }), signal: AbortSignal.timeout(170000) }));
+    d = await r.json().catch(() => null);
+  } catch (e) { return [`⚠️ Não mexi no Google: a plataforma não respondeu (${txt(e?.message, 120)}). Tente de novo em instantes.`]; }
+  if (!r.ok || !d) return [`⚠️ Não mexi no Google: ${txt(d?.erro, 300) || "a plataforma recusou (HTTP " + r.status + ")"}.`];
+  const linhas = [];
+  const acoes = Array.isArray(d.acoes) ? d.acoes : [];
+  if (!acoes.length) { linhas.push(`⚠️ Não mexi no Google${d.pergunta ? ": " + txt(d.pergunta, 500) : "."}`); return linhas; }
+  for (const a of acoes) linhas.push(`${a.ok ? "✅ Google: " : "⚠️ Google, não consegui: "}${txt(a.resumo, 900) || (a.ok ? "feito." : "erro sem detalhe.")}`);
+  return linhas;
 }
 
 async function processarTelegramEquipe(c, upd) {
@@ -7377,7 +7396,13 @@ Responda em JSON.`, [], 700);
     linhas.push(ok ? `📝 Anotei: "${txt(a?.conteudo, 200)}". Vai para o administrador aprovar em Aprendizados; depois de aprovado eu passo a seguir.` : "⚠️ Não consegui anotar essa orientação. Escreva de novo, por favor.");
     if (ok) await evento(c, null, "INSTRUCAO_EQUIPE", `${quem}: ${txt(a?.conteudo, 300)}`);
   }
-  const acoes = todas.filter(x => String(x?.tipo || "").toUpperCase() !== "INSTRUCAO");
+  // A equipe pediu algo no Google: a plataforma executa (mesmas permissões do painel) e aqui diz o que foi feito ou não.
+  for (const a of todas.filter(x => String(x?.tipo || "").toUpperCase() === "GOOGLE")) {
+    const r = await googlePelaEquipe(c, txt(a?.pedido, 2000) || txt(m.text, 2000), quem);
+    linhas.push(...r);
+    await evento(c, null, "GOOGLE_EQUIPE", `${quem}: ${txt(a?.pedido || m.text, 300)} → ${r.join(" | ")}`.slice(0, 1000));
+  }
+  const acoes = todas.filter(x => !["INSTRUCAO", "GOOGLE"].includes(String(x?.tipo || "").toUpperCase()));
   const casoId = Number(d?.caso_id || 0) || casoAviso?.casoId || 0;
   const caso = casoId ? await carregarCasoPorId(c, casoId) : null;
   if (!acoes.length) {
