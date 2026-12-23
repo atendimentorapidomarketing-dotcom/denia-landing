@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.133.0 (motor 34.64.0)
+
+- Conferência de feriado pelo Telegram parte das conexões do Google de fato (`google/estado`), não da lista de marcas:
+  marca repetida sem conexão não aparece mais como "sem acesso". Leitura leve nova (`google/horario-especial`, só
+  título e horário especial) com uma nova tentativa quando o Google está ocupado; quando o Google recusa, a resposta
+  traz o motivo real. "Marca todos como fechado" só mexe nos perfis conectados.
+
 ## 34.63.0 (plataforma 3.132.0)
 
 - Telegram da equipe nunca fica sem resposta: avisa na hora "⏳ Recebi… estou fazendo no Google" antes de pedidos
