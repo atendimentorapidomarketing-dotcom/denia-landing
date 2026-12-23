@@ -1321,6 +1321,17 @@ test("Equipe pelo Telegram pede para mexer no Google: a plataforma executa e a D
   assert.equal(pedidos[0].auth, "Bearer token-de-servico-123456");
   assert.match(pedidos[0].corpo.pedido, /sábado/); assert.ok(pedidos[0].corpo.quem);
   assert.match(a.telegramMsgs.at(-1).texto, /✅ Google: Horário de sábado no Google: 08:00 às 12:00\./);
+  assert.ok(a.telegramMsgs.some(t => /⏳ Recebi, Ana\. Estou fazendo no Google/.test(t.texto)), "avisa na hora que recebeu");
+  // A IA não soube o que fazer: mesmo assim responde (nunca fica calada).
+  a.llmEquipe = () => ({ caso_id: 0, acoes: [], resposta: "", pergunta: "" });
+  await a.equipe("@DeniaBot hmm");
+  assert.match(a.telegramMsgs.at(-1).texto, /não entendi o que você quer/);
+  // Um erro no meio vira resposta no grupo.
+  a.llmEquipe = () => ({ caso_id: 0, acoes: [{ tipo: "GOOGLE", pedido: "x" }], resposta: "", pergunta: "" });
+  const fetchAntes = a.env.PLATAFORMA.fetch; a.env.PLATAFORMA.fetch = async () => { throw new Error("caiu"); };
+  await a.equipe("@DeniaBot confere o Google");
+  assert.match(a.telegramMsgs.at(-1).texto, /⚠️ Não mexi no Google: a plataforma não respondeu \(caiu\)/);
+  a.env.PLATAFORMA.fetch = fetchAntes;
   // Uma ação deu certo e outra não: diz as duas.
   resposta = { acoes: [{ tipo: "atualizar_google", ok: true, resumo: "Avaliações atualizadas." }, { tipo: "responder_avaliacoes", ok: false, resumo: "A marca não está conectada ao Google." }] };
   a.llmEquipe = () => ({ caso_id: 0, acoes: [{ tipo: "GOOGLE", pedido: "atualiza e responde as avaliações" }], resposta: "", pergunta: "" });

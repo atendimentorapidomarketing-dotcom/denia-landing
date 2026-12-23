@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.62.0";
+const VERSAO = "34.63.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -7286,7 +7286,7 @@ acoes (só o que a equipe pediu claramente; pode ser mais de uma):
 - {"tipo":"PAUSAR"}: a equipe vai assumir a conversa com o cliente (a DENIA para de responder por 12 h).
 - {"tipo":"RETOMAR"}: a DENIA volta a atender o cliente.
 - {"tipo":"ETAPA","etapa":""}: mudar a etapa (COLETANDO, AGUARDANDO_PRESTADOR, AGUARDANDO_CLIENTE, EQUIPE, AGENDADO, EM_ANDAMENTO, CONCLUIDO, CANCELADO).
-- {"tipo":"GOOGLE","pedido":""}: a equipe pediu algo no GOOGLE MEU NEGÓCIO (perfil da empresa no Google): responder avaliações, mudar horário/feriado/telefone/site/descrição/categorias/serviços do perfil, postar no Google, ver nota/avaliações/desempenho, atualizar ou gerar relatório. pedido: o pedido da equipe completo, com todos os detalhes que ela deu (dias, horários, textos, marca). Não precisa de caso_id. A plataforma executa e o sistema confirma no grupo o que foi feito e o que não deu.
+- {"tipo":"GOOGLE","pedido":""}: a equipe pediu algo no GOOGLE MEU NEGÓCIO (perfil da empresa no Google): responder avaliações, mudar horário/feriado/telefone/site/descrição/categorias/serviços do perfil, postar no Google, ver nota/avaliações/desempenho, conferir horário especial/feriado de uma data em todos os perfis (ex.: "quais não estão fechados no dia 25"), atualizar ou gerar relatório. Use GOOGLE sempre que a equipe falar em Google, Google Meu Negócio ou perfis do Google, mesmo que seja só uma pergunta ou verificação. pedido: o pedido da equipe completo, com todos os detalhes que ela deu (dias, horários, textos, marca). Não precisa de caso_id. A plataforma executa e o sistema confirma no grupo o que foi feito e o que não deu.
 - {"tipo":"INSTRUCAO","titulo":"","conteudo":""}: a equipe está ENSINANDO ou corrigindo a DENIA para as próximas conversas (jeito de falar, regra, o que fazer em tal situação, preço, quem atende) ou respondendo a uma DÚVIDA DA DENIA. titulo: 3 a 8 palavras. conteudo: a orientação pronta, no imperativo, válida para qualquer conversa, sem nomes nem telefones (ex.: "Não use emojis com clientes novos."). Não precisa de caso_id. Não vale na hora: vai para o administrador aprovar.
 caso_id: o caso de que a equipe está falando (o do AVISO, ou o que ela citou pelo número, pelo nome do cliente ou pelo serviço, entre os CASOS ABERTOS). 0 se não for sobre um caso.
 resposta: o que você diz à equipe no Telegram, curto e direto, em português do Brasil (ex.: responder "quem faz estofado?" com os nomes da lista). Não diga que fez algo: o sistema confirma cada ação.
@@ -7326,7 +7326,7 @@ async function googlePelaEquipe(c, pedido, quem) {
   if (token.length < 16 || !c.env.PLATAFORMA) return ["⚠️ Não mexi no Google: esta IA não está ligada à plataforma (falta DENIA_PLATFORM_SERVICE_TOKEN)."];
   let r, d;
   try {
-    r = await c.env.PLATAFORMA.fetch(new Request("https://plataforma.interna/api/google/telegram-comando", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-denia": "1" }, body: JSON.stringify({ pedido, quem }), signal: AbortSignal.timeout(170000) }));
+    r = await c.env.PLATAFORMA.fetch(new Request("https://plataforma.interna/api/google/telegram-comando", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-denia": "1" }, body: JSON.stringify({ pedido, quem }), signal: AbortSignal.timeout(400000) }));
     d = await r.json().catch(() => null);
   } catch (e) { return [`⚠️ Não mexi no Google: a plataforma não respondeu (${txt(e?.message, 120)}). Tente de novo em instantes.`]; }
   if (!r.ok || !d) return [`⚠️ Não mexi no Google: ${txt(d?.erro, 300) || "a plataforma recusou (HTTP " + r.status + ")"}.`];
@@ -7337,7 +7337,24 @@ async function googlePelaEquipe(c, pedido, quem) {
   return linhas;
 }
 
+// Nunca deixa a equipe sem resposta: qualquer erro no meio vira uma mensagem no grupo.
 async function processarTelegramEquipe(c, upd) {
+  try { await processarTelegramEquipeInterno(c, upd); }
+  catch (e) {
+    console.error("telegram equipe", e?.message);
+    const m = upd?.message;
+    if (m?.text && !m.from?.is_bot && String(m.chat?.id) === String(c.env.TELEGRAM_CHAT_ID)) await enviarAEquipe(c, `⚠️ Tive um erro e não consegui fazer: ${txt(e?.message, 200) || "erro sem detalhe"}. Tente de novo em instantes.`, m.message_id).catch(() => { });
+  }
+}
+// Responde no grupo; se o Telegram recusar a resposta encadeada, manda solta. Guarda a falha para o diagnóstico.
+async function enviarAEquipe(c, texto, responderA) {
+  let r = await c.saida.telegram(texto, { responderA }).catch(e => ({ ok: false, erro: e?.message }));
+  if (r && r.ok === false && responderA) r = await c.saida.telegram(texto).catch(e => ({ ok: false, erro: e?.message }));
+  if (r && r.ok === false) await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('tg_falha_resposta',?)").bind(JSON.stringify({ erro: txt(r.erro, 200), em: c.agora() })).run().catch(() => { });
+  return r;
+}
+
+async function processarTelegramEquipeInterno(c, upd) {
   const m = upd?.message;
   if (!m || !m.text || m.from?.is_bot) return;
   if (String(m.chat?.id) !== String(c.env.TELEGRAM_CHAT_ID)) {
@@ -7347,7 +7364,7 @@ async function processarTelegramEquipe(c, upd) {
   }
   if (!(await reservarChave(c, "tg-upd:" + upd.update_id))) return;
   await carregarTelsExtras(c);
-  const responder = t => c.saida.telegram(t, { responderA: m.message_id });
+  const responder = t => enviarAEquipe(c, t, m.message_id);
   const quem = txt([m.from?.first_name, m.from?.last_name].filter(Boolean).join(" "), 60) || "Equipe";
   const aviso = m.reply_to_message?.message_id ? await c.db.prepare("SELECT * FROM d30_tg_msgs WHERE message_id=?").bind(Number(m.reply_to_message.message_id)).first().catch(() => null) : null;
   const textoAviso = aviso?.texto || txt(m.reply_to_message?.text, 1500);
@@ -7397,7 +7414,10 @@ Responda em JSON.`, [], 700);
     if (ok) await evento(c, null, "INSTRUCAO_EQUIPE", `${quem}: ${txt(a?.conteudo, 300)}`);
   }
   // A equipe pediu algo no Google: a plataforma executa (mesmas permissões do painel) e aqui diz o que foi feito ou não.
-  for (const a of todas.filter(x => String(x?.tipo || "").toUpperCase() === "GOOGLE")) {
+  const pedidosGoogle = todas.filter(x => String(x?.tipo || "").toUpperCase() === "GOOGLE");
+  // O Google pode levar alguns minutos (vários perfis): avisa já que recebeu, para ninguém achar que ela ignorou.
+  if (pedidosGoogle.length) await responder(`⏳ Recebi, ${primeiroNome(quem) || quem}. Estou fazendo no Google e já te digo aqui o que deu certo e o que não deu.`);
+  for (const a of pedidosGoogle) {
     const r = await googlePelaEquipe(c, txt(a?.pedido, 2000) || txt(m.text, 2000), quem);
     linhas.push(...r);
     await evento(c, null, "GOOGLE_EQUIPE", `${quem}: ${txt(a?.pedido || m.text, 300)} → ${r.join(" | ")}`.slice(0, 1000));
@@ -7407,7 +7427,7 @@ Responda em JSON.`, [], 700);
   const caso = casoId ? await carregarCasoPorId(c, casoId) : null;
   if (!acoes.length) {
     if (txt(d?.pergunta, 500)) linhas.push(txt(d.pergunta, 500));
-    if (linhas.length) await responder(linhas.join("\n"));
+    await responder(linhas.length ? linhas.join("\n") : "Recebi, mas não entendi o que você quer que eu faça. Pode me dizer de outro jeito?");
     return;
   }
   if (!caso) { linhas.push(txt(d?.pergunta, 500) || "De qual atendimento você está falando? Responda o aviso do caso ou diga o nome do cliente."); await responder(linhas.join("\n")); return; }
