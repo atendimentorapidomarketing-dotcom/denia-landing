@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.64.0";
+const VERSAO = "34.65.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -7286,7 +7286,7 @@ acoes (só o que a equipe pediu claramente; pode ser mais de uma):
 - {"tipo":"PAUSAR"}: a equipe vai assumir a conversa com o cliente (a DENIA para de responder por 12 h).
 - {"tipo":"RETOMAR"}: a DENIA volta a atender o cliente.
 - {"tipo":"ETAPA","etapa":""}: mudar a etapa (COLETANDO, AGUARDANDO_PRESTADOR, AGUARDANDO_CLIENTE, EQUIPE, AGENDADO, EM_ANDAMENTO, CONCLUIDO, CANCELADO).
-- {"tipo":"GOOGLE","pedido":""}: a equipe pediu algo no GOOGLE MEU NEGÓCIO (perfil da empresa no Google): responder avaliações, mudar horário/feriado/telefone/site/descrição/categorias/serviços do perfil, postar no Google, ver nota/avaliações/desempenho, conferir horário especial/feriado de uma data em todos os perfis (ex.: "quais não estão fechados no dia 25"), atualizar ou gerar relatório. Use GOOGLE sempre que a equipe falar em Google, Google Meu Negócio ou perfis do Google, mesmo que seja só uma pergunta ou verificação. pedido: o pedido da equipe completo, com todos os detalhes que ela deu (dias, horários, textos, marca). Não precisa de caso_id. A plataforma executa e o sistema confirma no grupo o que foi feito e o que não deu.
+- {"tipo":"GOOGLE","pedido":""}: a equipe pediu algo no GOOGLE MEU NEGÓCIO (perfil da empresa no Google): responder avaliações, mudar horário/feriado/telefone/site/descrição/categorias/serviços do perfil, postar no Google, ver nota/avaliações/desempenho, conferir horário especial/feriado de uma data em todos os perfis (ex.: "quais não estão fechados no dia 25"), verificar se um perfil está duplicado ou com problema de conexão, atualizar ou gerar relatório. Use GOOGLE sempre que a equipe falar em Google, Google Meu Negócio ou perfis do Google, mesmo que seja só uma pergunta ou verificação. pedido: o pedido da equipe completo, com todos os detalhes que ela deu (dias, horários, textos, marca). Não precisa de caso_id. A plataforma executa e o sistema confirma no grupo o que foi feito e o que não deu.
 - {"tipo":"INSTRUCAO","titulo":"","conteudo":""}: a equipe está ENSINANDO ou corrigindo a DENIA para as próximas conversas (jeito de falar, regra, o que fazer em tal situação, preço, quem atende) ou respondendo a uma DÚVIDA DA DENIA. titulo: 3 a 8 palavras. conteudo: a orientação pronta, no imperativo, válida para qualquer conversa, sem nomes nem telefones (ex.: "Não use emojis com clientes novos."). Não precisa de caso_id. Não vale na hora: vai para o administrador aprovar.
 caso_id: o caso de que a equipe está falando (o do AVISO, ou o que ela citou pelo número, pelo nome do cliente ou pelo serviço, entre os CASOS ABERTOS). 0 se não for sobre um caso.
 resposta: o que você diz à equipe no Telegram, curto e direto, em português do Brasil (ex.: responder "quem faz estofado?" com os nomes da lista). Não diga que fez algo: o sistema confirma cada ação.

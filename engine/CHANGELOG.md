@@ -1,5 +1,11 @@
 # Changelog — DENIA Engine
 
+## 34.65.0 (plataforma 3.134.0)
+
+- Diagnóstico do Google pelo Telegram (`google_diagnostico`): a equipe pergunta "verifica se a Conserta Info está
+  duplicada ou com problema" e a DENIA responde com as marcas repetidas (com o número de cada e qual tem Google),
+  o mesmo perfil do Google ligado a duas marcas, conexões com acesso cortado e se a leitura funciona agora.
+
 ## Plataforma 3.133.0 (motor 34.64.0)
 
 - Conferência de feriado pelo Telegram parte das conexões do Google de fato (`google/estado`), não da lista de marcas:
