@@ -1656,27 +1656,50 @@ function situacaoNoDia(feriados, data) {
   if (!p) return { marcado: false, texto: "sem horário especial (o Google mostra o horário normal)" };
   return p.closed ? { marcado: true, fechado: true, texto: "fechado" } : { marcado: true, fechado: false, texto: `horário especial ${horaTxt(p.openTime)}–${horaTxt(p.closeTime)}` };
 }
-// Confere um dia em todos os perfis do Google da empresa.
+// Confere um dia em todos os perfis do Google. Parte das conexões de fato (não de marcas repetidas sem conexão) e,
+// quando uma marca não está conectada nesta empresa, procura o mesmo perfil conectado em outra empresa que quem
+// age também administra (contexto.outras). Erros do Google aparecem com o motivo real.
 export async function conferirDataGoogle(a, marcasOrg, contexto) {
   const tipo = "google_conferir_data";
   const data = /^\d{4}-\d{2}-\d{2}$/.test(String(a?.data || "")) ? a.data : "";
   if (!data) return { tipo, ok: false, resumo: "Diga o dia (por exemplo 25/12)." };
-  if (!marcasOrg.length) return { tipo, ok: false, resumo: "Não há perfis (marcas) cadastrados na plataforma." };
+  const norm = t => semAcento(String(t || "")).replace(/[^a-z0-9]/g, "");
   const dataBr = data.split("-").reverse().join("/");
-  const fechados = [], abertos = [], semNada = [], fora = [];
-  for (const m of marcasOrg.slice(0, 30)) {
-    const r = await contexto.mk("GET", `google/perfil?marca=${m.id}`);
-    if (r.status >= 400) { fora.push(`${m.nome} (${r.dados?.erro || "erro ao ler"})`); continue; }
-    if (!r.dados?.conectada) { fora.push(`${m.nome} (Google não conectado)`); continue; }
-    const s = situacaoNoDia(r.dados.perfil?.feriados, data);
-    (s.fechado ? fechados : s.marcado ? abertos : semNada).push(s.marcado && !s.fechado ? `${m.nome} (${s.texto})` : m.nome);
+  const fechados = [], abertos = [], semNada = [], falhas = [], semConexao = [];
+  const vistos = new Set();
+  const ler = async (mk, marcaId, nome, onde = "") => {
+    const r = await mk("GET", `google/horario-especial?marca=${marcaId}`);
+    const rotulo = nome + (onde ? ` (conectado em ${onde})` : "");
+    if (r.status >= 400 || !r.dados?.conectada) { falhas.push(`${rotulo}: ${r.dados?.erro || (r.dados?.conectada === false ? "Google não conectado" : "erro ao ler")}`); return; }
+    const s = situacaoNoDia(r.dados.feriados, data);
+    (s.fechado ? fechados : s.marcado ? abertos : semNada).push(s.marcado && !s.fechado ? `${rotulo} (${s.texto})` : rotulo);
+  };
+  const est = await contexto.mk("GET", "google/estado");
+  const contas = est.status < 400 ? (est.dados?.contas || []) : [];
+  const nomeDe = id => marcasOrg.find(m => Number(m.id) === Number(id))?.nome;
+  for (const c of contas.slice(0, 30)) {
+    const nome = nomeDe(c.marca_id); if (!nome) continue; // marca desativada
+    vistos.add(norm(nome)); if (c.local_titulo) vistos.add(norm(c.local_titulo));
+    await ler(contexto.mk, c.marca_id, nome);
   }
+  for (const m of marcasOrg.slice(0, 30)) {
+    if (vistos.has(norm(m.nome))) continue; // já conferida (ou cópia repetida de uma conectada)
+    let achou = false;
+    for (const o of contexto.outras || []) {
+      const mo = (o.marcas || []).find(x => norm(x.nome) === norm(m.nome) || norm(x.titulo) === norm(m.nome));
+      if (mo) { await ler(o.mk, mo.id, m.nome, o.empresa); achou = true; break; }
+    }
+    vistos.add(norm(m.nome));
+    if (!achou) semConexao.push(m.nome);
+  }
+  if (!fechados.length && !abertos.length && !semNada.length && !falhas.length) return { tipo, ok: false, resumo: semConexao.length ? `Nenhum perfil com Google conectado. Sem conexão: ${semConexao.join(", ")}.` : "Não há perfis (marcas) cadastrados na plataforma." };
   const linhas = [`Dia ${dataBr} nos perfis do Google:`,
     `🔴 NÃO marcados como fechados (${semNada.length + abertos.length}): ${[...semNada.map(n => n + " — sem horário especial"), ...abertos].join("; ") || "nenhum"}.`,
     `🟢 Marcados como fechados (${fechados.length}): ${fechados.join(", ") || "nenhum"}.`];
-  if (fora.length) linhas.push(`⚪ Não consegui ler (${fora.length}): ${fora.join("; ")}.`);
+  if (falhas.length) linhas.push(`⚪ O Google não deixou ler (${falhas.length}): ${falhas.join("; ")}.`);
+  if (semConexao.length) linhas.push(`⚪ Sem Google conectado nesta empresa da plataforma (${semConexao.length}): ${semConexao.join(", ")}. Se algum deles está conectado em outra empresa da plataforma, conecte também nesta (Contas conectadas → Conectar Google).`);
   if (semNada.length + abertos.length) linhas.push(`Se quiser, peça: "marca todos como fechado no dia ${dataBr}".`);
-  return { tipo, ok: fora.length < marcasOrg.slice(0, 30).length, resumo: linhas.join("\n") };
+  return { tipo, ok: true, resumo: linhas.join("\n") };
 }
 
 export async function perfilGooglePorVoz(a, marca, contexto) {
@@ -2113,9 +2136,15 @@ Responda SEMPRE em JSON: {"resposta":"uma frase curta sobre o que vai fazer","ac
 DADOS DO PAINEL (agora):
 ${contexto.dados}`), [{ papel: "usuario", texto: pedido }], 1200);
       const ehTodas = m => /^(todas|todos|\*|all)$/i.test(String(m || "").trim());
-      const acoes = (Array.isArray(r?.acoes) ? r.acoes : []).filter(a => ACOES_GOOGLE.includes(String(a?.tipo)) || ["criar_post", "google_conferir_data"].includes(String(a?.tipo))).slice(0, 4)
-        // "todas": a mesma mudança em cada perfil (marca) da empresa.
-        .flatMap(a => String(a.tipo) === "google_perfil_mudar" && ehTodas(a.marca) ? marcasOrg.slice(0, 30).map(m => ({ ...a, marca: m.nome })) : [a]);
+      const brutas = (Array.isArray(r?.acoes) ? r.acoes : []).filter(a => ACOES_GOOGLE.includes(String(a?.tipo)) || ["criar_post", "google_conferir_data"].includes(String(a?.tipo))).slice(0, 4);
+      // "todas": a mesma mudança em cada perfil com Google conectado (marcas repetidas ou sem conexão ficam de fora).
+      let conectadas = marcasOrg;
+      if (brutas.some(a => ehTodas(a.marca))) {
+        const est = await contexto.mk("GET", "google/estado");
+        const ids = new Set((est.dados?.contas || []).map(c => Number(c.marca_id)));
+        conectadas = marcasOrg.filter(m => ids.has(Number(m.id)));
+      }
+      const acoes = brutas.flatMap(a => String(a.tipo) === "google_perfil_mudar" && ehTodas(a.marca) ? conectadas.slice(0, 30).map(m => ({ ...a, marca: m.nome })) : [a]);
       const feitas = [];
       for (const a0 of acoes) {
         const tipo = String(a0.tipo);

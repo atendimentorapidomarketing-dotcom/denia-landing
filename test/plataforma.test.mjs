@@ -654,22 +654,27 @@ test("Equipe pelo Telegram mexe no Google: a ponte do motor (com o token da cone
   assert.ok(JSON.stringify(aud).includes("Pedido de Ana pelo Telegram"), "fica na auditoria quem pediu");
 });
 
-test("Google pelo Telegram: confere um dia (feriado) em todos os perfis e diz quais não estão fechados", async () => {
+test("Google pelo Telegram: confere um dia (feriado) nos perfis conectados e diz quais não estão fechados", async () => {
   const { conferirDataGoogle } = await import("../src/marketing.js");
-  const perfis = {
-    1: { conectada: true, perfil: { feriados: [{ startDate: { year: 2026, month: 12, day: 25 }, closed: true }] } },
-    2: { conectada: true, perfil: { feriados: [{ startDate: { year: 2026, month: 12, day: 25 }, openTime: { hours: 8 }, closeTime: { hours: 12 } }] } },
-    3: { conectada: true, perfil: { feriados: [{ startDate: { year: 2026, month: 12, day: 31 }, closed: true }] } },
-    4: { conectada: false }
-  };
-  const contexto = { mk: async (m, url) => ({ status: 200, dados: perfis[Number(url.match(/marca=(\d+)/)[1])] }) };
-  const r = await conferirDataGoogle({ data: "2026-12-25" }, [{ id: 1, nome: "Alfa" }, { id: 2, nome: "Beta" }, { id: 3, nome: "Gama" }, { id: 4, nome: "Delta" }], contexto);
+  const dia = (d, extra) => ({ startDate: { year: 2026, month: 12, day: d }, ...extra });
+  const perfis = { 1: [dia(25, { closed: true })], 2: [dia(25, { openTime: { hours: 8 }, closeTime: { hours: 12 } })], 3: [dia(31, { closed: true })] };
+  const pedidos = [];
+  const contexto = { mk: async (m, url) => {
+    pedidos.push(url);
+    if (url === "google/estado") return { status: 200, dados: { contas: [{ marca_id: 1, local_titulo: "Alfa Loja" }, { marca_id: 2 }, { marca_id: 3 }, { marca_id: 5, local_titulo: "Conserta Info" }] } };
+    const id = Number(url.match(/marca=(\d+)/)[1]);
+    if (id === 5) return { status: 403, dados: { erro: "A conta do Google usada não administra mais este perfil." } };
+    return { status: 200, dados: { conectada: true, feriados: perfis[id] } };
+  } };
+  const marcas = [{ id: 1, nome: "Alfa" }, { id: 2, nome: "Beta" }, { id: 3, nome: "Gama" }, { id: 4, nome: "Delta" }, { id: 5, nome: "Conserta Info" }, { id: 6, nome: "Conserta info " }];
+  const r = await conferirDataGoogle({ data: "2026-12-25" }, marcas, contexto);
   assert.equal(r.ok, true);
   assert.match(r.resumo, /Dia 25\/12\/2026/);
   assert.match(r.resumo, /NÃO marcados como fechados \(2\): Gama — sem horário especial; Beta \(horário especial 08:00–12:00\)/);
   assert.match(r.resumo, /Marcados como fechados \(1\): Alfa\./);
-  assert.match(r.resumo, /Não consegui ler \(1\): Delta \(Google não conectado\)/);
-  assert.match(r.resumo, /marca todos como fechado no dia 25\/12\/2026/);
+  assert.match(r.resumo, /O Google não deixou ler \(1\): Conserta Info: A conta do Google usada não administra mais este perfil/, "mostra o motivo real");
+  assert.match(r.resumo, /Sem Google conectado nesta empresa da plataforma \(1\): Delta\./, "a cópia repetida 'Conserta info' não aparece como sem conexão");
+  assert.ok(!pedidos.includes("google/horario-especial?marca=4"), "não tenta ler marca sem conexão");
 });
 
 test("Assistente DENIA — executa comandos de voz: cria post, muda o treinamento e respeita o perfil", async () => {

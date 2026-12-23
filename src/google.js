@@ -1427,6 +1427,21 @@ async function rotasGoogleExtra(request, env, k, orgId, papel, resto, url) {
         servicos: (info.serviceItems || []).map(x => x.freeFormServiceItem ? { nome: x.freeFormServiceItem.label?.displayName || "", descricao: x.freeFormServiceItem.label?.description || "", livre: true } : { nome: String(x.structuredServiceItem?.serviceTypeId || "").replace(/^job_type_id:/, "").replace(/_/g, " "), descricao: x.structuredServiceItem?.description || "", livre: false, id: x.structuredServiceItem?.serviceTypeId }) }, proximos_feriados: proximos });
     } catch (e) { return erroJson(e); }
   }
+  // Só o horário especial (feriados) do perfil: leitura leve, com uma nova tentativa se o Google estiver ocupado.
+  if (resto === "google/horario-especial" && metodo === "GET") {
+    const conta = await marcaDe();
+    if (!conta) return json({ conectada: false });
+    for (let tentativa = 0; ; tentativa++) {
+      try {
+        const token = await tokenDa(env, k, conta);
+        const info = await chamar("GET", `${API_INFO}/${conta.local_nome}?readMask=title,specialHours`, token);
+        return json({ conectada: true, titulo: info.title || conta.local_titulo || "", feriados: info.specialHours?.specialHourPeriods || [] });
+      } catch (e) {
+        if (tentativa < 1 && (!e.status || e.status === 429 || e.status >= 500)) { await new Promise(r => setTimeout(r, 2000)); continue; }
+        return erroJson(e);
+      }
+    }
+  }
   // Categorias do Google (a lista oficial): busca pelo nome em português para trocar a principal ou acrescentar adicionais.
   if (resto === "google/categorias" && metodo === "GET") {
     const conta = await marcaDe();
