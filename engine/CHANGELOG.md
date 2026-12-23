@@ -1,5 +1,15 @@
 # Changelog — DENIA Engine
 
+## 34.62.0 (plataforma 3.131.0)
+
+- Equipe pelo Telegram mexe no Google: quando alguém da equipe pede no grupo da Central algo no Google Meu Negócio
+  (mudar horário, feriado, telefone, site, descrição, categorias ou serviços do perfil; responder avaliações; postar no
+  Google; ver nota e desempenho; atualizar; gerar relatório), a DENIA repassa à plataforma (rota nova
+  `/api/google/telegram-comando`, autenticada pelo token da conexão da empresa), que executa pelas mesmas rotas do painel
+  e responde no grupo, ação por ação, ✅ o que fez e ⚠️ o que não conseguiu e por quê. O pedido da equipe já vale como
+  confirmação. Só ações do Google são aceitas por esse caminho; fica tudo na auditoria com o nome de quem pediu.
+  Avaliações graves ou que podem violar as regras do Google continuam sem publicação automática.
+
 ## Plataforma 3.130.0 (motor 34.61.0)
 
 - Chatbot (Menu): cada loja ligada a um botão ganhou as setas ↑ ↓ para mudar a ordem, sempre visíveis e grandes o

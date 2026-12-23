@@ -66,6 +66,7 @@ export function recursoDaRota(resto, metodo) {
   if (resto.startsWith("engine/") || (resto === "integracao" && metodo === "POST")) return "ia_completa";
   if (resto === "zap" || resto.startsWith("zap/")) return "chatbot";
   if (resto.startsWith("mk/voz") || resto.startsWith("assistente/ao-vivo")) return "voz";
+  if (resto === "assistente/telegram-google") return "marketing";
   if (resto === "tp" || resto.startsWith("tp/")) return "temporada";
   if (resto.startsWith("mk/uso")) return null;
   if (resto.startsWith("mk/")) return "marketing";
