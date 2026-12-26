@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.67.0";
+const VERSAO = "34.68.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -3691,11 +3691,11 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
 
   // Marcenaria com média já passada (sem marceneiro consultado): aprovou → visita; mudou medida/acabamento → nova média.
   if (caso.fatos?.marc_estimativa && !consulta && !caso.fatos.marc_aprovado && caso.etapa === "AGUARDANDO_CLIENTE") {
-    const e = estimarMarcenaria(caso.fatos);
+    const e = estimarMarcenaria(caso.fatos, multiplicadorMarcenaria(c));
     if (!e.falta.length && e.chave !== caso.fatos.marc_base) {
-      caso.fatos = { ...caso.fatos, marc_estimativa: String(e.total), marc_base: e.chave };
+      caso.fatos = { ...caso.fatos, marc_estimativa: String(e.total), marc_custo: String(e.custo), marc_base: e.chave };
       await salvarCaso(c, caso);
-      await evento(c, caso.casoId, "ESTIMATIVA_MARCENARIA", `nova média ${brl(e.total)} — ${e.linhas.join("; ")}`).catch(() => { });
+      await evento(c, caso.casoId, "ESTIMATIVA_MARCENARIA", `nova média ${brl(e.total)} (custo ${brl(e.custo)}) — ${e.linhas.join("; ")}`).catch(() => { });
       return { texto: textoEstimativaMarcenaria(e, caso.fatos), fixa: true };
     }
     if (d.intencao === "ACEITA_PROPOSTA" || d.intencao === "PEDE_OUTRO_HORARIO") return await visitaMarcenariaAprovada(c, caso, pessoa, chaveLote);
@@ -3819,6 +3819,8 @@ function textoPedidoPronto(area, sufixo = " assim que ele responder com o valor 
 //   • cozinha: armário de cima e armário de baixo, cada um por metro linear, separadamente.
 //   • torre (ex.: torre quente): por metro linear da altura (do chão ao teto), considerando até 1 m de largura.
 //   • portas de espelho, vidro reflecta, puxadores ou acabamentos especiais: orçados à parte (vidraçaria/alumínio).
+// PREÇO AO CLIENTE: a Central ganha em cima — o cliente recebe a tabela × MARCENARIA_MULTIPLICADOR (padrão 2, o dobro).
+// O valor do marceneiro (custo) só aparece para a equipe, nunca para o cliente nem para a IA que conversa com ele.
 // Desligar: MARCENARIA_ESTIMATIVA=nao.
 // ============================================================================
 const TABELA_MARCENARIA = {
@@ -3830,7 +3832,8 @@ const TABELA_MARCENARIA = {
 const brl = v => "R$ " + Math.round(v).toLocaleString("pt-BR");
 const metros = v => { const n = Number(String(v ?? "").replace(",", ".").replace(/[^\d.]/g, "")); return Number.isFinite(n) && n > 0 ? (n > 20 ? n / 100 : n) : 0; }; // "240" cm vira 2,4 m
 function itensMarcenaria(f) { try { const l = JSON.parse(f?.marc_itens || "[]"); return Array.isArray(l) ? l : []; } catch { return []; } }
-function estimarMarcenaria(f) {
+function multiplicadorMarcenaria(c) { const n = Number(String(c?.env?.MARCENARIA_MULTIPLICADOR ?? "").replace(",", ".")); return Number.isFinite(n) && n >= 1 ? n : 2; }
+function estimarMarcenaria(f, mult = 2) {
   const itens = itensMarcenaria(f).slice(0, 12);
   const acab = TABELA_MARCENARIA[f?.marc_acabamento] ? f.marc_acabamento : "";
   const falta = [];
@@ -3842,7 +3845,7 @@ function estimarMarcenaria(f) {
     const larg = metros(it?.largura_m), alt = metros(it?.altura_m);
     const rotulo = txt(it?.nome, 40) || { armario: "armário", cozinha_cima: "armário de cima da cozinha", cozinha_baixo: "armário de baixo da cozinha", torre: "torre" }[tipo] || "móvel";
     if (tipo === "outro") { outro = true; continue; }
-    const v = acab ? TABELA_MARCENARIA[acab].valor : 0;
+    const v = acab ? TABELA_MARCENARIA[acab].valor * mult : 0;
     if (tipo === "torre") {
       if (!alt) { medidasOk = false; continue; }
       const m = alt * Math.max(1, larg || 1); total += m * v;
@@ -3857,7 +3860,7 @@ function estimarMarcenaria(f) {
   }
   if (itens.length && !medidasOk) falta.push("medidas");
   if (outro && !linhas.length) falta.push("outro");
-  return { total: Math.round(total / 50) * 50, linhas, acabamento: acab, falta, outro, chave: JSON.stringify([itens, acab]) };
+  return { total: Math.round(total / 50) * 50, custo: Math.round(total / mult / 50) * 50, linhas, acabamento: acab, falta, outro, chave: JSON.stringify([itens, acab]) };
 }
 function textoEstimativaMarcenaria(e, f) {
   return [`Pela nossa tabela de marcenaria, ${e.acabamento ? TABELA_MARCENARIA[e.acabamento].nome : ""}, fica em média ${brl(e.total)}:`,
@@ -3875,7 +3878,7 @@ function perguntaMarcenaria(falta) {
 // Tenta resolver a marcenaria pela tabela. Devolve a resposta ao cliente, ou null para seguir o fluxo normal (marceneiro).
 async function estimativaMarcenaria(c, caso, pessoa) {
   if (String(c.env.MARCENARIA_ESTIMATIVA || "").toLowerCase() === "nao") return null;
-  const e = estimarMarcenaria(caso.fatos);
+  const e = estimarMarcenaria(caso.fatos, multiplicadorMarcenaria(c));
   if (e.falta.includes("outro")) return null; // móvel fora da tabela (porta, painel...): pergunta ao marceneiro
   if (e.falta.length) {
     if (caso.fatos.marc_perguntou) return null; // já perguntou uma vez e não veio: segue com o marceneiro
@@ -3883,19 +3886,19 @@ async function estimativaMarcenaria(c, caso, pessoa) {
     await salvarCaso(c, caso);
     return { texto: perguntaMarcenaria(e.falta), fixa: true };
   }
-  caso.fatos = { ...caso.fatos, marc_estimativa: String(e.total), marc_base: e.chave };
+  caso.fatos = { ...caso.fatos, marc_estimativa: String(e.total), marc_custo: String(e.custo), marc_base: e.chave };
   await salvarCaso(c, caso);
   await mudarEtapa(c, caso, "AGUARDANDO_CLIENTE");
-  await evento(c, caso.casoId, "ESTIMATIVA_MARCENARIA", `${brl(e.total)} — ${e.linhas.join("; ")}`).catch(() => { });
-  await avisarAtendentesArea(c, "MARCENARIA", `📐 Passei uma MÉDIA de marcenaria pela tabela: ${textoCasoParaEquipe(caso, pessoa)}. ${brl(e.total)} (${e.linhas.join("; ")}). Se o cliente aprovar, aviso para agendar a visita de medição.`, "estim:" + caso.casoId + ":" + e.total, caso.casoId);
+  await evento(c, caso.casoId, "ESTIMATIVA_MARCENARIA", `${brl(e.total)} (custo ${brl(e.custo)}) — ${e.linhas.join("; ")}`).catch(() => { });
+  await avisarAtendentesArea(c, "MARCENARIA", `📐 Passei uma MÉDIA de marcenaria pela tabela: ${textoCasoParaEquipe(caso, pessoa)}. Cliente: ${brl(e.total)} (${e.linhas.join("; ")}) · custo pela tabela do marceneiro: ${brl(e.custo)}. Se o cliente aprovar, aviso para agendar a visita de medição.`, "estim:" + caso.casoId + ":" + e.total, caso.casoId);
   return { texto: textoEstimativaMarcenaria(e, caso.fatos), fixa: true, acionou: true };
 }
 async function visitaMarcenariaAprovada(c, caso, pessoa, chaveLote) {
   caso.fatos = { ...caso.fatos, marc_aprovado: "1" };
   await salvarCaso(c, caso);
   await mudarEtapa(c, caso, "EQUIPE");
-  const e = estimarMarcenaria(caso.fatos);
-  const txtEq = `✅ Cliente APROVOU a média de marcenaria (${brl(Number(caso.fatos.marc_estimativa) || e.total)}): ${textoCasoParaEquipe(caso, pessoa)}. ${e.linhas.join("; ")}.${caso.fatos.preferencia_horario ? ` Preferência: ${caso.fatos.preferencia_horario}.` : ""} AGENDAR A VISITA para confirmar as medidas.`;
+  const e = estimarMarcenaria(caso.fatos, multiplicadorMarcenaria(c));
+  const txtEq = `✅ Cliente APROVOU a média de marcenaria (${brl(Number(caso.fatos.marc_estimativa) || e.total)}; custo pela tabela do marceneiro ${brl(Number(caso.fatos.marc_custo) || e.custo)}): ${textoCasoParaEquipe(caso, pessoa)}. ${e.linhas.join("; ")}.${caso.fatos.preferencia_horario ? ` Preferência: ${caso.fatos.preferencia_horario}.` : ""} AGENDAR A VISITA para confirmar as medidas.`;
   await avisarAtendentesArea(c, "MARCENARIA", txtEq, "aprov-marc:" + caso.casoId, caso.casoId);
   await alertarEquipe(c, txtEq, "aprov-marc:" + caso.casoId, caso.casoId);
   await evento(c, caso.casoId, "MARCENARIA_APROVADA", txt(txtEq, 500)).catch(() => { });
