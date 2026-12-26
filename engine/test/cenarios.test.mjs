@@ -3346,3 +3346,25 @@ test("Treinamento recebe uma vez a marcenaria (preço ao cliente, nunca o do mar
   const autores = a.DB.q("SELECT autor FROM d30_treinamento").map(x => x.autor);
   assert.ok(autores.some(x => /tabela do marceneiro/.test(x)), "fica uma versão com o nome");
 });
+
+test("Marcenaria sem visita de início: pergunta se tem as medidas, insiste uma vez com a trena e, sem como medir, a equipe agenda a visita para medir (sem marceneiro)", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO, MARCENARIA_ESTIMATIVA: "sim" } });
+  await (await api(a, "/platform/professionals", { method: "POST", body: JSON.stringify({ nome: "Marcos", telefone: "21 98888-7777", area: "MARCENARIA", so_orcamento: true }) })).json();
+  a.avancar(3600000); await a.cron();
+  const base = { intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, categoria_confianca: "ALTA",
+    fatos: { servico: "armário planejado", problema: "fazer armário planejado para o quarto", categoria: "MARCENARIA", bairro: "Tijuca" } };
+  a.llmCliente = () => decisao({ ...base, novo_pedido: true, resposta: "Ótimo!" });
+  await a.cliente(CLI, "Quero um armário planejado pro quarto, na Tijuca");
+  assert.match(a.ultimoPara(CLI), /Você tem as medidas aproximadas\?/);
+  assert.doesNotMatch(a.ultimoPara(CLI), /visita/, "não oferece visita no começo");
+  // Respondeu só o acabamento: insiste uma vez nas medidas, com a dica da trena.
+  a.llmCliente = () => decisao({ ...base, resposta: "Certo!", marcenaria: { itens: [{ tipo: "armario", nome: "armário do quarto" }], acabamento: "branco" } });
+  await a.cliente(CLI, "Quero todo branco");
+  assert.match(a.ultimoPara(CLI), /mede com uma trena só a largura e a altura[\s\S]*Se não tiver como medir/);
+  // Não tem como medir: aí sim a equipe agenda a visita para medir.
+  a.llmCliente = () => decisao({ ...base, resposta: "Tudo bem!", marcenaria: { itens: [{ tipo: "armario", nome: "armário do quarto" }], acabamento: "branco", sem_medidas: true } });
+  await a.cliente(CLI, "Não tenho trena, não sei medir");
+  assert.match(a.ultimoPara(CLI), /Já avisei a nossa equipe para agendar uma visita para medir e te passar o valor/);
+  assert.ok(a.telegram.some(t => /Cliente de MARCENARIA sem as medidas[\s\S]*AGENDAR A VISITA para medir/.test(t)), a.telegram.join("\n---\n"));
+  assert.equal(a.DB.q("SELECT * FROM d30_consultas").length, 0, "não precisa do marceneiro");
+});

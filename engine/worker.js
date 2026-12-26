@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.70.0";
+const VERSAO = "34.71.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -366,7 +366,7 @@ function prestSoOrcamento(consulta) {
 function categoriasParaIA() {
   return Object.entries(CATEGORIAS).map(([k, v]) => {
     const ps = PRESTADORES.filter(p => p.area === k);
-    return `${k}: ${v.rotulo}${ps.length ? ` — profissionais: ${ps.map(p => p.nome + (p.servicos ? ` (faz: ${txt(p.servicos, 160)})` : "") + (p.soOrcamento ? (k === "MARCENARIA" ? " [SÓ ORÇAMENTO: em móveis planejados o SISTEMA passa uma média pela tabela dele (preencha marcenaria com móvel, medidas e acabamento e marque quer_orcamento_ou_atendimento e pronto_para_profissional); só o que não estiver na tabela vai para ele; ele NÃO faz visita — a visita de medição quem agenda é a equipe]" : "") || " [SÓ ORÇAMENTO: é quem passa o VALOR desta área — quando o cliente quer orçamento e o serviço está claro, marque quer_orcamento_ou_atendimento e pronto_para_profissional e o sistema pede o valor a ele na hora; ele NÃO faz visita nem serviço; a visita/fechamento quem agenda é a equipe — nunca diga que ele vai atender]" : "") + (p.encaminha ? " [SÓ PASSA O CONTATO: a central não orça nem agenda; o sistema passa ao cliente o contato do técnico e avisa o técnico]" : "")).join("; ")}` : " — sem profissional cadastrado"}${ATENDENTES_AREA.some(a => a.area === k) ? ` — visitas e fechamento desta área: a atendente ${ATENDENTES_AREA.filter(a => a.area === k).map(a => primeiroNome(a.nome)).join("/")} (da nossa equipe) vai até o cliente; se precisar de visita, diga que nossa equipe agenda` : ""}`;
+    return `${k}: ${v.rotulo}${ps.length ? ` — profissionais: ${ps.map(p => p.nome + (p.servicos ? ` (faz: ${txt(p.servicos, 160)})` : "") + (p.soOrcamento ? (k === "MARCENARIA" ? " [SÓ ORÇAMENTO: em móveis planejados o SISTEMA passa uma média pela tabela dele (preencha marcenaria com móvel, medidas e acabamento e marque quer_orcamento_ou_atendimento e pronto_para_profissional); só o que não estiver na tabela vai para ele; ele NÃO faz visita — a visita de medição quem agenda é a equipe]" : "") || " [SÓ ORÇAMENTO: é quem passa o VALOR desta área — quando o cliente quer orçamento e o serviço está claro, marque quer_orcamento_ou_atendimento e pronto_para_profissional e o sistema pede o valor a ele na hora; ele NÃO faz visita nem serviço; a visita/fechamento quem agenda é a equipe — nunca diga que ele vai atender]" : "") + (p.encaminha ? " [SÓ PASSA O CONTATO: a central não orça nem agenda; o sistema passa ao cliente o contato do técnico e avisa o técnico]" : "")).join("; ")}` : " — sem profissional cadastrado"}${ATENDENTES_AREA.some(a => a.area === k) ? ` — visitas e fechamento desta área: a atendente ${ATENDENTES_AREA.filter(a => a.area === k).map(a => primeiroNome(a.nome)).join("/")} (da nossa equipe) vai até o cliente; ${k === "MARCENARIA" ? "NUNCA ofereça nem marque visita no começo: primeiro pergunte se o cliente tem as medidas aproximadas e o sistema passa a média; a visita (só para confirmar as medidas) é marcada depois que o cliente ACEITAR a média, ou se ele não tiver como medir" : "se precisar de visita, diga que nossa equipe agenda"}` : ""}`;
   }).join("\n");
 }
 async function carregarTelsExtras(c, forcar) {
@@ -2014,7 +2014,7 @@ async function registrarSaidaTaxa(c, to) {
 // orçamento de balcão, reunião marcada, e o WhatsApp parado (não entrega / trava geral).
 // Fica só no painel (Avisos e problemas): comprovante, valores a conferir, primeira cobrança ao profissional,
 // falhas pontuais de envio, trava de um contato só, acompanhamento sem resposta, profissional escrevendo sem caso aberto.
-const AVISOS_URGENTES = ["optout:", "insatisfeito:", "aprov-marc:", "promessa-vacuo:", "fechar:", "humano:", "apoio:", "prof-fora:", "guia-humano:", "guia-ia-humano:", "promessa:", "cancel:", "retorno:", "desist:", "semprest:", "semcat:", "janela-todos:",
+const AVISOS_URGENTES = ["optout:", "insatisfeito:", "aprov-marc:", "medir-marc:", "promessa-vacuo:", "fechar:", "humano:", "apoio:", "prof-fora:", "guia-humano:", "guia-ia-humano:", "promessa:", "cancel:", "retorno:", "desist:", "semprest:", "semcat:", "janela-todos:",
   "prof-30:", "prof-fora-30:", "falha-aceite:", "ia:", "atraso:", "atrasadas:", "balcao:", "reuniao", "bloqueio:", "sem-confirmacao:", "limite:geral"];
 const AVISOS_SEMPRE = ["optout:", "promessa-vacuo:", "fechar:", "humano:", "retorno:", "cancel:", "reuniao", "desist:", "bloqueio:", "sem-confirmacao:", "limite:geral", "guia-humano:", "promessa:", "prof-30:"];
 function avisoUrgente(c, chave) { return String(c.env.TELEGRAM_AVISOS || "").toLowerCase() === "todos" || AVISOS_URGENTES.some(p => String(chave || "").startsWith(p)); }
@@ -3052,7 +3052,7 @@ CALENDÁRIO: para QUALQUER data (reunião ou serviço), confira no CALENDÁRIO o
 COMO O SISTEMA AGE: quando o serviço está claro e o cliente quer orçamento, visita ou atendimento, o sistema consulta sozinho o profissional da categoria e avisa o cliente. Para isso basta preencher os fatos, quer_orcamento_ou_atendimento=true e pronto_para_profissional=true. Não é preciso bairro nem endereço para consultar.
 
 Responda SOMENTE com um objeto JSON neste formato:
-{"raciocinio":"","resposta":"","intencao":"CONVERSA","novo_pedido":false,"quer_orcamento_ou_atendimento":false,"pronto_para_profissional":false,"fatos":{"servico":"","categoria":"","problema":"","marca":"","modelo":"","bairro":"","cidade":"","endereco":"","preferencia_horario":"","nome":""},"categoria_confianca":"BAIXA","resposta_para_profissional":"","descricao_anexos":"","comprovante_pagamento":false,"precisa_humano":false,"motivo_humano":"","resumo_caso":"","caso_anterior":0,"reuniao":{"acao":"","quando":"","assunto":""},"marcenaria":{"itens":[],"material":"","acabamento":"","portas_especiais":false}}
+{"raciocinio":"","resposta":"","intencao":"CONVERSA","novo_pedido":false,"quer_orcamento_ou_atendimento":false,"pronto_para_profissional":false,"fatos":{"servico":"","categoria":"","problema":"","marca":"","modelo":"","bairro":"","cidade":"","endereco":"","preferencia_horario":"","nome":""},"categoria_confianca":"BAIXA","resposta_para_profissional":"","descricao_anexos":"","comprovante_pagamento":false,"precisa_humano":false,"motivo_humano":"","resumo_caso":"","caso_anterior":0,"reuniao":{"acao":"","quando":"","assunto":""},"marcenaria":{"itens":[],"material":"","acabamento":"","portas_especiais":false,"sem_medidas":false}}
 
 intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTRO_HORARIO | PEDE_ALTERACAO | PERGUNTA_PARA_PROFISSIONAL | PEDE_CANCELAMENTO | PERGUNTA_STATUS | AGRADECIMENTO | FALAR_COM_HUMANO | RETORNO_SERVICO (com caso_anterior).
 - ACEITA_PROPOSTA/RECUSA_PROPOSTA/PEDE_OUTRO_HORARIO: só quando o cliente responde à proposta enviada (etapa AGUARDANDO_CLIENTE).
@@ -3062,7 +3062,7 @@ intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTR
 - fatos: apenas o que foi informado nas mensagens novas (ou correção); deixe "" o que não mudou.
 - categoria: uma das CATEGORIAS, escolhida seguindo o TREINAMENTO DA EMPRESA (o treinamento manda). TENHA BOM SENSO, como uma atendente experiente: pense no que o profissional vai fazer na casa. Instalar, fixar, colocar ou montar algo que o cliente já tem (prateleira, armário comprado, porta pronta, cortina, suporte) é PEQUENOS_REPAROS; MARCENARIA é só quando é preciso FABRICAR um móvel sob medida. Na dúvida entre duas, use categoria_confianca BAIXA e pergunte ao cliente o que exatamente será feito. Aparelho ou eletrodoméstico com defeito (inclusive queimado por ligar em 110/220 V) NUNCA é ELETRICA. categoria_confianca: ALTA só quando não há nenhuma dúvida; senão MEDIA ou BAIXA (o caso vai para a equipe, sem errar o profissional).
 - pronto_para_profissional: true quando já se sabe o que precisa ser feito e em qual item, o suficiente para um profissional dar valor e disponibilidade.
-- marcenaria (só em MARCENARIA, móveis sob medida): o SISTEMA calcula uma média de valor pela tabela do marceneiro e manda ao cliente; você só anota. itens: a lista COMPLETA conhecida até agora (repita os anteriores), cada um {"tipo":"armario"|"cozinha_cima"|"cozinha_baixo"|"torre"|"outro","nome":"guarda-roupa do casal","largura_m":2.4,"altura_m":2.6} — guarda-roupa/armário/closet = armario (largura e altura); cozinha = um item cozinha_cima e um cozinha_baixo com a largura em metros lineares de cada; torre (torre quente etc.) = torre com a altura (do chão ao teto); porta de madeira, painel, mesa ou o que não for armário = outro. Medidas em metros (cm → m). acabamento: "branco" (todo branco), "branco_dentro_cor_fora" (branco por dentro e colorido/amadeirado por fora — o mais comum), "cor_total" (todo colorido) ou "especial" (MDF ultra, naval). portas_especiais: true se o cliente quer portas de espelho/vidro ou puxadores especiais. material: "mdf" (o padrão, quando o cliente não fala em madeira de verdade), "macica" (madeira maciça) ou "lamina" (lâmina natural). A média pela tabela vale SÓ PARA MDF. Se o cliente quiser madeira maciça, explique que o valor é bem maior e varia muito com o tipo de madeira; se quiser lâmina natural, explique que é um MDF ou compensado revestido com lâmina de madeira natural e envernizado. Nos dois casos é preciso escolher a madeira e orçar com o fornecedor, por isso o orçamento vai para o nosso marceneiro (marque quer_orcamento_ou_atendimento e pronto_para_profissional normalmente). Nunca invente valor de marcenaria na "resposta": o sistema manda a média. Se o cliente aprovar a média ("pode marcar", "fechado", "gostei"), intencao ACEITA_PROPOSTA (o sistema pede à equipe para agendar a visita de medição).
+- marcenaria (só em MARCENARIA, móveis sob medida): o SISTEMA calcula uma média de valor pela tabela do marceneiro e manda ao cliente; você só anota. itens: a lista COMPLETA conhecida até agora (repita os anteriores), cada um {"tipo":"armario"|"cozinha_cima"|"cozinha_baixo"|"torre"|"outro","nome":"guarda-roupa do casal","largura_m":2.4,"altura_m":2.6} — guarda-roupa/armário/closet = armario (largura e altura); cozinha = um item cozinha_cima e um cozinha_baixo com a largura em metros lineares de cada; torre (torre quente etc.) = torre com a altura (do chão ao teto); porta de madeira, painel, mesa ou o que não for armário = outro. Medidas em metros (cm → m). acabamento: "branco" (todo branco), "branco_dentro_cor_fora" (branco por dentro e colorido/amadeirado por fora — o mais comum), "cor_total" (todo colorido) ou "especial" (MDF ultra, naval). sem_medidas: true só quando o cliente diz que não sabe as medidas e não tem como medir (aí o sistema pede à equipe a visita para medir). NA MARCENARIA NUNCA ofereça nem marque visita no começo: primeiro pergunte se o cliente tem as medidas aproximadas; o sistema calcula a média; só depois que o cliente ACEITAR a média a visita é marcada, apenas para confirmar as medidas. Isso vale mais que qualquer instrução antiga do treinamento que mande marcar visita de início. portas_especiais: true se o cliente quer portas de espelho/vidro ou puxadores especiais. material: "mdf" (o padrão, quando o cliente não fala em madeira de verdade), "macica" (madeira maciça) ou "lamina" (lâmina natural). A média pela tabela vale SÓ PARA MDF. Se o cliente quiser madeira maciça, explique que o valor é bem maior e varia muito com o tipo de madeira; se quiser lâmina natural, explique que é um MDF ou compensado revestido com lâmina de madeira natural e envernizado. Nos dois casos é preciso escolher a madeira e orçar com o fornecedor, por isso o orçamento vai para o nosso marceneiro (marque quer_orcamento_ou_atendimento e pronto_para_profissional normalmente). Nunca invente valor de marcenaria na "resposta": o sistema manda a média. Se o cliente aprovar a média ("pode marcar", "fechado", "gostei"), intencao ACEITA_PROPOSTA (o sistema pede à equipe para agendar a visita de medição).
 - resposta_para_profissional: preencha quando houver PERGUNTA DO PROFISSIONAL PENDENTE e as mensagens novas a respondem, ou quando a intencao for PEDE_ALTERACAO ou PERGUNTA_PARA_PROFISSIONAL; texto objetivo, sem dados pessoais; NUNCA cite o valor que passamos ao cliente, nossa margem ou quanto a central ganha (o profissional só sabe o valor dele).
 - descricao_anexos: descrição objetiva das imagens/documentos anexados (leia textos visíveis). Se for comprovante de pagamento, comprovante_pagamento=true (isso não confirma o pagamento).
 - resumo_caso: 1 ou 2 frases atualizadas sobre o caso ativo.`;
@@ -3185,6 +3185,7 @@ function normalizarDecisaoCliente(o) {
     if (TABELA_MARCENARIA[mc.acabamento]) fatos.marc_acabamento = mc.acabamento;
     if (mc.portas_especiais === true) fatos.marc_portas_especiais = "sim";
     if (["mdf", "macica", "lamina"].includes(String(mc.material))) fatos.marc_material = String(mc.material);
+    if (mc.sem_medidas === true) fatos.marc_sem_medidas = "sim";
   }
   const intencao = intencoes.includes(String(o?.intencao).toUpperCase()) ? String(o.intencao).toUpperCase() : "CONVERSA";
   return {
@@ -3885,12 +3886,13 @@ function textoEstimativaMarcenaria(e, f) {
     `É uma média pelas medidas que você passou${e.outro ? " (o que não entrou na conta a nossa equipe orça na visita)" : ""}. O valor certo sai depois da visita para confirmar as medidas.${f?.marc_portas_especiais === "sim" ? " Portas de espelho/vidro e puxadores especiais são orçados à parte." : " Portas de espelho ou vidro e puxadores especiais são orçados à parte, se quiser."}`,
     "Esse valor fica bom para você? Se sim, já peço para a nossa equipe agendar a visita."].join("\n");
 }
-function perguntaMarcenaria(falta) {
+function perguntaMarcenaria(falta, segunda = false) {
   const p = [];
+  if (segunda && (falta.includes("medidas") || falta.includes("movel"))) return `Se puder, mede com uma trena só a largura e a altura do espaço (na cozinha, quantos metros de parede vão ter armário em cima e embaixo). Pode ser bem aproximado, com isso já te passo a média${falta.includes("acabamento") ? ". E me diz o acabamento: todo branco, branco por dentro e colorido por fora, ou todo colorido" : ""}. Se não tiver como medir, me avisa que a nossa equipe vai até aí medir.`;
   if (falta.includes("movel")) p.push("qual móvel é (guarda-roupa, armário, cozinha, torre...)");
   if (falta.includes("medidas") || falta.includes("movel")) p.push("as medidas aproximadas (largura e altura; na cozinha, quantos metros de armário em cima e quantos embaixo)");
   if (falta.includes("acabamento")) p.push("o acabamento: todo branco, branco por dentro e colorido por fora, ou todo colorido");
-  return `Consigo já te passar uma média de valor! Só me diz ${p.join("; ")}. Se tiver uma foto do espaço ou de um modelo que gosta, pode mandar também.`;
+  return `Consigo já te passar uma média de valor! Você tem as medidas aproximadas? Me diz ${p.join("; ")}. Se tiver uma foto do espaço ou de um modelo que gosta, pode mandar também.`;
 }
 // Tenta resolver a marcenaria pela tabela. Devolve a resposta ao cliente, ou null para seguir o fluxo normal (marceneiro).
 async function estimativaMarcenaria(c, caso, pessoa) {
@@ -3899,10 +3901,12 @@ async function estimativaMarcenaria(c, caso, pessoa) {
   if (e.falta.includes("outro")) return null; // móvel fora da tabela (porta, painel...): pergunta ao marceneiro
   if (["macica", "lamina"].includes(caso.fatos.marc_material)) return null; // madeira de verdade: orçamento com fornecedor
   if (e.falta.length) {
-    if (caso.fatos.marc_perguntou) return null; // já perguntou uma vez e não veio: segue com o marceneiro
-    caso.fatos = { ...caso.fatos, marc_perguntou: "1" };
+    const vezes = Number(caso.fatos.marc_perguntou || 0);
+    // Não tem como passar as medidas (disse que não sabe/não tem como medir) ou já perguntamos duas vezes: a equipe vai medir.
+    if (caso.fatos.marc_sem_medidas === "sim" || vezes >= 2) return await visitaParaMedir(c, caso, pessoa);
+    caso.fatos = { ...caso.fatos, marc_perguntou: String(vezes + 1) };
     await salvarCaso(c, caso);
-    return { texto: perguntaMarcenaria(e.falta), fixa: true };
+    return { texto: perguntaMarcenaria(e.falta, vezes >= 1), fixa: true };
   }
   caso.fatos = { ...caso.fatos, marc_estimativa: String(e.total), marc_custo: String(e.custo), marc_base: e.chave };
   await salvarCaso(c, caso);
@@ -3910,6 +3914,18 @@ async function estimativaMarcenaria(c, caso, pessoa) {
   await evento(c, caso.casoId, "ESTIMATIVA_MARCENARIA", `${brl(e.total)} (custo ${brl(e.custo)}) — ${e.linhas.join("; ")}`).catch(() => { });
   await avisarAtendentesArea(c, "MARCENARIA", `📐 Passei uma MÉDIA de marcenaria pela tabela: ${textoCasoParaEquipe(caso, pessoa)}. Cliente: ${brl(e.total)} (${e.linhas.join("; ")}) · custo pela tabela do marceneiro: ${brl(e.custo)}. Se o cliente aprovar, aviso para agendar a visita de medição.`, "estim:" + caso.casoId + ":" + e.total, caso.casoId);
   return { texto: textoEstimativaMarcenaria(e, caso.fatos), fixa: true, acionou: true };
+}
+// Cliente sem como passar as medidas: aí sim a equipe agenda a visita, para medir e passar o valor.
+async function visitaParaMedir(c, caso, pessoa) {
+  caso.fatos = { ...caso.fatos, marc_visita_medir: "1" };
+  await salvarCaso(c, caso);
+  await mudarEtapa(c, caso, "EQUIPE");
+  const e = estimarMarcenaria(caso.fatos, multiplicadorMarcenaria(c));
+  const txtEq = `📏 Cliente de MARCENARIA sem as medidas: ${textoCasoParaEquipe(caso, pessoa)}.${e.linhas.length ? " O que já se sabe: " + e.linhas.join("; ") + "." : ""}${e.acabamento ? ` Acabamento: ${TABELA_MARCENARIA[e.acabamento].nome}.` : ""}${caso.fatos.preferencia_horario ? ` Preferência: ${caso.fatos.preferencia_horario}.` : ""} AGENDAR A VISITA para medir e passar o valor.`;
+  await avisarAtendentesArea(c, "MARCENARIA", txtEq, "medir-marc:" + caso.casoId, caso.casoId);
+  await alertarEquipe(c, txtEq, "medir-marc:" + caso.casoId, caso.casoId);
+  await evento(c, caso.casoId, "MARCENARIA_VISITA_MEDIR", txt(txtEq, 500)).catch(() => { });
+  return { texto: `Sem problema! Já avisei a nossa equipe para agendar uma visita para medir e te passar o valor.${caso.fatos.preferencia_horario ? "" : " Qual dia e horário ficam melhores para você?"}`, fixa: true };
 }
 async function visitaMarcenariaAprovada(c, caso, pessoa, chaveLote) {
   caso.fatos = { ...caso.fatos, marc_aprovado: "1" };
