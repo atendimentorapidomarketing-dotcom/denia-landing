@@ -3249,3 +3249,55 @@ test("Marcenaria, como combinado: o orçamento é pedido ao Marcos (só orçamen
   assert.equal(cons[0]?.prestador_nome, "Marcos", JSON.stringify(cons));
   assert.match(a.ultimoPara(CLI), /orçamento ao nosso marceneiro[\s\S]*equipe agenda/);
 });
+
+test("Marcenaria pela tabela do marceneiro: pergunta o que falta, passa a média, recalcula se mudar o acabamento e, aprovado, pede à equipe a visita de medição", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO, MARCENARIA_ESTIMATIVA: "sim" } });
+  await (await api(a, "/platform/professionals", { method: "POST", body: JSON.stringify({ nome: "Marcos", telefone: "21 98888-7777", area: "MARCENARIA", so_orcamento: true }) })).json();
+  a.avancar(3600000); await a.cron();
+  const base = { intencao: "NOVO_PEDIDO", quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, categoria_confianca: "ALTA",
+    fatos: { servico: "guarda-roupa planejado", problema: "fazer guarda-roupa planejado", categoria: "MARCENARIA", bairro: "Tijuca" } };
+  // 1) Sem medidas nem acabamento: pergunta tudo de uma vez, sem chamar o marceneiro.
+  a.llmCliente = () => decisao({ ...base, novo_pedido: true, resposta: "Que legal!" });
+  await a.cliente(CLI, "Quero orçamento de um guarda-roupa planejado, moro na Tijuca");
+  assert.match(a.ultimoPara(CLI), /média de valor[\s\S]*medidas aproximadas[\s\S]*branco por dentro e colorido por fora/);
+  assert.equal(a.DB.q("SELECT * FROM d30_consultas").length, 0, "não pergunta ao marceneiro");
+  // 2) Com medidas e acabamento: média pela tabela (2,4 × 2,6 m × R$ 1.800 = R$ 11.232 → R$ 11.250).
+  a.llmCliente = () => decisao({ ...base, resposta: "Anotado!", marcenaria: { itens: [{ tipo: "armario", nome: "guarda-roupa", largura_m: 2.4, altura_m: "260" }], acabamento: "branco_dentro_cor_fora" } });
+  await a.cliente(CLI, "Tem 2,40 de largura e 2,60 de altura, branco por dentro e amadeirado por fora");
+  const media = a.ultimoPara(CLI);
+  assert.match(media, /fica em média R\$ 11\.250/);
+  assert.match(media, /guarda-roupa: 2,40 × 2,60 m = 6,24 m²/);
+  assert.match(media, /visita para confirmar as medidas[\s\S]*espelho ou vidro[\s\S]*orçados à parte/);
+  assert.equal(a.DB.q("SELECT * FROM d30_consultas").length, 0);
+  assert.equal(a.DB.q("SELECT etapa FROM d30_casos")[0].etapa, "AGUARDANDO_CLIENTE");
+  // 3) Muda para todo branco: nova média (6,24 × R$ 1.300 = R$ 8.112 → R$ 8.100).
+  a.llmCliente = () => decisao({ resposta: "Claro!", intencao: "PEDE_ALTERACAO", marcenaria: { itens: [{ tipo: "armario", nome: "guarda-roupa", largura_m: 2.4, altura_m: 2.6 }], acabamento: "branco" } });
+  await a.cliente(CLI, "E se for todo branco?");
+  assert.match(a.ultimoPara(CLI), /todo em MDF branco, fica em média R\$ 8\.100/);
+  // 4) Aprovou: a equipe é avisada para agendar a visita de medição; ninguém consulta o marceneiro.
+  a.llmCliente = () => decisao({ resposta: "Combinado!", intencao: "ACEITA_PROPOSTA" });
+  await a.cliente(CLI, "Fechado, pode marcar a visita");
+  assert.match(a.ultimoPara(CLI), /Já avisei a nossa equipe para agendar a visita, só para confirmar as medidas\. Qual dia e horário/);
+  assert.ok(a.telegram.some(t => /APROVOU a média de marcenaria \(R\$ 8\.100\)[\s\S]*AGENDAR A VISITA/.test(t)), a.telegram.join("\n---\n"));
+  assert.equal(a.DB.q("SELECT * FROM d30_consultas").length, 0);
+});
+
+test("Marcenaria pela tabela: cozinha por metro linear (cima e baixo separados) e torre pela altura; porta de madeira vai ao marceneiro", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO, MARCENARIA_ESTIMATIVA: "sim" } });
+  await (await api(a, "/platform/professionals", { method: "POST", body: JSON.stringify({ nome: "Marcos", telefone: "21 98888-7777", area: "MARCENARIA", so_orcamento: true }) })).json();
+  a.avancar(3600000); await a.cron();
+  // (3 + 3,5 + 2,6) × R$ 2.150 = R$ 19.565 → R$ 19.550
+  a.llmCliente = () => decisao({ resposta: "Ótimo!", intencao: "NOVO_PEDIDO", novo_pedido: true, quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, categoria_confianca: "ALTA",
+    fatos: { servico: "cozinha planejada", problema: "fazer cozinha planejada", categoria: "MARCENARIA", bairro: "Méier" },
+    marcenaria: { itens: [{ tipo: "cozinha_cima", largura_m: 3 }, { tipo: "cozinha_baixo", largura_m: 3.5 }, { tipo: "torre", altura_m: 2.6, largura_m: 0.7 }], acabamento: "cor_total" } });
+  await a.cliente(CLI, "Cozinha toda preta: 3 m em cima, 3,5 m embaixo e uma torre até o teto (2,60)");
+  const m = a.ultimoPara(CLI);
+  assert.match(m, /todo em MDF colorido, fica em média R\$ 19\.550/);
+  assert.match(m, /armário de cima da cozinha: 3,00 m linear = R\$ 6\.450[\s\S]*armário de baixo da cozinha: 3,50 m linear = R\$ 7\.525[\s\S]*torre: 2,60 m de altura = R\$ 5\.590/);
+  // Porta de madeira não está na tabela: segue para o marceneiro.
+  a.llmCliente = () => decisao({ resposta: "Vou ver!", intencao: "NOVO_PEDIDO", novo_pedido: true, quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, categoria_confianca: "ALTA",
+    fatos: { servico: "porta de madeira sob medida", problema: "fabricar porta de madeira", categoria: "MARCENARIA", bairro: "Méier" },
+    marcenaria: { itens: [{ tipo: "outro", nome: "porta de madeira" }], acabamento: "" } });
+  await a.cliente(CLI2, "Quero fazer uma porta de madeira maciça sob medida, no Méier");
+  assert.equal(a.DB.q("SELECT prestador_nome FROM d30_consultas")[0]?.prestador_nome, "Marcos");
+});

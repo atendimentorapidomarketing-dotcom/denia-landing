@@ -52,7 +52,9 @@ export async function criarAmbiente({ inicio = "2026-10-07T14:00:00-03:00", env:
     DB: amb.DB, MEMORIA: amb.KV, OPENAI_API_KEY: "sk-test", WHATSAPP_TOKEN: "tok", WHATSAPP_VERIFY_TOKEN: "verify",
     PAINEL_SENHA: "senha-de-teste-123", TELEGRAM_BOT_TOKEN: "tg", TELEGRAM_CHAT_ID: "1", JANELA_AGRUPAMENTO_MS: "0",
     // Testes rodam como no plano pago (limite alto); o teste do limite usa LIMITE_CHAMADAS baixo.
-    LIMITE_CHAMADAS: "1000", __agora: () => amb.agora, ...extra
+    LIMITE_CHAMADAS: "1000",
+    // Os cenários antigos testam o caminho do marceneiro; os da média pela tabela ligam com MARCENARIA_ESTIMATIVA: "sim".
+    MARCENARIA_ESTIMATIVA: "nao", __agora: () => amb.agora, ...extra
   };
   amb.registro = [];
   globalThis.fetch = async (url, op = {}) => {
