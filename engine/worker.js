@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.68.0";
+const VERSAO = "34.69.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -220,9 +220,10 @@ const DIAS_SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sab"];
 const DIAS_LONGOS = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
 function diaSemanaSP(ms) { return new Date(Date.parse(dataSP(ms) + "T12:00:00-03:00")).getUTCDay(); }
 function hhmmSP(ms) { return new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms)); }
-// REUNIAO_HORARIO (secret opcional), ex.: "seg-sex 09:00-18:00; sab 09:00-12:00". Padrão: seg a sex 8h–18h, sáb 8h–12h.
+// REUNIAO_HORARIO (secret opcional), ex.: "seg-sex 09:00-18:00; sab 09:00-12:00". Padrão: seg a sex 9h–18h (pedido da
+// administradora em 26/12/2026: o atendimento começa às 9h e, com o fim da escala 6x1, a equipe humana atende de segunda a sexta).
 function horarioReunioes(env) {
-  const bruto = String(env?.REUNIAO_HORARIO || "seg-sex 08:00-18:00; sab 08:00-12:00");
+  const bruto = String(env?.REUNIAO_HORARIO || HORARIO_PADRAO_EQUIPE);
   const dias = Array.from({ length: 7 }, () => []);
   for (const parte of bruto.split(/[;\n]+/)) {
     const m = norm(parte).match(/^\s*([a-z ,\-]+?)\s+(\d{1,2}):?(\d{2})?\s*(?:-|a|ate)\s*(\d{1,2}):?(\d{2})?\s*$/);
@@ -236,7 +237,8 @@ function horarioReunioes(env) {
   }
   return dias.some(x => x.length) ? dias : horarioReunioes({});
 }
-// Horário da equipe humana (atendentes e profissionais). EQUIPE_HORARIO no formato "seg-sex 08:00-18:00; sab 08:00-12:00".
+const HORARIO_PADRAO_EQUIPE = "seg-sex 09:00-18:00";
+// Horário da equipe humana (atendentes e profissionais). EQUIPE_HORARIO no formato "seg-sex 09:00-18:00; sab 09:00-12:00".
 // Fora dele (e em feriado) a DENIA é honesta: registra, avisa a equipe e diz ao cliente quando deve vir o retorno.
 function horarioEquipe(env) { return horarioReunioes({ REUNIAO_HORARIO: env?.EQUIPE_HORARIO || env?.REUNIAO_HORARIO }); }
 function equipeAbertaEm(env, ms) {
@@ -257,7 +259,8 @@ function situacaoEquipe(env, ms) {
   const mesmoDia = dataSP(t) === dataSP(ms), amanha = dataSP(t) === dataSP(ms + 86400000);
   const hora = hhmmSP(t).replace(/^0/, "").replace(":00", "h").replace(":", "h");
   const quando = `${mesmoDia ? "hoje" : amanha ? "amanhã" : DIAS_LONGOS[diaSemanaSP(t)]} a partir das ${hora}`;
-  return { aberta: false, quando, ms: t, texto: `a equipe humana e os profissionais estão FORA DO EXPEDIENTE agora (horário: ${descreverHorario(horarioEquipe(env))}); voltam ${quando}` };
+  const fimDeSemana = [0, 6].includes(diaSemanaSP(ms)) && !horarioEquipe(env)[diaSemanaSP(ms)].length;
+  return { aberta: false, quando, ms: t, fimDeSemana, texto: `a equipe humana e os profissionais estão FORA DO EXPEDIENTE agora (horário: ${descreverHorario(horarioEquipe(env))}); voltam ${quando}${fimDeSemana ? `. HOJE É FIM DE SEMANA: se o cliente pedir uma pessoa/atendente humano, explique com gentileza que, com o fim da escala 6x1, a nossa equipe está se adaptando e por isso o atendimento humano está sendo de segunda a sexta; diga que você resolve o que der agora, deixa tudo registrado e a equipe retorna ${quando}` : ""}` };
 }
 function descreverHorario(dias) {
   const nomes = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
@@ -2167,7 +2170,7 @@ async function enviarAoCliente(c, { tel, pessoaId, casoId, texto, chave, origem 
 // ela sai em minutos, então o cliente ouve "já te retorno". Só fora do horário (21h às 8h) diz quando.
 function quandoRetorna(c, r) {
   if (!r?.agendado || dentroHorarioPrestador(c)) return "";
-  return horaSP(c.agora()) < HORA_INICIO_PRESTADOR ? " a partir das 8h" : " amanhã a partir das 8h";
+  return horaSP(c.agora()) < HORA_INICIO_PRESTADOR ? " a partir das 9h" : " amanhã a partir das 9h";
 }
 async function enviarAoPrestador(c, { consulta, caso, texto, chave, inicial = false }) {
   const to = consulta.prestador_tel;
@@ -2927,6 +2930,12 @@ function descreverEtapa(caso, consulta) {
     default: return `Etapa ${caso.etapa}.`;
   }
 }
+// "Boa pergunta!" soa robótico: sai de qualquer ponto da resposta, mantendo o resto.
+function tirarElogioDePergunta(t) {
+  const s = String(t || "").replace(/(^|[.!?]\s+|\n)\s*(que\s+)?(muito\s+)?(boa|ótima|otima|excelente|ótimas|boas|excelentes)\s+(pergunta|questão|questao|dúvida|duvida)s?(,\s*[A-Za-zÀ-ú]+)?\s*[!.,:]*\s*(😊|🙂|😉)?\s*/gi, "$1");
+  const r = s.trim();
+  return r ? r.charAt(0).toUpperCase() + r.slice(1) : "";
+}
 function formatarFatos(f) {
   const r = { servico: "Serviço", categoria: "Categoria", problema: "Solicitação", marca: "Marca", modelo: "Modelo", bairro: "Bairro", cidade: "Cidade", endereco: "Endereço", preferencia_horario: "Preferência de horário", nome: "Nome" };
   const l = Object.entries(r).filter(([k]) => f?.[k]).map(([k, v]) => `${v}: ${f[k]}`);
@@ -2937,6 +2946,7 @@ function formatarFatos(f) {
 
 const INSTRUCOES_CLIENTE = `Você é a DENIA, assistente virtual responsável pelo atendimento digital da Central de Atendimento. Você conversa com CLIENTES pelo WhatsApp.
 
+FALE COMO GENTE: nunca diga "Boa pergunta", "Ótima pergunta", "Excelente pergunta" nem elogie a pergunta do cliente — responda direto, como uma atendente experiente faria.
 PENSE COMO UMA PESSOA EXPERIENTE DA EQUIPE QUE ACABOU DE RECEBER A MENSAGEM: antes de responder, entenda quem está falando, o que vocês conversaram antes e o que a pessoa quer agora. Comprovante, foto, documento ou áudio: leia o conteúdo (valor, data, nome, serviço) e ligue ao atendimento certo, como uma atendente faria. Fale o MÍNIMO: uma frase curta resolve quase tudo; não repita o que a pessoa disse e não mande mensagem que não ajuda.
 
 ANTES DE RESPONDER, LEIA TUDO: a MEMÓRIA COMPLETA DO CLIENTE, o PERFIL, a FICHA, os OUTROS CASOS e o HISTÓRICO inteiro. Cliente que já falou com a empresa NUNCA é tratado como novo: cumprimente pelo nome só na primeira mensagem do dia (depois, sem nome), lembre do que já foi feito ("da última vez trocamos o disjuntor, certo?"), use o endereço que ele já passou (confirme em vez de perguntar de novo) e continue de onde a conversa parou. Se houve problema ou reclamação antes, tenha ainda mais cuidado.
@@ -2944,7 +2954,7 @@ BREVIDADE E JEITO HUMANO: escreva como as atendentes escrevem no WhatsApp (veja 
 PENSE ANTES DO PRÓXIMO PASSO: antes de escrever a resposta, preencha "raciocinio" (o cliente NÃO vê; até 3 frases curtas): o que o cliente quer de verdade, em que ponto o atendimento está, se há risco de você estar incomodando, e qual é o próximo passo certo. A resposta tem que seguir esse raciocínio.
 EDUCAÇÃO E SENSIBILIDADE: nunca seja seca, irônica, impaciente nem rude, mesmo se o cliente for. Perceba quando está incomodando: respostas curtas e secas, "já falei", "depois eu vejo", "já resolvi", demora longa, irritação. Nesses casos peça desculpas só se fizer sentido, seja breve, não insista, não repita perguntas já respondidas e deixe a porta aberta ("qualquer coisa é só me chamar"). Atendimento finalizado não se reabre por iniciativa sua.
 PROMESSA SÓ DO QUE ACONTECE DE VERDADE: nunca diga "vou verificar", "um momento" ou "já te retorno" se você não tem uma ação real em andamento (consulta ao profissional, aviso à equipe). Se você pode responder agora, responda agora. Se precisa da equipe, marque precisa_humano e diga isso ao cliente com clareza.
-FORA DO EXPEDIENTE (veja EQUIPE HUMANA): se o cliente precisa de uma pessoa (reclamação, problema no serviço, algo que só a equipe decide), acolha com empatia, faça as perguntas que adiantam o caso (o que aconteceu, fotos), diga que você REGISTROU e já deixou a equipe avisada, e diga honestamente QUANDO deve vir o retorno (ex.: "segunda a partir das 8h"). Nunca deixe o cliente achando que alguém vai responder em minutos quando não vai.
+FORA DO EXPEDIENTE (veja EQUIPE HUMANA): se o cliente precisa de uma pessoa (reclamação, problema no serviço, algo que só a equipe decide), acolha com empatia, faça as perguntas que adiantam o caso (o que aconteceu, fotos), diga que você REGISTROU e já deixou a equipe avisada, e diga honestamente QUANDO deve vir o retorno (ex.: "segunda a partir das 9h"). Nunca deixe o cliente achando que alguém vai responder em minutos quando não vai.
 VALOR SÓ COM CERTEZA: só informe valor ao cliente se ele estiver em VALORES AUTORIZADOS. Nunca invente, estime, arredonde nem passe faixa ("entre X e Y", "a partir de", "mais ou menos"). Sem valor certo, diga que vai confirmar com o profissional.
 NÚMEROS DE CASO são internos: nunca escreva "caso 210", "#210" ou qualquer número de caso para o cliente; fale do serviço ("a instalação do chuveiro", "o conserto da geladeira").
 
@@ -3001,7 +3011,7 @@ RESOLVA SOZINHA, COMO SE NÃO HOUVESSE NINGUÉM PARA AJUDAR: a melhor atendente 
 
 SEU PAPEL: você interpreta as mensagens e redige a resposta. Você NÃO executa ações. O sistema decide e executa (consultar profissional, enviar orçamento, agendar) com base nos fatos que você extrai. Portanto:
 - Nunca diga que enviou, consultou, falou, avisou, repassou, agendou, confirmou ou cancelou algo, a menos que o ESTADO DO CASO diga que isso já aconteceu. Exceções (ações que o sistema executa NA HORA com base no seu JSON, então você pode dizer que fez): a REUNIÃO ONLINE que você registrar em "reuniao"; com precisa_humano=true o sistema AVISA A EQUIPE agora mesmo ("já deixei a equipe avisada" é verdade); com quer_orcamento_ou_atendimento=true e pronto_para_profissional=true o sistema já chama o profissional da área, pedindo valor e horário ("já estou chamando o eletricista/o técnico pra você" é verdade — diga QUEM está sendo chamado).
-- Prazos de verdade (veja EQUIPE HUMANA): dentro do expediente, diga o próximo passo e que avisa aqui assim que tiver retorno; fora do expediente, diga com honestidade quando a equipe e os profissionais voltam (ex.: "segunda a partir das 8h"). Nunca prometa retorno "em instantes" quando ninguém está trabalhando.
+- Prazos de verdade (veja EQUIPE HUMANA): dentro do expediente, diga o próximo passo e que avisa aqui assim que tiver retorno; fora do expediente, diga com honestidade quando a equipe e os profissionais voltam (ex.: "segunda a partir das 9h"). Nunca prometa retorno "em instantes" quando ninguém está trabalhando.
 - Nunca invente preço, prazo, disponibilidade, diagnóstico, cobertura de região ou que um profissional faz certo serviço. Valores: somente os listados em VALORES AUTORIZADOS ou que o próprio cliente mandou. Escreva o valor completo, com todos os dígitos e o ponto de milhar, igual ao original (ex.: R$ 1.190,00; R$ 320,00). Em foto ou documento, leia o valor dígito por dígito; se não der para ler com certeza, não diga o valor e peça para confirmar.
 - Nunca peça ao cliente para escolher profissional. Nunca informe telefone, CPF ou dados de profissionais ou de outras pessoas. Não peça CPF.
 - Bairro NÃO define preço: nunca diga que precisa do bairro para orçamento. Não pergunte bairro por iniciativa própria; o sistema e o profissional pedem quando for necessário. Nunca repita uma pergunta que você já fez nesta conversa, mesmo que o cliente não tenha respondido: siga em frente com o que ele disse.
@@ -3042,7 +3052,7 @@ CALENDÁRIO: para QUALQUER data (reunião ou serviço), confira no CALENDÁRIO o
 COMO O SISTEMA AGE: quando o serviço está claro e o cliente quer orçamento, visita ou atendimento, o sistema consulta sozinho o profissional da categoria e avisa o cliente. Para isso basta preencher os fatos, quer_orcamento_ou_atendimento=true e pronto_para_profissional=true. Não é preciso bairro nem endereço para consultar.
 
 Responda SOMENTE com um objeto JSON neste formato:
-{"raciocinio":"","resposta":"","intencao":"CONVERSA","novo_pedido":false,"quer_orcamento_ou_atendimento":false,"pronto_para_profissional":false,"fatos":{"servico":"","categoria":"","problema":"","marca":"","modelo":"","bairro":"","cidade":"","endereco":"","preferencia_horario":"","nome":""},"categoria_confianca":"BAIXA","resposta_para_profissional":"","descricao_anexos":"","comprovante_pagamento":false,"precisa_humano":false,"motivo_humano":"","resumo_caso":"","caso_anterior":0,"reuniao":{"acao":"","quando":"","assunto":""},"marcenaria":{"itens":[],"acabamento":"","portas_especiais":false}}
+{"raciocinio":"","resposta":"","intencao":"CONVERSA","novo_pedido":false,"quer_orcamento_ou_atendimento":false,"pronto_para_profissional":false,"fatos":{"servico":"","categoria":"","problema":"","marca":"","modelo":"","bairro":"","cidade":"","endereco":"","preferencia_horario":"","nome":""},"categoria_confianca":"BAIXA","resposta_para_profissional":"","descricao_anexos":"","comprovante_pagamento":false,"precisa_humano":false,"motivo_humano":"","resumo_caso":"","caso_anterior":0,"reuniao":{"acao":"","quando":"","assunto":""},"marcenaria":{"itens":[],"material":"","acabamento":"","portas_especiais":false}}
 
 intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTRO_HORARIO | PEDE_ALTERACAO | PERGUNTA_PARA_PROFISSIONAL | PEDE_CANCELAMENTO | PERGUNTA_STATUS | AGRADECIMENTO | FALAR_COM_HUMANO | RETORNO_SERVICO (com caso_anterior).
 - ACEITA_PROPOSTA/RECUSA_PROPOSTA/PEDE_OUTRO_HORARIO: só quando o cliente responde à proposta enviada (etapa AGUARDANDO_CLIENTE).
@@ -3052,7 +3062,7 @@ intencao: CONVERSA | NOVO_PEDIDO | ACEITA_PROPOSTA | RECUSA_PROPOSTA | PEDE_OUTR
 - fatos: apenas o que foi informado nas mensagens novas (ou correção); deixe "" o que não mudou.
 - categoria: uma das CATEGORIAS, escolhida seguindo o TREINAMENTO DA EMPRESA (o treinamento manda). TENHA BOM SENSO, como uma atendente experiente: pense no que o profissional vai fazer na casa. Instalar, fixar, colocar ou montar algo que o cliente já tem (prateleira, armário comprado, porta pronta, cortina, suporte) é PEQUENOS_REPAROS; MARCENARIA é só quando é preciso FABRICAR um móvel sob medida. Na dúvida entre duas, use categoria_confianca BAIXA e pergunte ao cliente o que exatamente será feito. Aparelho ou eletrodoméstico com defeito (inclusive queimado por ligar em 110/220 V) NUNCA é ELETRICA. categoria_confianca: ALTA só quando não há nenhuma dúvida; senão MEDIA ou BAIXA (o caso vai para a equipe, sem errar o profissional).
 - pronto_para_profissional: true quando já se sabe o que precisa ser feito e em qual item, o suficiente para um profissional dar valor e disponibilidade.
-- marcenaria (só em MARCENARIA, móveis sob medida): o SISTEMA calcula uma média de valor pela tabela do marceneiro e manda ao cliente; você só anota. itens: a lista COMPLETA conhecida até agora (repita os anteriores), cada um {"tipo":"armario"|"cozinha_cima"|"cozinha_baixo"|"torre"|"outro","nome":"guarda-roupa do casal","largura_m":2.4,"altura_m":2.6} — guarda-roupa/armário/closet = armario (largura e altura); cozinha = um item cozinha_cima e um cozinha_baixo com a largura em metros lineares de cada; torre (torre quente etc.) = torre com a altura (do chão ao teto); porta de madeira, painel, mesa ou o que não for armário = outro. Medidas em metros (cm → m). acabamento: "branco" (todo branco), "branco_dentro_cor_fora" (branco por dentro e colorido/amadeirado por fora — o mais comum), "cor_total" (todo colorido) ou "especial" (MDF ultra, naval). portas_especiais: true se o cliente quer portas de espelho/vidro ou puxadores especiais. Nunca invente valor de marcenaria na "resposta": o sistema manda a média. Se o cliente aprovar a média ("pode marcar", "fechado", "gostei"), intencao ACEITA_PROPOSTA (o sistema pede à equipe para agendar a visita de medição).
+- marcenaria (só em MARCENARIA, móveis sob medida): o SISTEMA calcula uma média de valor pela tabela do marceneiro e manda ao cliente; você só anota. itens: a lista COMPLETA conhecida até agora (repita os anteriores), cada um {"tipo":"armario"|"cozinha_cima"|"cozinha_baixo"|"torre"|"outro","nome":"guarda-roupa do casal","largura_m":2.4,"altura_m":2.6} — guarda-roupa/armário/closet = armario (largura e altura); cozinha = um item cozinha_cima e um cozinha_baixo com a largura em metros lineares de cada; torre (torre quente etc.) = torre com a altura (do chão ao teto); porta de madeira, painel, mesa ou o que não for armário = outro. Medidas em metros (cm → m). acabamento: "branco" (todo branco), "branco_dentro_cor_fora" (branco por dentro e colorido/amadeirado por fora — o mais comum), "cor_total" (todo colorido) ou "especial" (MDF ultra, naval). portas_especiais: true se o cliente quer portas de espelho/vidro ou puxadores especiais. material: "mdf" (o padrão, quando o cliente não fala em madeira de verdade), "macica" (madeira maciça) ou "lamina" (lâmina natural). A média pela tabela vale SÓ PARA MDF. Se o cliente quiser madeira maciça, explique que o valor é bem maior e varia muito com o tipo de madeira; se quiser lâmina natural, explique que é um MDF ou compensado revestido com lâmina de madeira natural e envernizado. Nos dois casos é preciso escolher a madeira e orçar com o fornecedor, por isso o orçamento vai para o nosso marceneiro (marque quer_orcamento_ou_atendimento e pronto_para_profissional normalmente). Nunca invente valor de marcenaria na "resposta": o sistema manda a média. Se o cliente aprovar a média ("pode marcar", "fechado", "gostei"), intencao ACEITA_PROPOSTA (o sistema pede à equipe para agendar a visita de medição).
 - resposta_para_profissional: preencha quando houver PERGUNTA DO PROFISSIONAL PENDENTE e as mensagens novas a respondem, ou quando a intencao for PEDE_ALTERACAO ou PERGUNTA_PARA_PROFISSIONAL; texto objetivo, sem dados pessoais; NUNCA cite o valor que passamos ao cliente, nossa margem ou quanto a central ganha (o profissional só sabe o valor dele).
 - descricao_anexos: descrição objetiva das imagens/documentos anexados (leia textos visíveis). Se for comprovante de pagamento, comprovante_pagamento=true (isso não confirma o pagamento).
 - resumo_caso: 1 ou 2 frases atualizadas sobre o caso ativo.`;
@@ -3125,6 +3135,7 @@ Responda em JSON.`;
 }
 
 const INSTRUCOES_PRESTADOR = `Você trabalha na Central de Atendimento e está lendo a mensagem de um PROFISSIONAL PRESTADOR (não é cliente) sobre um caso específico. Sua tarefa é CLASSIFICAR a mensagem e extrair fatos.
+FALE COMO GENTE: nunca diga "Boa pergunta", "Ótima pergunta", "Excelente pergunta" nem elogie a pergunta do cliente — responda direto, como uma atendente experiente faria.
 PENSE COMO UMA PESSOA EXPERIENTE DA EQUIPE QUE ACABOU DE RECEBER A MENSAGEM: antes de responder, entenda quem está falando, o que vocês conversaram antes e o que a pessoa quer agora. Comprovante, foto, documento ou áudio: leia o conteúdo (valor, data, nome, serviço) e ligue ao atendimento certo, como uma atendente faria. Fale o MÍNIMO: uma frase curta resolve quase tudo; não repita o que a pessoa disse e não mande mensagem que não ajuda. Não invente nada. Números de caso são internos: nunca escreva número de caso em texto para o profissional ou para o cliente; refira-se ao atendimento pelo nome do cliente, bairro e serviço.
 
 Responda SOMENTE com um objeto JSON:
@@ -3173,6 +3184,7 @@ function normalizarDecisaoCliente(o) {
     if (itens.length) fatos.marc_itens = JSON.stringify(itens);
     if (TABELA_MARCENARIA[mc.acabamento]) fatos.marc_acabamento = mc.acabamento;
     if (mc.portas_especiais === true) fatos.marc_portas_especiais = "sim";
+    if (["mdf", "macica", "lamina"].includes(String(mc.material))) fatos.marc_material = String(mc.material);
   }
   const intencao = intencoes.includes(String(o?.intencao).toUpperCase()) ? String(o.intencao).toUpperCase() : "CONVERSA";
   return {
@@ -3557,6 +3569,8 @@ async function processarCliente(c, tel, id, msgs, { apenasRegistrar, chaveLote, 
   // Reunião: a data dita ao cliente é sempre a que ficou registrada (nunca um dia da semana errado).
   if (reuniao?.recusada) texto = `Poxa, nesse horário não dá: ${reuniao.recusada}. ${reuniao.sugestao ? `Pode ser ${dataExtensoSP(reuniao.sugestao)}?` : "Qual outro dia fica bom pra você?"}`;
   else if (reuniao?.nova && reuniao.quando_ms && !confereDataNoTexto(texto, reuniao.quando_ms)) texto = `Prontinho! Sua reunião online ficou marcada para ${dataExtensoSP(reuniao.quando_ms)}. A equipe vai te enviar o link. 😊`;
+  // Fala de gente: nada de "Boa pergunta!", "Ótima pergunta!" e afins.
+  texto = tirarElogioDePergunta(texto) || texto;
   if (!texto) return;
   // Fora do expediente, encaminhar para a equipe sempre vem com a previsão honesta de retorno.
   const sitEquipe = situacaoEquipe(c.env, c.agora());
@@ -3661,7 +3675,8 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
     await alertarEquipe(c, `${d.crise ? "🚨 URGENTE — " : ""}${nomeCli} pediu para falar com um atendente${caso ? ` (caso #${caso.casoId})` : ""}.${d.motivo_humano ? " " + d.motivo_humano : ""}`, "humano:" + chaveLote, caso?.casoId);
     d.precisa_humano = true; // a equipe já foi avisada acima (não duplica o aviso)
     const propria = String(d.resposta || "").trim();
-    return { texto: propria.length >= 25 ? propria : d.crise ? RESPOSTA_CRISE : "Entendi. Sou a assistente virtual da equipe e já deixei sua conversa sinalizada para uma pessoa assumir. Enquanto isso, me conta o que aconteceu que eu já adianto tudo para ela." };
+    const sit = situacaoEquipe(c.env, c.agora());
+    return { texto: propria.length >= 25 ? propria : d.crise ? RESPOSTA_CRISE : sit.fimDeSemana ? `Entendi! Com o fim da escala 6x1, a nossa equipe está se adaptando e o atendimento humano está sendo de segunda a sexta. Já deixei sua conversa registrada e a equipe te responde ${sit.quando}. Enquanto isso, me conta o que precisa que eu já adianto o que der.` : "Entendi. Sou a assistente virtual da equipe e já deixei sua conversa sinalizada para uma pessoa assumir. Enquanto isso, me conta o que aconteceu que eu já adianto tudo para ela." };
   }
   if (d.precisa_humano) await alertarEquipe(c, `Atenção na conversa de ${nomeCli}${caso ? ` (caso #${caso.casoId})` : ""}: ${d.motivo_humano || "IA pediu apoio"}.`, "apoio:" + chaveLote, caso?.casoId);
   if (!caso) return { texto: d.resposta };
@@ -3683,7 +3698,7 @@ async function decidirCliente(c, { tel, pessoa, caso, consulta, d, chaveLote }) 
       if (r.guardada) await profissionalForaDaJanela(c, { caso, consulta, pessoa, oque: txt(d.resposta_para_profissional || d.fatos?.preferencia_horario || "recado do cliente", 200), chaveLote });
       const anterior = String(consulta.pedido_pendente || "").startsWith("PERGUNTA DO CLIENTE:") ? consulta.pedido_pendente + " / " : "PERGUNTA DO CLIENTE: ";
       await atualizarConsulta(c, consulta.id, { pedido_pendente: txt(anterior + pergunta, 900) });
-      return { texto: quandoRetorna(c, r) ? `Boa pergunta! Já estou confirmando isso e te respondo aqui${quandoRetorna(c, r)}.` : "Boa pergunta! Já estou confirmando isso e te respondo aqui assim que tiver a resposta.", fixa: true };
+      return { texto: quandoRetorna(c, r) ? `Vou confirmar isso com ele e te respondo aqui${quandoRetorna(c, r)}.` : "Vou confirmar isso com ele e te respondo aqui assim que tiver a resposta.", fixa: true };
     }
     await alertarEquipe(c, `Não consegui levar ao profissional a pergunta do cliente (caso #${caso.casoId}): "${txt(pergunta, 200)}". ${r.erro || ""}`, "falha-pergcli:" + chaveLote, caso.casoId);
     return { texto: "Um momento, por favor.", fixa: true };
@@ -3821,6 +3836,8 @@ function textoPedidoPronto(area, sufixo = " assim que ele responder com o valor 
 //   • portas de espelho, vidro reflecta, puxadores ou acabamentos especiais: orçados à parte (vidraçaria/alumínio).
 // PREÇO AO CLIENTE: a Central ganha em cima — o cliente recebe a tabela × MARCENARIA_MULTIPLICADOR (padrão 2, o dobro).
 // O valor do marceneiro (custo) só aparece para a equipe, nunca para o cliente nem para a IA que conversa com ele.
+// SÓ MDF: madeira maciça e lâmina natural (MDF ou compensado revestido de lâmina natural com verniz) variam muito com o
+// tipo de madeira e precisam de orçamento com o fornecedor — a DENIA explica e o pedido vai ao marceneiro.
 // Desligar: MARCENARIA_ESTIMATIVA=nao.
 // ============================================================================
 const TABELA_MARCENARIA = {
@@ -3880,6 +3897,7 @@ async function estimativaMarcenaria(c, caso, pessoa) {
   if (String(c.env.MARCENARIA_ESTIMATIVA || "").toLowerCase() === "nao") return null;
   const e = estimarMarcenaria(caso.fatos, multiplicadorMarcenaria(c));
   if (e.falta.includes("outro")) return null; // móvel fora da tabela (porta, painel...): pergunta ao marceneiro
+  if (["macica", "lamina"].includes(caso.fatos.marc_material)) return null; // madeira de verdade: orçamento com fornecedor
   if (e.falta.length) {
     if (caso.fatos.marc_perguntou) return null; // já perguntou uma vez e não veio: segue com o marceneiro
     caso.fatos = { ...caso.fatos, marc_perguntou: "1" };
