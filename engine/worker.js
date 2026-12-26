@@ -37,7 +37,7 @@
 // ============================================================================
 
 import { comNucleo, blindarTextoDaEmpresa, definirCerebro } from "../src/nucleo.js";
-const VERSAO = "34.69.0";
+const VERSAO = "34.70.0";
 const SCHEMA_VERSAO = "34.32.0"; // mude sempre que acrescentar tabela ou índice (senão o banco de produção não recebe)
 const EMPRESA_ID = 1;
 const PHONE_ID_PADRAO = "473474732510163";
@@ -5193,6 +5193,7 @@ async function cron(c) {
   if (sobram(c) > 20) await varrerPedidosDeNaoContato(c).catch(e => console.error("varrer não contatar", e?.message));
   await unificarMarcosQezia(c).catch(e => console.error("marcos/qezia", e?.message));
   await ajusteCentral202612(c).catch(e => console.error("ajuste central", e?.message));
+  await treinoMarcenariaHorario202612(c).catch(e => console.error("treino marcenaria", e?.message));
   if (sobram(c) > 20) await fecharOrcamentos(c).catch(e => console.error("fechar orçamentos", e?.message));
   if (sobram(c) > 20) await pendenciasDoDia(c).catch(e => console.error("pendências do dia", e?.message));
   if (sobram(c) > 20) await acompanharServicos(c).catch(e => console.error("acompanhamento de serviços", e?.message));
@@ -5392,6 +5393,46 @@ async function varrerPedidosDeNaoContato(c) {
 //   ao Marcos, desfaz. Atendente cadastrada na marcenaria vira "atendente da área" (recebe avisos, faz visitas).
 // - Os dois Carlos (estofador e ar-condicionado/lava e seca) só recebem o contato do cliente.
 // - Flávio (chaveiro) fica por último na fila: só é chamado quando o chaveiro principal não pode.
+// Uma vez (pedido da administradora, 26/12/2026): leva ao TREINAMENTO (visível e editável no painel) o que a DENIA já
+// segue no código — marcenaria pela tabela (preços PARA O CLIENTE, já com a margem da Central; o valor do marceneiro
+// nunca entra no treinamento, porque o que está lá pode ser dito ao cliente), só MDF, horário e fim de semana.
+// Acrescenta no fim dos campos, sem apagar nada; fica uma versão nova (dá para voltar em Treinamento → Versões).
+const TREINO_MARCENARIA_202612 = {
+  precos: `MARCENARIA (móveis planejados em MDF) — valores médios POR METRO QUADRADO para o cliente:
+- Todo em MDF branco: R$ 2.600 o m²
+- MDF especial (ultra, naval): R$ 3.200 o m²
+- Branco por dentro e colorido/amadeirado por fora (o mais pedido em cozinha e quarto): R$ 3.600 o m²
+- Todo em MDF colorido: R$ 4.300 o m²`,
+  procedimentos: `MARCENARIA — COMO PASSAR A MÉDIA (o sistema calcula e manda; nunca faça a conta de cabeça):
+1. Pergunte numa mensagem só o que faltar: qual móvel, as medidas aproximadas (largura e altura; na cozinha, quantos metros de armário em cima e quantos embaixo) e o acabamento (todo branco, branco por dentro e colorido por fora, ou todo colorido). Foto ajuda.
+2. Guarda-roupa, armário de quarto e closet (1 m ou mais de altura): por metro quadrado (largura × altura).
+3. Armário com menos de 1 m de altura: por metro linear (só a largura).
+4. Cozinha: armário de cima e armário de baixo, cada um por metro linear, separados.
+5. Torre (ex.: torre quente): pela altura, do chão ao teto, considerando até 1 m de largura.
+6. É sempre uma MÉDIA: o valor certo sai depois da visita para confirmar as medidas. Se o cliente aprovar, a equipe agenda a visita.
+7. Portas de espelho ou vidro (reflecta), puxadores e acabamentos especiais são orçados à parte (vidraçaria/alumínio).
+8. A tabela é SÓ PARA MDF. Madeira maciça: o valor é bem maior e varia com o tipo de madeira. Lâmina natural: é um MDF ou compensado revestido com lâmina de madeira natural e envernizado. Nos dois casos é preciso escolher a madeira e orçar com o fornecedor — o orçamento vai para o nosso marceneiro.
+9. Porta de madeira, painel, mesa e o que não for armário também vão para o marceneiro.`,
+  informacoes: `HORÁRIO DE ATENDIMENTO (atualizado em 26/12/2026 — vale mais que qualquer horário diferente escrito acima):
+- Atendimento humano de segunda a sexta, a partir das 9h. Nunca diga que começa às 8h.
+- Sábado e domingo: se o cliente pedir uma pessoa, explique com gentileza que, com o fim da escala 6x1, a nossa equipe está se adaptando e por isso o atendimento humano está sendo de segunda a sexta; resolva o que der e diga que a equipe retorna na segunda a partir das 9h.`
+};
+async function treinoMarcenariaHorario202612(c) {
+  if (await c.db.prepare("SELECT 1 ok FROM d30_meta WHERE chave='treino_marcenaria_202612'").first().catch(() => null)) return;
+  const atual = await carregarTreinamento(c);
+  const parcial = {};
+  for (const [k, bloco] of Object.entries(TREINO_MARCENARIA_202612)) {
+    const antes = String(atual?.dados?.[k] || "");
+    if (antes.includes(bloco.split("\n")[0])) continue; // já está lá
+    parcial[k] = (antes.trim() ? antes.replace(/\s+$/, "") + "\n\n" : "") + bloco;
+  }
+  if (Object.keys(parcial).length) {
+    const r = await salvarTreinamento(c, parcial, "DENIA (tabela do marceneiro e horário — 26/12/2026)", false);
+    if (!r.ok) throw new Error("treinamento não salvo: " + (r.codigo || "erro"));
+  }
+  await c.db.prepare("INSERT OR REPLACE INTO d30_meta(chave,valor) VALUES('treino_marcenaria_202612',?)").bind(JSON.stringify({ ms: c.agora(), campos: Object.keys(parcial) })).run();
+}
+
 async function ajusteCentral202612(c) {
   if (await c.db.prepare("SELECT 1 ok FROM d30_meta WHERE chave='ajuste_central_202612'").first().catch(() => null)) return;
   const feito = { ms: c.agora(), acoes: [] };
