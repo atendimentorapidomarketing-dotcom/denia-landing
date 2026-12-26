@@ -1,5 +1,16 @@
 # Changelog — DENIA Engine
 
+## 34.67.0 (plataforma 3.134.0)
+
+- Marcenaria pela tabela do marceneiro (passada por ele à equipe em 25/12/2026): a DENIA passa ao cliente uma MÉDIA
+  sem perguntar ao marceneiro. Por m² (largura × altura) em armários de 1 m ou mais de altura; por metro linear abaixo
+  de 1 m; cozinha com armário de cima e de baixo por metro linear, separados; torre pela altura (até 1 m de largura).
+  Valores base: todo branco R$ 1.300; MDF especial (ultra, naval) R$ 1.600; branco por dentro e colorido por fora
+  R$ 1.800; todo colorido R$ 2.150. Portas de espelho/vidro e puxadores especiais: à parte. Se falta móvel, medida ou
+  acabamento, pergunta tudo numa mensagem (uma vez; depois segue com o marceneiro). Se o cliente muda medida ou
+  acabamento, recalcula. Aprovou: a equipe (Telegram) e a atendente da marcenaria são avisadas para AGENDAR A VISITA de
+  medição. O que não está na tabela (porta, painel, mesa) continua indo ao marceneiro. Desligar: MARCENARIA_ESTIMATIVA=nao.
+
 ## 34.66.0 (plataforma 3.134.0)
 
 - Memória da conversa com a equipe no Telegram: tudo o que a equipe escreve e o que a DENIA responde fica em
