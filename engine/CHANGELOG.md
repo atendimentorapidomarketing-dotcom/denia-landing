@@ -1,5 +1,12 @@
 # Changelog — DENIA Engine
 
+## 34.68.0 (plataforma 3.134.0)
+
+- Marcenaria: o cliente recebe a tabela do marceneiro × 2 (a Central ganha em cima; `MARCENARIA_MULTIPLICADOR`, padrão
+  2). O valor do marceneiro (custo) fica só para a equipe — nos avisos da atendente e do Telegram aparecem os dois
+  ("Cliente: R$ 22.450 · custo pela tabela do marceneiro: R$ 11.250") — e nunca vai para o cliente nem para a IA que
+  conversa com ele.
+
 ## 34.67.0 (plataforma 3.134.0)
 
 - Marcenaria pela tabela do marceneiro (passada por ele à equipe em 25/12/2026): a DENIA passa ao cliente uma MÉDIA
