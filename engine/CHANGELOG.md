@@ -1,5 +1,13 @@
 # Changelog — DENIA Engine
 
+## 34.70.0 (plataforma 3.134.0)
+
+- Treinamento: uma vez (`treino_marcenaria_202612`), acrescenta no fim dos campos, sem apagar nada e numa versão nova
+  ("DENIA (tabela do marceneiro e horário — 26/12/2026)"): preços de marcenaria POR m² PARA O CLIENTE (o valor do
+  marceneiro nunca entra no treinamento), o passo a passo da média (m², metro linear, cozinha, torre, visita, portas
+  especiais, só MDF, maciça e lâmina vão ao marceneiro) e o horário (seg–sex a partir das 9h; fim de semana: aviso
+  da escala 6x1).
+
 ## 34.69.0 (plataforma 3.134.0)
 
 - Marcenaria: a média pela tabela vale SÓ PARA MDF. Madeira maciça (valor bem maior, varia com a madeira) e lâmina

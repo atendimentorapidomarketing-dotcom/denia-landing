@@ -3329,3 +3329,20 @@ test("Fala de gente: tira 'Boa pergunta' da resposta; no sábado, quem pede uma 
   await a.cliente(CLI, "Quero falar com uma pessoa");
   assert.match(a.ultimoPara(CLI), /fim da escala 6x1[\s\S]*segunda a sexta[\s\S]*segunda-feira a partir das 9h/);
 });
+
+test("Treinamento recebe uma vez a marcenaria (preço ao cliente, nunca o do marceneiro), só MDF e o horário das 9h, sem apagar nada", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO } });
+  await (await api(a, "/platform/training", { method: "POST", body: JSON.stringify({ precos: "Chaveiro: R$ 150", informacoes: "Atendemos no Rio." }) })).json().catch(() => null);
+  a.DB.q("DELETE FROM d30_meta WHERE chave='treino_marcenaria_202612'");
+  await a.cron(); await a.cron();
+  const t = JSON.parse(a.DB.q("SELECT json FROM d30_treinamento ORDER BY versao DESC LIMIT 1")[0].json);
+  assert.match(t.precos, /Branco por dentro e colorido\/amadeirado por fora[^\n]*R\$ 3\.600 o m²/);
+  assert.doesNotMatch(t.precos + t.procedimentos, /1\.300|1\.800|2\.150/, "o valor do marceneiro não vai para o treinamento");
+  assert.match(t.procedimentos, /SÓ PARA MDF[\s\S]*Madeira maciça[\s\S]*Lâmina natural/);
+  assert.match(t.informacoes, /segunda a sexta, a partir das 9h[\s\S]*escala 6x1/);
+  assert.equal((t.precos.match(/MARCENARIA \(móveis planejados em MDF\)/g) || []).length, 1, "uma vez só");
+  assert.match(t.precos, /^Chaveiro: R\$ 150\n\nMARCENARIA/, "o que já existia continua");
+  assert.match(t.informacoes, /^Atendemos no Rio\./);
+  const autores = a.DB.q("SELECT autor FROM d30_treinamento").map(x => x.autor);
+  assert.ok(autores.some(x => /tabela do marceneiro/.test(x)), "fica uma versão com o nome");
+});
