@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { criarAmbiente } from "./harness.mjs";
@@ -223,7 +224,7 @@ test("À noite a consulta fica para as 8h (cron), sem mandar nada ao prestador",
   const a = await criarAmbiente({ inicio: "2026-10-07T22:30:00-03:00" });
   await iniciarConsultaChaveiro(a);
   assert.equal(a.para(CHAVEIRO).length, 0);
-  assert.match(a.ultimoPara(CLI), /a partir das 8h/);
+  assert.match(a.ultimoPara(CLI), /a partir das 9h/);
   await a.cron();
   assert.equal(a.para(CHAVEIRO).length, 0, "cron não envia fora do horário");
   a.avancar(10 * 3600 * 1000);
@@ -645,7 +646,7 @@ test("V30.4 — ponte contínua: cada dúvida do cliente vai ao profissional e a
   a.llmCliente = () => decisao({ resposta: "Vou confirmar com o profissional.", intencao: "PERGUNTA_PARA_PROFISSIONAL", resposta_para_profissional: "A fechadura nova está inclusa no valor?" });
   await a.cliente(CLI, "A fechadura nova está inclusa?");
   assert.match(a.ultimoPara(CHAVEIRO), /o cliente de Botafogo perguntou: A fechadura nova está inclusa no valor\?/);
-  assert.match(a.ultimoPara(CLI), /Já estou confirmando isso e te respondo aqui/);
+  assert.match(a.ultimoPara(CLI), /Vou confirmar isso com ele e te respondo aqui/);
 
   a.llmPrestador = (e) => { assert.match(e, /PERGUNTA DO CLIENTE: A fechadura nova/); return prest({ tipo: "RESPONDE", mensagem_para_cliente: "Sim, a fechadura nova já está inclusa." }); };
   await a.cliente(CHAVEIRO, "Sim, já inclui a fechadura");
@@ -1157,7 +1158,7 @@ test("Reunião online: a DENIA marca, avisa o Telegram da Central, não duplica,
 });
 
 test("Reunião online e feriados: calendário certo na conversa, recusa feriado/domingo/fora do horário e sugere outro dia", async () => {
-  const a = await criarAmbiente({ inicio: "2026-11-16T10:00:00-03:00" }); // segunda-feira
+  const a = await criarAmbiente({ inicio: "2026-11-16T10:00:00-03:00", env: { REUNIAO_HORARIO: "seg-sex 08:00-18:00; sab 08:00-12:00" } }); // segunda-feira
   let entrada = "";
   a.llmCliente = e => { entrada = e; return decisao({ resposta: "Que dia fica bom?" }); };
   await a.cliente(CLI, "Quero marcar uma reunião online", { nome: "Marcos" });
@@ -1770,7 +1771,7 @@ test("A DENIA assume: diz que ela vai verificar, nunca joga para o profissional"
   assert.doesNotMatch(a.ultimoPara(CLI), /profissional/i);
   a.llmCliente = () => decisao({ resposta: "Boa pergunta! Vou verificar isso com o técnico e já te retorno.", intencao: "CONVERSA" });
   await a.cliente(CLI, "Vocês dão garantia?");
-  assert.equal(a.ultimoPara(CLI), "Boa pergunta! Vou verificar isso e já te retorno.");
+  assert.equal(a.ultimoPara(CLI), "Vou verificar isso e já te retorno.", "sem \"Boa pergunta\"");
 });
 
 test("Economia: tarefas internas no modelo econômico, cliente no principal, e 'ok' do profissional sem IA", async () => {
@@ -1867,7 +1868,7 @@ test("Horário comercial: com a equipe falando com o profissional, a consulta es
 test("Madrugada: diz que verifica a partir das 8h (hoje), não amanhã", async () => {
   const a = await criarAmbiente({ inicio: "2026-10-07T06:30:00-03:00" });
   await iniciarConsultaChaveiro(a);
-  assert.match(a.ultimoPara(CLI), /a partir das 8h/);
+  assert.match(a.ultimoPara(CLI), /a partir das 9h/);
   assert.doesNotMatch(a.ultimoPara(CLI), /amanh/);
 });
 
@@ -2334,7 +2335,7 @@ test("Pergunta do cliente para profissional fora da janela de 24 h: equipe avisa
   a.metaFalha = corpo => corpo.to === CHAVEIRO ? { code: 131047, message: "Re-engagement message" } : null;
   a.llmCliente = () => decisao({ resposta: "Vou confirmar.", intencao: "PERGUNTA_PARA_PROFISSIONAL", resposta_para_profissional: "Quanto tempo demora o serviço?" });
   await a.cliente(CLI, "Quanto tempo demora?");
-  assert.match(a.ultimoPara(CLI), /Já estou confirmando/);
+  assert.match(a.ultimoPara(CLI), /Vou confirmar isso com ele/);
   assert.ok(a.telegram.some(t => /está esperando resposta de Anderson \(chaveiro\)[\s\S]*Quanto tempo demora/.test(t)), "equipe avisada na hora: " + a.telegram.slice(-3).join(" | "));
   // Segunda pergunta: avisa de novo (não fica calado depois da primeira vez).
   a.llmCliente = () => decisao({ resposta: "Vou confirmar.", intencao: "PERGUNTA_PARA_PROFISSIONAL", resposta_para_profissional: "Precisa levar a chave?" });
@@ -2811,19 +2812,20 @@ test("Promessa sem retorno: 'vou verificar' e 15 min de silêncio → equipe avi
   assert.equal(a.para(CLI).length, n + 1, "uma vez só");
 });
 
-test("Sábado à noite: reclamação vai à equipe e o cliente sabe que o retorno vem segunda a partir das 8h; promessa com equipe fechada avisa quando", async () => {
+test("Sábado à noite: reclamação vai à equipe e o cliente sabe que o retorno vem segunda a partir das 9h; promessa com equipe fechada avisa quando", async () => {
   const a = await criarAmbiente({ inicio: "2026-12-19T22:30:00-03:00" });
   let entrada = "";
   a.llmCliente = (e) => { entrada = e; return decisao({ resposta: "Sinto muito por isso! Pode me mandar fotos? Vou passar para a nossa equipe.", precisa_humano: true, motivo_humano: "reclamação do serviço" }); };
   await a.cliente(CLI, "O sofá ficou manchado, estou muito chateada", { nome: "Paula" });
-  assert.match(entrada, /FORA DO EXPEDIENTE[\s\S]*voltam segunda-feira a partir das 8h/);
-  assert.match(a.ultimoPara(CLI), /fora do horário agora, o retorno deve vir segunda-feira a partir das 8h\.$/);
+  assert.match(entrada, /FORA DO EXPEDIENTE[\s\S]*voltam segunda-feira a partir das 9h/);
+  assert.match(entrada, /HOJE É FIM DE SEMANA[\s\S]*fim da escala 6x1[\s\S]*segunda a sexta/, "explica o atendimento humano de segunda a sexta");
+  assert.match(a.ultimoPara(CLI), /fora do horário agora, o retorno deve vir segunda-feira a partir das 9h\.$/);
   assert.ok(a.telegram.some(t => /reclamação do serviço/.test(t)), "a equipe fica avisada");
   // Com a promessa vaga e ninguém respondendo, o retorno honesto também diz quando.
   a.llmCliente = () => decisao({ resposta: "Um momento, por favor." });
   await a.cliente(CLI, "E aí?");
   a.avancar(16 * 60000); await a.cron();
-  assert.match(a.ultimoPara(CLI), /fora do horário de atendimento, o retorno deve vir segunda-feira a partir das 8h/);
+  assert.match(a.ultimoPara(CLI), /fora do horário de atendimento, o retorno deve vir segunda-feira a partir das 9h/);
 });
 
 test("Prova de atendimento: situações difíceis passam pelo mesmo cérebro, com data e hora de cada uma, e recebem nota", async () => {
@@ -3301,4 +3303,29 @@ test("Marcenaria pela tabela: cozinha por metro linear (cima e baixo separados) 
     marcenaria: { itens: [{ tipo: "outro", nome: "porta de madeira" }], acabamento: "" } });
   await a.cliente(CLI2, "Quero fazer uma porta de madeira maciça sob medida, no Méier");
   assert.equal(a.DB.q("SELECT prestador_nome FROM d30_consultas")[0]?.prestador_nome, "Marcos");
+});
+
+const require_worker_src = () => readFileSync(new URL("../worker.js", import.meta.url), "utf8");
+test("Marcenaria: a média é só para MDF — madeira maciça ou lâmina natural vai ao marceneiro (orçar com fornecedor)", async () => {
+  const a = await criarAmbiente({ env: { DENIA_PLATFORM_SERVICE_TOKEN: SERVICO, MARCENARIA_ESTIMATIVA: "sim" } });
+  await (await api(a, "/platform/professionals", { method: "POST", body: JSON.stringify({ nome: "Marcos", telefone: "21 98888-7777", area: "MARCENARIA", so_orcamento: true }) })).json();
+  a.avancar(3600000); await a.cron();
+  let entrada = "";
+  a.llmCliente = (e) => { entrada = e; return decisao({ resposta: "Madeira maciça tem valor bem maior e depende da madeira; vou pedir ao nosso marceneiro.", intencao: "NOVO_PEDIDO", novo_pedido: true, quer_orcamento_ou_atendimento: true, pronto_para_profissional: true, categoria_confianca: "ALTA",
+    fatos: { servico: "guarda-roupa em madeira maciça", problema: "fazer guarda-roupa", categoria: "MARCENARIA", bairro: "Tijuca" },
+    marcenaria: { itens: [{ tipo: "armario", largura_m: 2, altura_m: 2.5 }], material: "macica", acabamento: "cor_total" } }); };
+  await a.cliente(CLI, "Quero um guarda-roupa de madeira maciça, 2 m por 2,5 m, na Tijuca");
+  assert.match(require_worker_src(), /A média pela tabela vale SÓ PARA MDF[\s\S]*madeira maciça[\s\S]*lâmina natural/);
+  assert.equal(a.DB.q("SELECT prestador_nome FROM d30_consultas")[0]?.prestador_nome, "Marcos");
+  assert.doesNotMatch(a.ultimoPara(CLI), /fica em média/);
+});
+
+test("Fala de gente: tira 'Boa pergunta' da resposta; no sábado, quem pede uma pessoa ouve que o atendimento humano é de segunda a sexta (fim da escala 6x1)", async () => {
+  const a = await criarAmbiente({ inicio: "2026-12-26T11:00:00-03:00" }); // sábado
+  a.llmCliente = () => decisao({ resposta: "Boa pergunta! Atendemos na Tijuca, sim." });
+  await a.cliente(CLI, "Vocês atendem na Tijuca?");
+  assert.equal(a.ultimoPara(CLI), "Atendemos na Tijuca, sim.");
+  a.llmCliente = () => decisao({ resposta: "", intencao: "FALAR_COM_HUMANO" });
+  await a.cliente(CLI, "Quero falar com uma pessoa");
+  assert.match(a.ultimoPara(CLI), /fim da escala 6x1[\s\S]*segunda a sexta[\s\S]*segunda-feira a partir das 9h/);
 });

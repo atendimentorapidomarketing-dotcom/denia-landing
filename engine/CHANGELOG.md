@@ -1,5 +1,17 @@
 # Changelog — DENIA Engine
 
+## 34.69.0 (plataforma 3.134.0)
+
+- Marcenaria: a média pela tabela vale SÓ PARA MDF. Madeira maciça (valor bem maior, varia com a madeira) e lâmina
+  natural (MDF ou compensado revestido de lâmina natural e envernizado) precisam escolher a madeira e orçar com o
+  fornecedor: a DENIA explica e o orçamento vai ao marceneiro (`marcenaria.material`).
+- Horário: a equipe humana atende de segunda a sexta, a partir das 9h (padrão `seg-sex 09:00-18:00`, também para
+  reuniões; `EQUIPE_HORARIO`/`REUNIAO_HORARIO` continuam mandando se definidos). "a partir das 8h" virou 9h nas falas.
+- Fim de semana: quem pede uma pessoa ouve que, com o fim da escala 6x1, a equipe está se adaptando e o atendimento
+  humano está sendo de segunda a sexta, com o dia e a hora do retorno.
+- Fala de gente: "Boa pergunta", "Ótima pergunta" e afins saem das respostas (regra no prompt + limpeza automática); a
+  frase fixa da ponte com o profissional virou "Vou confirmar isso com ele e te respondo aqui…".
+
 ## 34.68.0 (plataforma 3.134.0)
 
 - Marcenaria: o cliente recebe a tabela do marceneiro × 2 (a Central ganha em cima; `MARCENARIA_MULTIPLICADOR`, padrão
