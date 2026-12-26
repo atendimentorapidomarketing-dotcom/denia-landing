@@ -1,5 +1,14 @@
 # Changelog — DENIA Engine
 
+## 34.71.0 (plataforma 3.134.0)
+
+- Marcenaria sem visita de início: a dica fixa da área ("se precisar de visita, diga que a equipe agenda") virou, na
+  marcenaria, "nunca ofereça visita no começo — pergunte se o cliente tem as medidas, o sistema passa a média e a
+  visita só é marcada depois que ele aceitar". A pergunta começa com "Você tem as medidas aproximadas?"; se não vierem,
+  insiste uma vez com a dica da trena; se o cliente não tiver como medir (`marcenaria.sem_medidas`) ou depois da segunda
+  pergunta, a equipe é avisada no Telegram para AGENDAR A VISITA PARA MEDIR (o marceneiro não é mais chamado nesses
+  casos). A regra vale mais que qualquer instrução antiga do treinamento que mande marcar visita de início.
+
 ## 34.70.0 (plataforma 3.134.0)
 
 - Treinamento: uma vez (`treino_marcenaria_202612`), acrescenta no fim dos campos, sem apagar nada e numa versão nova
