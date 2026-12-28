@@ -5753,3 +5753,32 @@ test("WhatsApp por coexistência (igual à Central): a administradora geral ativ
   assert.equal(e.disponivel, true, "vale para todas as empresas"); assert.equal(e.config_id, "998877665544");
   assert.equal((await p.req(`/api/orgs/${id}/zap/config`, { metodo: "POST", quem: "novo", corpo: { modo: "IA" } })).dados.modo, "IA", "a empresa escolhe a IA antes de conectar");
 });
+
+test("WhatsApp — coexistência indo e voltando da Meta (sem janela): acha o número liberado e conecta; pedido usado não vale de novo", async () => {
+  const p = await criarPlataforma({ META_APP_ID: "1234567890", META_APP_SECRET: "a".repeat(32), META_WA_CONFIG_ID: "998877", SITE_URL: "https://denia-ai.test" });
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const org = (await p.req("/api/admin/organizacoes", { metodo: "POST", quem: "admin", corpo: { nome: "Loja Volta" } })).dados.id;
+  const ini = await p.req(`/api/orgs/${org}/zap/embedded/iniciar?coex=1`, { quem: "admin" });
+  assert.equal(ini.status, 200, JSON.stringify(ini.dados));
+  const u = new URL(ini.dados.url);
+  assert.equal(u.hostname, "www.facebook.com"); assert.equal(u.searchParams.get("config_id"), "998877");
+  assert.equal(u.searchParams.get("redirect_uri"), "https://denia-ai.test/api/meta/retorno", "mesmo endereço já liberado no app da Meta");
+  assert.match(u.searchParams.get("extras"), /whatsapp_business_app_onboarding/);
+  const state = u.searchParams.get("state"); assert.match(state, /^zap_[0-9a-f]{36}$/);
+  p.meta = url => {
+    if (url.includes("oauth/access_token")) { assert.match(url, /redirect_uri=/); return { access_token: "EAAT" + "y".repeat(60) }; }
+    if (url.includes("debug_token")) return { data: { granular_scopes: [{ scope: "whatsapp_business_management", target_ids: ["111222333444"] }] } };
+    if (url.includes("111222333444/phone_numbers")) return { data: [{ id: "555666777888", display_phone_number: "+55 21 99999-0000" }] };
+    if (url.includes("/subscribed_apps") || url.includes("/smb_app_data")) return { success: true };
+    if (url.includes("/555666777888?")) return { display_phone_number: "+55 21 99999-0000", verified_name: "Loja" };
+    return {};
+  };
+  const volta = await p.req(`/api/meta/retorno?code=codigo&state=${state}`, {});
+  assert.equal(volta.status, 200);
+  const html = await volta.r.text();
+  assert.match(html, /WhatsApp conectado/, html.slice(0, 300));
+  assert.equal(p.env.DB.q(`SELECT phone_number_id FROM plt_zap_contas WHERE org_id=${org}`)[0].phone_number_id, "555666777888");
+  assert.equal(p.metaChamadas.filter(c => c.url.includes("555666777888/smb_app_data")).length, 2, "traz contatos e histórico do app");
+  const de_novo = await p.req(`/api/meta/retorno?code=codigo&state=${state}`, {});
+  assert.match(await de_novo.r.text(), /expirou/);
+});

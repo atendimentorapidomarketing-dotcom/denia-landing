@@ -85,6 +85,90 @@ async function hmacHex(segredo, texto) {
   return [...new Uint8Array(await crypto.subtle.sign("HMAC", k, e.encode(texto)))].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 function iguais(a, b) { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0; }
+const baseSite = (request, env) => {
+  const site = String(env?.SITE_URL || "").trim().replace(/\/+$/, "");
+  if (/^https:\/\/[^/\s]+$/.test(site)) return site;
+  const u = new URL(request.url);
+  const local = /^(localhost|127\.|\[::1\])/.test(u.hostname) || u.hostname.endsWith(".test");
+  return local ? u.origin : `https://${u.host.replace(/^www\./i, "")}`;
+};
+// Troca o código da Meta pelo token, confere o número, assina o webhook e grava a conexão. Sem phone_number_id
+// (conexão indo e voltando da Meta), descobre a conta e o número que o login liberou.
+async function concluirCadastroWa(env, k, { request, sessao, orgId, code, pnid, waba, coexistencia, redirectUri, agora }) {
+  const app = String(env.META_APP_ID || "").trim(), segredo = String(env.META_APP_SECRET || "").trim();
+  const pegar = async (caminho, params, token) => {
+    const u = new URL(`${GRAPH}/${caminho}`); for (const [a, b] of Object.entries(params || {})) u.searchParams.set(a, b);
+    const resp = await fetch(u.toString(), { headers: token ? { authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(20000) });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(cortar(d?.error?.error_user_msg || d?.error?.message || `HTTP ${resp.status}`, 300));
+    return d;
+  };
+  let token;
+  try { token = (await pegar("oauth/access_token", { client_id: app, client_secret: segredo, code, ...(redirectUri ? { redirect_uri: redirectUri } : {}) })).access_token; }
+  catch (e) { return { erro: "A Meta recusou a autorização: " + e.message, status: 400 }; }
+  const avisos = [];
+  if (!pnid || !waba) {
+    let wabas = [];
+    try {
+      const dbg = await pegar("debug_token", { input_token: token, access_token: `${app}|${segredo}` });
+      wabas = [...new Set((dbg?.data?.granular_scopes || []).filter(g => /whatsapp_business_(management|messaging)/.test(g.scope)).flatMap(g => g.target_ids || []).map(String))];
+    } catch (e) { return { erro: "Não consegui ler na Meta qual conta do WhatsApp foi liberada: " + e.message, status: 502 }; }
+    const numeros = [];
+    for (const w of wabas.slice(0, 5)) {
+      try { for (const n of (await pegar(`${w}/phone_numbers`, { fields: "id,display_phone_number,verified_name", limit: "50" }, token)).data || []) numeros.push({ waba: w, id: String(n.id), numero: n.display_phone_number || "" }); }
+      catch (e) { avisos.push(`Conta ${w}: ${e.message}`); }
+    }
+    if (!numeros.length) return { erro: "O login do Facebook terminou, mas nenhum número do WhatsApp foi liberado. Tente de novo e, na janela da Meta, escolha o número e vá até o fim.", status: 400 };
+    const livres = [];
+    for (const n of numeros) if (!(await env.DB.prepare("SELECT 1 FROM plt_zap_contas WHERE phone_number_id=? AND org_id<>?").bind(n.id, orgId).first())) livres.push(n);
+    const esc = livres[0] || numeros[0];
+    if (numeros.length > 1) avisos.push(`A Meta liberou ${numeros.length} números (${numeros.map(n => n.numero || n.id).join(", ")}); conectei o ${esc.numero || esc.id}.`);
+    pnid = esc.id; waba = esc.waba;
+  }
+  const outra = await env.DB.prepare("SELECT org_id FROM plt_zap_contas WHERE phone_number_id=? AND org_id<>?").bind(pnid, orgId).first();
+  if (outra) return { erro: "Esse número já está conectado em outra empresa da plataforma.", status: 409 };
+  // O número precisa ser da conta do WhatsApp que esse login da Meta liberou: ninguém conecta o número de outra empresa.
+  try {
+    const nums = await pegar(`${waba}/phone_numbers`, { fields: "id", limit: "100" }, token);
+    if (!(nums?.data || []).some(n => String(n.id) === pnid)) return { erro: "Esse número não pertence à conta do WhatsApp liberada no login do Facebook. Escolha o número certo e tente de novo.", status: 400 };
+  } catch { return { erro: "Não consegui conferir o número na Meta. Tente de novo.", status: 502 }; }
+  const post = async (caminho, corpoJ) => { const resp = await fetch(`${GRAPH}/${caminho}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(corpoJ || {}), signal: AbortSignal.timeout(20000) }); const d = await resp.json().catch(() => ({})); if (!resp.ok) throw new Error(cortar(d?.error?.error_user_msg || d?.error?.message || `HTTP ${resp.status}`, 300)); return d; };
+  try { await post(`${waba}/subscribed_apps`); } catch (e) { avisos.push("Assinatura do webhook: " + e.message); }
+  if (coexistencia) {
+    // Traz os contatos e o histórico das conversas do aplicativo (a Meta permite nas primeiras 24 h).
+    for (const tipo of ["smb_app_state_sync", "history"]) { try { await post(`${pnid}/smb_app_data`, { messaging_product: "whatsapp", sync_type: tipo }); } catch (e) { avisos.push(`Sincronização (${tipo}): ${e.message}`); } }
+  } else {
+    try { await post(`${pnid}/register`, { messaging_product: "whatsapp", pin: String(100000 + Math.floor(Math.random() * 899999)) }); } catch (e) { avisos.push("Registro do número: " + e.message); }
+  }
+  let info = { numero: "", nome: "" };
+  try { info = await conferirNumero(pnid, token); } catch (e) { return { erro: e.message, status: 400 }; }
+  await env.DB.prepare(`INSERT INTO plt_zap_contas(org_id,phone_number_id,waba_id,numero,nome_verificado,token_cifrado,ativo,modo,config,atualizado_ms) VALUES(?,?,?,?,?,?,1,'BOTOES','{}',?)
+    ON CONFLICT(org_id) DO UPDATE SET phone_number_id=excluded.phone_number_id, waba_id=excluded.waba_id, numero=excluded.numero, nome_verificado=excluded.nome_verificado, token_cifrado=excluded.token_cifrado, atualizado_ms=excluded.atualizado_ms`)
+    .bind(orgId, pnid, waba, info.numero, info.nome, await k.cifrar(env, token), agora).run();
+  await k.auditar(env, request, sessao, orgId, "WHATSAPP", `Conectou o WhatsApp pelo Facebook${coexistencia ? " (coexistência com o app)" : ""}: ${info.numero || pnid}`);
+  return { ok: true, numero: info.numero, avisos };
+}
+// Volta da Meta (state "zap_…"): conclui a conexão e mostra uma página simples que leva de volta ao painel.
+export async function retornoZapEmbedded(request, env, k) {
+  const url = new URL(request.url);
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const pagina = (titulo, linhas) => new Response(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(titulo)} — DENIA</title><link rel="stylesheet" href="/assets/css/base.css"></head><body style="display:grid;place-items:center;min-height:100vh;padding:20px"><main class="cartao vidro" style="max-width:520px"><h1 style="font-size:22px">${esc(titulo)}</h1>${linhas.map(l => `<p>${esc(l)}</p>`).join("")}<p><a class="btn btn-primario" href="/app#/chatbot/conexao">Voltar para a DENIA</a></p></main></body></html>`, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  const nonce = String(url.searchParams.get("state") || "").slice(4);
+  if (!/^[0-9a-f]{36}$/.test(nonce)) return pagina("Conexão expirada", ["Volte à DENIA e clique em conectar de novo."]);
+  const chave = "zapemb_" + nonce;
+  const linha = await env.DB.prepare("SELECT valor FROM plt_meta WHERE chave=?").bind(chave).first().catch(() => null);
+  await env.DB.prepare("DELETE FROM plt_meta WHERE chave=?").bind(chave).run().catch(() => {});
+  let reg = null; try { reg = linha?.valor ? JSON.parse(await k.decifrar(env, linha.valor)) : null; } catch { reg = null; }
+  const agora = k.agora(env);
+  if (!reg || reg.e < agora) return pagina("Conexão expirada", ["Este pedido de conexão já foi usado ou expirou. Volte à DENIA e clique em conectar de novo."]);
+  if (url.searchParams.get("error")) return pagina("Conexão cancelada", ["A conexão foi cancelada na janela da Meta. Nada foi alterado."]);
+  const code = String(url.searchParams.get("code") || "");
+  if (!code) return pagina("Conexão não concluída", ["A Meta não devolveu a autorização. Tente de novo."]);
+  const sessao = { usuario: { id: reg.u, email: reg.email, super_admin: reg.sa } };
+  const res = await concluirCadastroWa(env, k, { request, sessao, orgId: reg.o, code, coexistencia: reg.coex, redirectUri: reg.base + "/api/meta/retorno", agora });
+  if (res.erro) return pagina("Conexão não concluída", [res.erro]);
+  return pagina("WhatsApp conectado ✅", [`Número ${res.numero || ""} ligado à DENIA.`, reg.coex ? "Você continua usando o aplicativo WhatsApp Business no celular. O que a equipe responder por lá aparece na DENIA, e ela pausa naquela conversa." : "O número agora funciona pela DENIA.", ...(res.avisos || []).map(x => "Atenção: " + x)]);
+}
 // ID da configuração do Cadastro incorporado do WhatsApp: a variável do servidor vale primeiro; senão, o que a
 // administradora geral colou no painel.
 async function configCadastroWa(env) {
@@ -1278,39 +1362,25 @@ export async function rotasZap(request, env, k, orgId, papel, resto) {
     const { corpo, erro } = await ler(); if (erro) return erro;
     const code = String(corpo.code || "").trim(), pnid = digitos(corpo.phone_number_id), waba = digitos(corpo.waba_id);
     if (!code || !/^\d{8,20}$/.test(pnid) || !/^\d{8,20}$/.test(waba)) return json({ erro: "A Meta não devolveu o número escolhido. Tente de novo e conclua todas as etapas da janela do Facebook." }, 400);
-    const outra = await env.DB.prepare("SELECT org_id FROM plt_zap_contas WHERE phone_number_id=? AND org_id<>?").bind(pnid, orgId).first();
-    if (outra) return json({ erro: "Esse número já está conectado em outra empresa da plataforma." }, 409);
-    const chamar = async (m, caminho, params, corpoJ) => {
-      const u = new URL(`${GRAPH}/${caminho}`); for (const [a, b] of Object.entries(params || {})) u.searchParams.set(a, b);
-      const resp = await fetch(u.toString(), { method: m, headers: corpoJ ? { "content-type": "application/json", authorization: `Bearer ${params?.__token || ""}` } : {}, body: corpoJ ? JSON.stringify(corpoJ) : undefined, signal: AbortSignal.timeout(20000) });
-      const d = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(cortar(d?.error?.error_user_msg || d?.error?.message || `HTTP ${resp.status}`, 300));
-      return d;
-    };
-    let token;
-    try { token = (await chamar("GET", "oauth/access_token", { client_id: String(env.META_APP_ID).trim(), client_secret: String(env.META_APP_SECRET).trim(), code })).access_token; }
-    catch (e) { return json({ erro: "A Meta recusou a autorização: " + e.message }, 400); }
-    // O número precisa ser da conta do WhatsApp que esse login da Meta liberou: ninguém conecta o número de outra empresa.
-    try {
-      const nums = await fetch(`${GRAPH}/${waba}/phone_numbers?fields=id&limit=100`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) }).then(x => x.json()).catch(() => ({}));
-      if (!(nums?.data || []).some(n => String(n.id) === pnid)) return json({ erro: "Esse número não pertence à conta do WhatsApp liberada no login do Facebook. Escolha o número certo e tente de novo." }, 400);
-    } catch { return json({ erro: "Não consegui conferir o número na Meta. Tente de novo." }, 502); }
-    const avisos = [];
-    const post = async (caminho, corpoJ) => { const u = `${GRAPH}/${caminho}`; const resp = await fetch(u, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(corpoJ || {}), signal: AbortSignal.timeout(20000) }); const d = await resp.json().catch(() => ({})); if (!resp.ok) throw new Error(cortar(d?.error?.error_user_msg || d?.error?.message || `HTTP ${resp.status}`, 300)); return d; };
-    try { await post(`${waba}/subscribed_apps`); } catch (e) { avisos.push("Assinatura do webhook: " + e.message); }
-    if (corpo.coexistencia) {
-      // Traz os contatos e o histórico das conversas do aplicativo (a Meta permite nas primeiras 24 h).
-      for (const tipo of ["smb_app_state_sync", "history"]) { try { await post(`${pnid}/smb_app_data`, { messaging_product: "whatsapp", sync_type: tipo }); } catch (e) { avisos.push(`Sincronização (${tipo}): ${e.message}`); } }
-    } else {
-      try { await post(`${pnid}/register`, { messaging_product: "whatsapp", pin: String(100000 + Math.floor(Math.random() * 899999)) }); } catch (e) { avisos.push("Registro do número: " + e.message); }
-    }
-    let info = { numero: "", nome: "" };
-    try { info = await conferirNumero(pnid, token); } catch (e) { return json({ erro: e.message }, 400); }
-    await env.DB.prepare(`INSERT INTO plt_zap_contas(org_id,phone_number_id,waba_id,numero,nome_verificado,token_cifrado,ativo,modo,config,atualizado_ms) VALUES(?,?,?,?,?,?,1,'BOTOES','{}',?)
-      ON CONFLICT(org_id) DO UPDATE SET phone_number_id=excluded.phone_number_id, waba_id=excluded.waba_id, numero=excluded.numero, nome_verificado=excluded.nome_verificado, token_cifrado=excluded.token_cifrado, atualizado_ms=excluded.atualizado_ms`)
-      .bind(orgId, pnid, waba, info.numero, info.nome, await k.cifrar(env, token), agora).run();
-    await auditar(env, request, sessao, orgId, "WHATSAPP", `Conectou o WhatsApp pelo Facebook${corpo.coexistencia ? " (coexistência com o app)" : ""}: ${info.numero || pnid}`);
-    return json({ ok: true, numero: info.numero, avisos });
+    const res = await concluirCadastroWa(env, k, { request, sessao, orgId, code, pnid, waba, coexistencia: Boolean(corpo.coexistencia), agora });
+    return json(res.erro ? { erro: res.erro } : res, res.status || 200);
+  }
+  // Conectar pelo Facebook indo até a Meta e voltando (sem janela flutuante: não depende do SDK do Facebook nem de
+  // bloqueador de pop-up). A volta usa o mesmo endereço já liberado no app da Meta (/api/meta/retorno).
+  if (r === "embedded/iniciar" && metodo === "GET") {
+    const negado = precisa("ADMIN"); if (negado) return negado;
+    const app = String(env.META_APP_ID || "").trim(), segredo = String(env.META_APP_SECRET || "").trim(), cfgId = await configCadastroWa(env);
+    if (!app || !segredo || !cfgId) return json({ erro: "A conexão pelo Facebook ainda não foi ativada pela administradora geral da DENIA." }, 503);
+    const coex = new URL(request.url).searchParams.get("coex") === "1";
+    const base = baseSite(request, env);
+    const nonce = [...crypto.getRandomValues(new Uint8Array(18))].map(b => b.toString(16).padStart(2, "0")).join("");
+    await env.DB.prepare("INSERT OR REPLACE INTO plt_meta(chave,valor) VALUES(?,?)").bind("zapemb_" + nonce, await k.cifrar(env, JSON.stringify({ o: orgId, u: sessao?.usuario?.id, email: sessao?.usuario?.email || null, sa: Boolean(sessao?.usuario?.super_admin), coex, base, e: agora + 20 * 60000 }))).run();
+    const d = new URL(`https://www.facebook.com/${GRAPH.split("/").pop()}/dialog/oauth`);
+    d.searchParams.set("client_id", app); d.searchParams.set("config_id", cfgId);
+    d.searchParams.set("redirect_uri", base + "/api/meta/retorno"); d.searchParams.set("state", "zap_" + nonce);
+    d.searchParams.set("response_type", "code"); d.searchParams.set("override_default_response_type", "true");
+    d.searchParams.set("extras", JSON.stringify({ setup: {}, featureType: coex ? "whatsapp_business_app_onboarding" : "", sessionInfoVersion: "3" }));
+    return json({ url: d.toString() });
   }
   if (r === "conta/telegram" && metodo === "POST") {
     const negado = precisa("ADMIN"); if (negado) return negado;
