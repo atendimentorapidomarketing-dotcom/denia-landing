@@ -4899,38 +4899,10 @@ Botão só com texto = resposta.` })),
         catch (e) { aviso(e.message, "erro"); }
       }, "btn-primario"), h("a", { class: "btn btn-secundario", href: "#/chatbot/testar" }, "Testar como cliente")) : null);
   }
-  // Cadastro incorporado da Meta (login do Facebook). Com coexistência, o número continua no app WhatsApp Business.
-  let sdkFacebook = null;
-  function carregarSdkFacebook(appId, versao) {
-    if (sdkFacebook) return sdkFacebook;
-    sdkFacebook = new Promise((ok, falhou) => {
-      window.fbAsyncInit = () => { window.FB.init({ appId, autoLogAppEvents: true, xfbml: false, version: versao || "v21.0" }); ok(window.FB); };
-      const sc = document.createElement("script"); sc.src = "https://connect.facebook.net/pt_BR/sdk.js"; sc.async = true; sc.crossOrigin = "anonymous";
-      sc.onerror = () => { sdkFacebook = null; falhou(new Error("Não consegui abrir o login do Facebook. Confira a internet ou bloqueadores de anúncio.")); };
-      document.head.appendChild(sc);
-    });
-    return sdkFacebook;
-  }
-  async function conectarPeloFacebook(cfg, coexistencia) {
-    let FBx;
-    try { FBx = await carregarSdkFacebook(cfg.app_id, cfg.versao); } catch (e) { aviso(e.message, "erro"); return; }
-    let dados = null;
-    const ouvir = ev => {
-      try { if (!/(^|\.)facebook\.com$/.test(new URL(ev.origin).hostname)) return; const d = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data; if (d && d.type === "WA_EMBEDDED_SIGNUP" && d.data && d.data.phone_number_id) dados = d.data; } catch { /* outra mensagem */ }
-    };
-    window.addEventListener("message", ouvir);
-    const concluir = async code => {
-      for (let i = 0; i < 25 && !dados; i++) await new Promise(r => setTimeout(r, 200));
-      window.removeEventListener("message", ouvir);
-      if (!code) { aviso("A conexão foi cancelada.", "erro"); return; }
-      if (!dados) { aviso("Não recebi o número escolhido. Tente de novo e vá até o fim da janela do Facebook.", "erro"); return; }
-      try {
-        const r = await zap("embedded", { metodo: "POST", corpo: { code, phone_number_id: dados.phone_number_id, waba_id: dados.waba_id, coexistencia } });
-        await modal({ titulo: "WhatsApp conectado", conteudo: [`Número ${r.numero || ""} ligado à DENIA.`, coexistencia ? "Você continua usando o aplicativo WhatsApp Business no celular. O que você responder por lá aparece aqui, e o robô pausa nessa conversa." : "O número agora funciona pela DENIA.", ...(r.avisos || []).map(x => "Atenção: " + x)], soInformar: true });
-        estado.org.chatbot = true; aplicarModo(); navegar();
-      } catch (e) { aviso(e.message, "erro"); }
-    };
-    FBx.login(resp => { concluir(resp && resp.authResponse && resp.authResponse.code); }, { config_id: cfg.config_id, response_type: "code", override_default_response_type: true, extras: { setup: {}, featureType: coexistencia ? "whatsapp_business_app_onboarding" : "", sessionInfoVersion: "3" } });
+  // Vai até a Meta na mesma aba e volta sozinho (sem janela flutuante, que o navegador pode bloquear sem aviso).
+  async function conectarPeloFacebook(_cfg, coexistencia) {
+    try { const r = await zap("embedded/iniciar?coex=" + (coexistencia ? "1" : "0")); aviso("Abrindo o Facebook…", "ok"); location.href = r.url; }
+    catch (e) { aviso(e.message, "erro"); }
   }
   // Diagnóstico do chatbot: a Meta está entregando? a DENIA aceitou? o robô respondeu? e, se não, por quê.
   function cartaoDiagnosticoZap() {

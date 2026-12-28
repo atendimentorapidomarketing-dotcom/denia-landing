@@ -37,7 +37,7 @@ import { rotasAdmin, adminDoCron, icalAdmin, consolidadoAdmin, agendaGeral, agen
 import { DDL_PROBLEMAS, rotasProblemas, registrarProblema, resolverProblema, limparProblemas, problemasAbertos } from "./problemas.js";
 import { rotasPush, avisosNoCelular, pushAgenda } from "./push.js";
 import { rotasContinuar } from "./continuar.js";
-import { DDL_ZAP, webhookZap, rotasZap, webhookTelegram, segredoTelegram, tokenTelegramPlataforma, processarCampanhas, posVendaChatbot, lembrarAgenda, brutoRelatorioZap, avisarTelegramDaEmpresa , enviarModeloZap, zapEquipe, modelosAgendaZap, MODELOS_AGENDA } from "./zap.js";
+import { DDL_ZAP, webhookZap, rotasZap, webhookTelegram, segredoTelegram, tokenTelegramPlataforma, processarCampanhas, posVendaChatbot, lembrarAgenda, brutoRelatorioZap, avisarTelegramDaEmpresa , enviarModeloZap, zapEquipe, modelosAgendaZap, MODELOS_AGENDA, retornoZapEmbedded } from "./zap.js";
 import { publicoCelular, comandoEquipeZap, vozDaSiri } from "./agendaequipe.js";
 import { rotasOS, osDoCron } from "./ordens.js";
 import { montarBriefing } from "./briefing.js";
@@ -47,7 +47,7 @@ import { impactoDoPeriodo, salvarConfigImpacto } from "./impacto.js";
 import { montarRelatorio, planilhaRelatorio, textoRelatorio, base64, ultimos7Dias, lerConfigRelatorio, horaDeEnviar, periodoDoRelatorio, NOME_FREQ, diaBR, dataBR, DIAS_SEMANA, inicioDoDia as inicioDoDiaBR } from "./relatorio.js";
 import { lerPlanos, acessoDa, recursoDaRota, planoMinimo, rotasPlano, webhookAsaas, lembretesDePlano, TESTE_DIAS, STATUS as STATUS_PLANO, PLANOS_PADRAO, RECURSOS } from "./planos.js";
 
-const VERSAO = "3.137.0";
+const VERSAO = "3.138.0";
 // Versão dos Termos de uso e da Política de privacidade aceitas no cadastro.
 const VERSAO_TERMOS = "2026-10-16";
 // WhatsApp da Central de Atendimento (botão flutuante do site).
@@ -1621,7 +1621,11 @@ async function api(request, env, caminho, ctx) {
   if (caminho === "/api/sair" && metodo === "POST") return json({ ok: true }, 200, { "set-cookie": cookieSessao("", 0) });
 
   // Volta do Login do Facebook: chega sem a sessão (cookie SameSite=Strict); vale pelo state assinado.
-  if (caminho === "/api/meta/retorno" && metodo === "GET") return retornoMeta(request, env, kitBase(env));
+  if (caminho === "/api/meta/retorno" && metodo === "GET") {
+    // Volta da conexão do WhatsApp pelo Facebook (chatbot/IA da empresa) usa o mesmo endereço liberado no app da Meta.
+    if (/^zap_/.test(new URL(request.url).searchParams.get("state") || "")) return retornoZapEmbedded(request, env, kitBase(env));
+    return retornoMeta(request, env, kitBase(env));
+  }
   if (caminho === "/api/google/retorno" && metodo === "GET") return retornoGoogle(request, env, kitBase(env));
   if (caminho === "/api/microsoft/retorno" && metodo === "GET") { await garantirAdmin(env); return retornoMicrosoft(request, env, kitBase(env)); }
   // A IA do atendimento (número da oficina) repassa o que a equipe escreveu: se for comando da agenda, a plataforma trata.

@@ -1,5 +1,8 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.138.0 (motor 34.71.0)
+- Corrigido: clicar em "Conectar por coexistência" não fazia nada. A janela flutuante do Facebook (SDK) dependia de o site estar liberado no "Login com o SDK do JavaScript" do app da Meta e podia ser bloqueada como pop-up sem aviso. Agora a página vai até a Meta e volta sozinha, pelo mesmo endereço já liberado na conexão do Instagram/Facebook (/api/meta/retorno). Na volta, a DENIA descobre a conta e o número liberados, assina o webhook, traz contatos e histórico (coexistência) e mostra "WhatsApp conectado".
+
 ## Plataforma 3.137.0 (motor 34.71.0)
 - WhatsApp → "Conectar: IA ou chatbot" ganhou o cartão "Como conectar o número" com duas opções claras: **Coexistência — igual à Central** (o número continua no app WhatsApp Business do celular; a equipe responde por lá e a DENIA pausa naquela conversa) e **Número novo só para a DENIA**.
 - A administradora geral ativa a conexão pelo Facebook no próprio painel, colando o ID da configuração do Cadastro incorporado da Meta (não precisa mais mexer no servidor). Vale para todas as empresas.
