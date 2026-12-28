@@ -5735,3 +5735,21 @@ test("Empresa nova escolhe IA ou chatbot antes de conectar o número, e a escolh
   assert.match(aud, /modo do atendimento \(IA de atendimento\)/);
   assert.equal((await z("config", { metodo: "POST", corpo: { modo: "BOTOES" } })).dados.modo, "BOTOES", "dá para trocar depois");
 });
+
+test("WhatsApp por coexistência (igual à Central): a administradora geral ativa colando o ID da configuração; a empresa vê e escolhe IA", async () => {
+  const p = await criarPlataforma({ META_APP_ID: "1234567890", META_APP_SECRET: "a".repeat(32) });
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const r = await p.req("/api/cadastro", { metodo: "POST", quem: "novo", corpo: { nome: "Rafa", empresa: "Clínica Sol", email: "rafa@sol.test", senha: "SenhaDaRafa2026", aceite: true, idioma: "pt-BR" } });
+  assert.equal(r.status, 200);
+  const id = (await p.req("/api/eu", { quem: "novo" })).dados.organizacoes[0].id;
+  const emb = q => p.req(`/api/orgs/${id}/zap/embedded`, { quem: q });
+  let e = (await emb("novo")).dados;
+  assert.equal(e.disponivel, false); assert.deepEqual(e.falta, ["config"]); assert.equal(e.pode_ativar, false, "a empresa não ativa");
+  assert.equal((await p.req(`/api/orgs/${id}/zap/embedded/ativar`, { metodo: "POST", quem: "novo", corpo: { config_id: "998877665544" } })).status, 403);
+  assert.equal((await emb("admin")).dados.pode_ativar, true);
+  assert.equal((await p.req(`/api/orgs/${id}/zap/embedded/ativar`, { metodo: "POST", quem: "admin", corpo: { config_id: "abc" } })).status, 400);
+  assert.equal((await p.req(`/api/orgs/${id}/zap/embedded/ativar`, { metodo: "POST", quem: "admin", corpo: { config_id: "998877665544" } })).status, 200);
+  e = (await emb("novo")).dados;
+  assert.equal(e.disponivel, true, "vale para todas as empresas"); assert.equal(e.config_id, "998877665544");
+  assert.equal((await p.req(`/api/orgs/${id}/zap/config`, { metodo: "POST", quem: "novo", corpo: { modo: "IA" } })).dados.modo, "IA", "a empresa escolhe a IA antes de conectar");
+});
