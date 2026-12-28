@@ -1,5 +1,10 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.135.0 (motor 34.71.0)
+- Empresa nova escolhe como vai atender no WhatsApp: **IA de atendimento** (conversa como uma pessoa) ou **Chatbot com botões**. A escolha aparece no cadastro da empresa nova, no painel inicial e no topo da tela de conexão do WhatsApp, vale assim que o número for conectado e pode ser trocada depois.
+- Ao criar a empresa, o painel leva direto para conectar o WhatsApp (antes ia para Integrações).
+- Auditoria registra "modo do atendimento (IA de atendimento)".
+
 ## 34.71.0 (plataforma 3.134.0)
 
 - Marcenaria sem visita de início: a dica fixa da área ("se precisar de visita, diga que a equipe agenda") virou, na

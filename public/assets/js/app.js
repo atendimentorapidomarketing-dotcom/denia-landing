@@ -944,9 +944,10 @@
       return;
     }
     if (!estado.org.conectada) {
-      el.appendChild(h("section", { class: "grade grade-2" },
-        passoInicial("A", "Chatbot do WhatsApp (pronto em minutos)", "Menu com botões e listas, contatos e lojas, e IA opcional para responder o que o cliente escrever. Sem programar.", "#/chatbot"),
-        passoInicial("B", "IA completa de atendimento", "A DENIA atende como uma pessoa, consulta profissionais e agenda. Precisa conectar o motor da IA em Integrações.", "#/integracoes")));
+      el.appendChild(h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 4px", text: "Como esta empresa vai atender no WhatsApp?" }),
+        h("p", { class: "sub", style: "margin:0 0 12px", text: "Escolha agora e conecte o número em seguida. Dá para trocar depois." }),
+        escolhaAtendimento("", () => { location.hash = "#/chatbot/conexao"; }),
+        h("p", { class: "nota", style: "margin:10px 0 0" }, "Já tem um motor próprio da DENIA (como o da Central)? ", h("a", { href: "#/integracoes", text: "Conecte em Integrações" }), ".")));
       el.appendChild(h("section", { class: "grade grade-3" },
         passoInicial("01", "Conectar a IA", "Informe o endereço e o token do DENIA Engine desta empresa.", "#/integracoes"),
         passoInicial("02", "Ensinar a empresa", "Serviços, preços autorizados, regras e o jeito de falar da equipe.", "#/treinamento"),
@@ -1144,6 +1145,32 @@
     caixa.replaceChildren(...partes);
   }
   function metrica(rotulo, valor, sub) { return h("div", { class: "metrica vidro" }, h("span", { text: rotulo }), h("strong", { text: valor }), h("small", { text: sub })); }
+  // Como a empresa atende no WhatsApp: IA (conversa como uma pessoa) ou chatbot (menu com botões). A escolha vale na hora
+  // e pode ser trocada depois (Chatbot → Configurações tem também "botões + IA").
+  const OPCOES_ATENDIMENTO = [
+    ["IA", "🤖 IA de atendimento", "Conversa como uma pessoa, entende o que o cliente escreve, lembra da conversa e responde com o que a empresa ensinou. Os botões continuam disponíveis."],
+    ["BOTOES", "📋 Chatbot com botões", "Menu com botões e listas: o cliente escolhe as opções. Sem custo de IA. Dá para ligar a IA depois."]
+  ];
+  async function salvarModoAtendimento(modo) {
+    const r = await org("zap/config", { metodo: "POST", corpo: { modo } });
+    return r.modo || modo;
+  }
+  function escolhaAtendimento(modoAtual, aoEscolher) {
+    let atual = modoAtual === "MISTO" ? "BOTOES" : modoAtual;
+    const caixa = h("div", { class: "grade grade-2", role: "radiogroup", "aria-label": "Tipo de atendimento no WhatsApp" });
+    const desenhar = () => caixa.replaceChildren(...OPCOES_ATENDIMENTO.map(([v, titulo, texto]) => h("button", {
+      type: "button", class: "cartao vidro escolha-atendimento" + (atual === v ? " escolhida" : ""), role: "radio", "aria-checked": String(atual === v),
+      onclick: async (ev) => {
+        if (v === atual) return; // já escolhido (mantém "botões + IA", se for o caso)
+        if (!pode("ADMIN")) { aviso("Somente administradores escolhem o tipo de atendimento.", "erro"); return; }
+        const b = ev.currentTarget; b.disabled = true;
+        try { atual = await salvarModoAtendimento(v); desenhar(); aviso(v === "IA" ? "Pronto: a IA vai atender no WhatsApp." : "Pronto: o chatbot com botões vai atender no WhatsApp.", "ok"); if (aoEscolher) aoEscolher(atual); }
+        catch (e) { aviso(e.message, "erro"); b.disabled = false; }
+      }
+    }, h("strong", { style: "font-size:17px", text: titulo }), h("span", { style: "color:var(--texto-2);font-size:14px", text: texto }), atual === v ? h("span", { class: "selo selo-ok", text: "Escolhido" }) : null)));
+    desenhar();
+    return caixa;
+  }
   function passoInicial(num, titulo, texto, link) {
     return h("a", { class: "cartao vidro", href: link, style: "display:grid;gap:8px" }, h("span", { class: "gradiente-texto", style: "font-weight:800;font-size:22px", text: num }), h("h3", { text: titulo }), h("p", { style: "margin:0;color:var(--texto-2);font-size:14px", text: texto }));
   }
@@ -3121,15 +3148,19 @@
     const nomesPlanos = cfgPlanos ? Object.values(cfgPlanos.planos).map(p => [p.id, p.nome]) : [["start", "Start"]];
     const planoNovo = h("select", { class: "entrada" }, nomesPlanos.map(([v, n]) => h("option", { value: v, selected: v === "start", text: n })));
     const situacaoNova = h("select", { class: "entrada" }, [["TESTE", "Teste grátis de 7 dias"], ["CORTESIA", "Cortesia — acesso total sem custo"]].map(([v, n]) => h("option", { value: v, text: n })));
+    const atendimentoNovo = h("select", { class: "entrada" }, [["IA", "IA de atendimento (conversa como uma pessoa)"], ["BOTOES", "Chatbot com botões"]].map(([v, n]) => h("option", { value: v, text: n })));
     el.appendChild(h("section", { class: "cartao vidro formulario" }, h("h3", { style: "margin:0", text: "Nova empresa" }),
       h("div", { class: "linha-form" }, campo("Nome", nome), campo("Segmento", segmento), campo("Cor", cor)),
-      h("div", { class: "linha-form" }, campo("Plano", planoNovo), campo("Situação", situacaoNova)),
+      h("div", { class: "linha-form" }, campo("Plano", planoNovo), campo("Situação", situacaoNova), campo("Atendimento no WhatsApp", atendimentoNovo)),
       h("div", { class: "acoes" }, botao("Criar empresa", async () => {
         try {
           const r = await api("/api/admin/organizacoes", { metodo: "POST", corpo: { nome: nome.value, segmento: segmento.value, cor: cor.value, plano: planoNovo.value, plano_status: situacaoNova.value } });
-          aviso("Empresa criada.", "ok");
           await recarregarEu(r.id);
-          location.hash = "#/integracoes";
+          let modoMsg = "";
+          try { const m = await salvarModoAtendimento(atendimentoNovo.value); modoMsg = m === "IA" ? " Atendimento: IA." : " Atendimento: chatbot com botões."; }
+          catch (e) { modoMsg = " Não consegui gravar o tipo de atendimento (" + e.message + "): escolha na tela de conexão."; }
+          aviso("Empresa criada." + modoMsg + " Agora conecte o WhatsApp.", "ok");
+          location.hash = "#/chatbot/conexao";
         } catch (e) { aviso(e.message, "erro"); }
       }, "btn-primario"))));
     const lista = estado.eu.organizacoes;
@@ -4929,7 +4960,7 @@ Botão só com texto = resposta.` })),
     return caixa;
   }
   async function abaZapConexao(area, vivo) {
-    const [c, tg, emb] = await Promise.all([zap("conta"), zap("telegram").catch(() => ({})), zap("embedded").catch(() => ({}))]);
+    const [c, tg, emb, cfgModo] = await Promise.all([zap("conta"), zap("telegram").catch(() => ({})), zap("embedded").catch(() => ({})), zap("config").catch(() => ({}))]);
     if (!vivo()) return;
     const pnid = h("input", { class: "entrada", value: c.phone_number_id || "", inputmode: "numeric", placeholder: "Ex.: 473474732510163" });
     const waba = h("input", { class: "entrada", value: c.waba_id || "", inputmode: "numeric", placeholder: "opcional" });
@@ -4938,7 +4969,10 @@ Botão só com texto = resposta.` })),
     const tgToken = h("input", { class: "entrada", type: "password", autocomplete: "off", placeholder: c.telegram ? "Já configurado — cole outro só para trocar" : "123456:ABC… (do @BotFather)" });
     const tgChat = h("input", { class: "entrada", placeholder: "-100123456789" });
     const copia = (rot, valor) => h("div", { class: "campo" }, h("label", { text: rot }), h("div", { style: "display:flex;gap:8px" }, h("input", { class: "entrada", value: valor, readOnly: true }), botao("Copiar", () => copiar(valor), "btn-secundario btn-pequeno")));
-    trocar(area, cartaoDiagnosticoZap(),
+    trocar(area, c.conectada ? cartaoDiagnosticoZap() : null,
+      h("section", { class: "cartao vidro", style: "margin-bottom:14px" }, h("h3", { style: "margin:0 0 4px", text: "Como esta empresa vai atender no WhatsApp?" }),
+        h("p", { class: "sub", style: "margin:0 0 12px", text: "Escolha IA ou chatbot. Vale assim que o número estiver conectado e pode ser trocado quando quiser." }),
+        escolhaAtendimento(cfgModo.modo || "BOTOES")),
       h("section", { class: "cartao vidro destaque-ia" }, h("h3", { style: "margin:0", text: "Conectar com o Facebook — o jeito mais fácil" }),
         h("p", { class: "sub", style: "margin:0", text: "Entre com o Facebook da empresa e escolha o número. Com a coexistência, o MESMO número continua no aplicativo WhatsApp Business do celular: a DENIA atende, e quando você responde pelo celular a mensagem aparece aqui e o robô pausa naquela conversa. O histórico recente e os contatos vêm junto." }),
         emb.disponivel && pode("ADMIN") ? h("div", { class: "acoes" }, botao("Conectar o número que já uso no WhatsApp Business (coexistência)", () => conectarPeloFacebook(emb, true), "btn-primario"), botao("Conectar um número novo", () => conectarPeloFacebook(emb, false), "btn-secundario"))
