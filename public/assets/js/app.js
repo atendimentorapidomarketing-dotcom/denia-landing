@@ -1148,14 +1148,14 @@
   // Como a empresa atende no WhatsApp: IA (conversa como uma pessoa) ou chatbot (menu com botões). A escolha vale na hora
   // e pode ser trocada depois (Chatbot → Configurações tem também "botões + IA").
   const OPCOES_ATENDIMENTO = [
-    ["IA", "🤖 IA de atendimento", "Conversa como uma pessoa, entende o que o cliente escreve, lembra da conversa e responde com o que a empresa ensinou. Os botões continuam disponíveis."],
+    ["IA", "🤖 IA de atendimento (DENIA)", "A mesma IA da Central de Atendimento: conversa como uma pessoa, entende o que o cliente escreve, lembra da conversa, agenda e chama a equipe. Só muda o treinamento, que é desta empresa."],
     ["BOTOES", "📋 Chatbot com botões", "Menu com botões e listas: o cliente escolhe as opções. Sem custo de IA. Dá para ligar a IA depois."]
   ];
   async function salvarModoAtendimento(modo) {
     const r = await org("zap/config", { metodo: "POST", corpo: { modo } });
     return r.modo || modo;
   }
-  function escolhaAtendimento(modoAtual, aoEscolher) {
+  function escolhaAtendimento(modoAtual, aoEscolher, semBotaoTreino) {
     let atual = modoAtual === "MISTO" ? "BOTOES" : modoAtual;
     const caixa = h("div", { class: "grade grade-2", role: "radiogroup", "aria-label": "Tipo de atendimento no WhatsApp" });
     const desenhar = () => caixa.replaceChildren(...OPCOES_ATENDIMENTO.map(([v, titulo, texto]) => h("button", {
@@ -1164,10 +1164,11 @@
         if (v === atual) return; // já escolhido (mantém "botões + IA", se for o caso)
         if (!pode("ADMIN")) { aviso("Somente administradores escolhem o tipo de atendimento.", "erro"); return; }
         const b = ev.currentTarget; b.disabled = true;
-        try { atual = await salvarModoAtendimento(v); desenhar(); aviso(v === "IA" ? "Pronto: a IA vai atender no WhatsApp." : "Pronto: o chatbot com botões vai atender no WhatsApp.", "ok"); if (aoEscolher) aoEscolher(atual); }
+        try { atual = await salvarModoAtendimento(v); desenhar(); aviso(atual === "IA" ? "Pronto: a IA da DENIA vai atender no WhatsApp. Coloque o treinamento desta empresa em Treinar a IA." : "Pronto: o chatbot com botões vai atender no WhatsApp.", "ok"); if (aoEscolher) aoEscolher(atual); }
         catch (e) { aviso(e.message, "erro"); b.disabled = false; }
       }
-    }, h("strong", { style: "font-size:17px", text: titulo }), h("span", { style: "color:var(--texto-2);font-size:14px", text: texto }), atual === v ? h("span", { class: "selo selo-ok", text: "Escolhido" }) : null)));
+    }, h("strong", { style: "font-size:17px", text: titulo }), h("span", { style: "color:var(--texto-2);font-size:14px", text: texto }), atual === v ? h("span", { class: "selo selo-ok", text: "Escolhido" }) : null)),
+      atual === "IA" && !semBotaoTreino ? h("a", { class: "btn btn-primario", href: "#/chatbot/treino", style: "grid-column:1/-1;justify-self:start" }, "Treinar a IA desta empresa") : null);
     desenhar();
     return caixa;
   }
@@ -1529,6 +1530,7 @@
   }
 
   async function paginaTreinamento(el, _p, vivo) {
+    if (estado.org && !estado.org.conectada) { location.replace("#/chatbot/treino"); return; }
     el.appendChild(cabeca("Treinar a IA", "Tudo o que a IA sabe sobre a empresa. Cada salvamento cria uma nova versão; a IA passa a usar em até 1 minuto."));
     const area = h("div", { class: "grade" }, carregando());
     el.appendChild(area);
@@ -3148,18 +3150,14 @@
     const nomesPlanos = cfgPlanos ? Object.values(cfgPlanos.planos).map(p => [p.id, p.nome]) : [["start", "Start"]];
     const planoNovo = h("select", { class: "entrada" }, nomesPlanos.map(([v, n]) => h("option", { value: v, selected: v === "start", text: n })));
     const situacaoNova = h("select", { class: "entrada" }, [["TESTE", "Teste grátis de 7 dias"], ["CORTESIA", "Cortesia — acesso total sem custo"]].map(([v, n]) => h("option", { value: v, text: n })));
-    const atendimentoNovo = h("select", { class: "entrada" }, [["IA", "IA de atendimento (conversa como uma pessoa)"], ["BOTOES", "Chatbot com botões"]].map(([v, n]) => h("option", { value: v, text: n })));
     el.appendChild(h("section", { class: "cartao vidro formulario" }, h("h3", { style: "margin:0", text: "Nova empresa" }),
       h("div", { class: "linha-form" }, campo("Nome", nome), campo("Segmento", segmento), campo("Cor", cor)),
-      h("div", { class: "linha-form" }, campo("Plano", planoNovo), campo("Situação", situacaoNova), campo("Atendimento no WhatsApp", atendimentoNovo)),
+      h("div", { class: "linha-form" }, campo("Plano", planoNovo), campo("Situação", situacaoNova)),
       h("div", { class: "acoes" }, botao("Criar empresa", async () => {
         try {
           const r = await api("/api/admin/organizacoes", { metodo: "POST", corpo: { nome: nome.value, segmento: segmento.value, cor: cor.value, plano: planoNovo.value, plano_status: situacaoNova.value } });
           await recarregarEu(r.id);
-          let modoMsg = "";
-          try { const m = await salvarModoAtendimento(atendimentoNovo.value); modoMsg = m === "IA" ? " Atendimento: IA." : " Atendimento: chatbot com botões."; }
-          catch (e) { modoMsg = " Não consegui gravar o tipo de atendimento (" + e.message + "): escolha na tela de conexão."; }
-          aviso("Empresa criada." + modoMsg + " Agora conecte o WhatsApp.", "ok");
+          aviso("Empresa criada. Agora conecte o WhatsApp e escolha IA ou chatbot.", "ok");
           location.hash = "#/chatbot/conexao";
         } catch (e) { aviso(e.message, "erro"); }
       }, "btn-primario"))));
@@ -3486,6 +3484,8 @@
     if (entraZap) entraZap.setAttribute("href", soChatbot || (estado.org && !estado.org.conectada) ? "#/chatbot/visao" : "#/whatsapp/visao");
     document.querySelectorAll("#lateral-nav a[data-motor]").forEach(a => a.classList.toggle("oculto", soChatbot || ehRevisor()));
     if (soChatbot) document.querySelectorAll("#lateral-nav a[data-so-central]").forEach(a => a.classList.add("oculto"));
+    // "Treinar a IA" do WhatsApp: só nas empresas sem o motor próprio (a Central treina em Treinar IA).
+    document.querySelectorAll("#lateral-nav a[data-sem-motor]").forEach(a => a.classList.toggle("oculto", Boolean(estado.org && estado.org.conectada)));
   }
   const NOME_VIA = { BOTAO: "Pelos botões", PALAVRA: "Escreveu (achado sem IA)", IA: "Escreveu (achado pela IA)" };
   async function paginaGuia(el, aba, vivo) {
@@ -3713,8 +3713,8 @@
   const ICONE_TIPO = { MENU: "📂", RESPOSTA: "💬", LISTA: "📋", HUMANO: "🙋" };
   const NOME_VIA_ZAP = { BOTAO: "Tocou nos botões", PALAVRA: "Escreveu (achado sem IA)", IA: "Escreveu (resolvido pela IA)" };
   async function paginaChatbot(el, aba, vivo) {
-    el.appendChild(cabeca("Chatbot do WhatsApp", "Monte o atendimento automático da empresa sem programar: botões e listas oficiais do WhatsApp (sem custo de IA) e, se quiser, a IA para responder o que o cliente escrever."));
-    const abas = [["visao", "Visão geral"], ["conversas", "Conversas"], ["agenda", "Agenda"], ["clientes", "Clientes"], ["campanhas", "Campanhas"], ["modelos", "Modelos"], ["respostas", "Respostas rápidas"], ["perfil", "Perfil comercial"], ["saude", "Saúde do número"], ["menu", "Menu"], ["contatos", "Contatos e lojas"], ["mensagens", "Mensagens e IA"], ["conexao", "Conexão"], ["testar", "Testar"]];
+    el.appendChild(cabeca("WhatsApp", "O atendimento automático da empresa no WhatsApp: com a IA da DENIA (conversa como uma pessoa) ou com o chatbot de botões e listas (sem custo de IA)."));
+    const abas = [["visao", "Visão geral"], ["conversas", "Conversas"], ["agenda", "Agenda"], ["clientes", "Clientes"], ["campanhas", "Campanhas"], ["modelos", "Modelos"], ["respostas", "Respostas rápidas"], ["perfil", "Perfil comercial"], ["saude", "Saúde do número"], ["menu", "Menu"], ["contatos", "Contatos e lojas"], ["mensagens", "Mensagens e IA"], ["treino", "Treinar a IA"], ["conexao", "Conexão"], ["testar", "Testar"]];
     const atual = abas.some(a => a[0] === aba) ? aba : "visao";
     el.appendChild(h("div", { class: "abas", role: "tablist" }, abas.map(([k, n]) => h("a", { class: "aba" + (k === atual ? " ativo" : ""), href: "#/chatbot/" + k, role: "tab" }, n))));
     const area = h("div", { class: "grade" }, carregando());
@@ -3726,6 +3726,7 @@
       if (atual === "menu") return await abaZapMenu(area, vivo);
       if (atual === "contatos") return await abaZapContatos(area, vivo);
       if (atual === "mensagens") return await abaZapMensagens(area, vivo);
+      if (atual === "treino") return await abaZapMensagens(area, vivo, true);
       if (atual === "conexao") return await abaZapConexao(area, vivo);
       if (atual === "testar") return abaZapTestar(area);
       if (atual === "clientes") return await abaZapClientes(area, vivo);
@@ -4851,7 +4852,7 @@ Botão só com texto = resposta.` })),
         }, "btn-primario"));
     });
   }
-  async function abaZapMensagens(area, vivo) {
+  async function abaZapMensagens(area, vivo, soTreino) {
     const d = await zap("config");
     if (!vivo()) return;
     const cfg = d.config || {};
@@ -4870,23 +4871,29 @@ Botão só com texto = resposta.` })),
     const bloqueadosZ = h("textarea", { class: "entrada", style: "min-height:70px", placeholder: "Um número por linha, com DDI e DDD. Ex.: +55 21 98888-7777" }); bloqueadosZ.value = cfg.bloqueados || "";
     const fuso = h("select", { class: "entrada" }, fusos.map(f => h("option", { value: f, text: f.replace(/_/g, " "), selected: (cfg.fuso || "America/Sao_Paulo") === f })));
     const exibIni = h("select", { class: "entrada" }, [["AUTO", "Automático (botões ou lista)"], ["NUMERADO", "Texto numerado, sem limite de opções"]].map(([v, n]) => h("option", { value: v, selected: (cfg.exibicao_inicio || "AUTO") === v, text: n })));
-    trocar(area,
-      h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Modo de atendimento" }),
-        campo("Como o robô atende", modo, "Nos dois modos os botões nunca gastam IA. No modo com IA, ela só entra quando a pessoa escreve algo que a busca por palavra não achou."),
-        h("label", { class: "guia-cat" }, ativo, "Robô ligado (desligado: as mensagens só ficam registradas para a equipe)"),
-        h("label", { class: "guia-cat" }, avisar, "Avisar no Telegram cada busca (nome, número e o que procurou)"),
-        campo("Como mostrar o menu inicial", exibIni),
-        campo("Números bloqueados (o robô nunca responde)", bloqueadosZ, "Nem resposta, nem pós-venda, nem campanha. As mensagens continuam registradas para a equipe."),
-        campo("Fuso horário da empresa", fuso, "A IA usa este horário para entender \"amanhã\", marcar agendamentos, lembrar e fazer o pós-venda no horário comercial do país da empresa.")),
-      h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Mensagens" }),
-        campos.map(([k, rot, dica, l]) => { ent[k] = l > 1 ? h("textarea", { class: "entrada", maxlength: "1000", style: `min-height:${l * 34}px` }) : h("input", { class: "entrada", maxlength: "300" }); ent[k].value = cfg[k] || ""; return campo(rot, ent[k], dica); })),
+    const cartoesTreino = [
       h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Treinamento da IA completa" }),
         h("p", { class: "sub", text: "A IA atende como uma pessoa da equipe usando só o que estiver aqui, no campo \"O que a IA pode responder\" e no menu. Ela lembra de cada cliente (nome, preferências, o que já pediu), responde no idioma do cliente e chama a equipe quando não sabe." }),
         CAMPOS_TREINO_ZAP.map(([k, rot, dica, l]) => { treino[k] = l > 1 ? h("textarea", { class: "entrada", maxlength: "6000", style: `min-height:${l * 40}px` }) : h("input", { class: "entrada", maxlength: "60" }); treino[k].value = cfg[k] || ""; return campo(rot, treino[k], dica); }),
         campo("Modelo da IA completa", modeloConversa)),
       h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "IA para dúvidas e limites" }),
         campo("O que a IA pode responder sobre a empresa", sobre, "A IA só responde com o que estiver aqui ou no menu. Nunca inventa preço, telefone ou horário."),
-        h("div", { class: "grade grade-2" }, campo("Modelo", modelo), campo("Limite de respostas da IA por dia", limite, "Proteção de custo: passou disso, o robô volta a mostrar o menu."))),
+        h("div", { class: "grade grade-2" }, campo("Modelo", modelo), campo("Limite de respostas da IA por dia", limite, "Proteção de custo: passou disso, o robô volta a mostrar o menu.")))
+    ];
+    if (soTreino) cartoesTreino.unshift(h("section", { class: "cartao vidro" }, h("h3", { style: "margin:0 0 4px", text: "Treinar a IA desta empresa" }),
+      h("p", { class: "sub", style: "margin:0 0 12px", text: "É a mesma IA da Central de Atendimento (a DENIA, com o mesmo jeito de pensar e as mesmas regras). O que ela sabe sobre esta empresa vem daqui: serviços, preços, regras e o jeito de falar. Ela nunca inventa o que não estiver escrito." }),
+      escolhaAtendimento(d.modo || "BOTOES", m => { modo.value = m; }, true)));
+    trocar(area,
+      soTreino ? null : h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Modo de atendimento" }),
+        campo("Como o robô atende", modo, "Nos dois modos os botões nunca gastam IA. No modo com IA, ela só entra quando a pessoa escreve algo que a busca por palavra não achou."),
+        h("label", { class: "guia-cat" }, ativo, "Robô ligado (desligado: as mensagens só ficam registradas para a equipe)"),
+        h("label", { class: "guia-cat" }, avisar, "Avisar no Telegram cada busca (nome, número e o que procurou)"),
+        campo("Como mostrar o menu inicial", exibIni),
+        campo("Números bloqueados (o robô nunca responde)", bloqueadosZ, "Nem resposta, nem pós-venda, nem campanha. As mensagens continuam registradas para a equipe."),
+        campo("Fuso horário da empresa", fuso, "A IA usa este horário para entender \"amanhã\", marcar agendamentos, lembrar e fazer o pós-venda no horário comercial do país da empresa.")),
+      soTreino ? null : h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "Mensagens" }),
+        campos.map(([k, rot, dica, l]) => { ent[k] = l > 1 ? h("textarea", { class: "entrada", maxlength: "1000", style: `min-height:${l * 34}px` }) : h("input", { class: "entrada", maxlength: "300" }); ent[k].value = cfg[k] || ""; return campo(rot, ent[k], dica); })),
+      ...cartoesTreino,
       pode("AGENTE") ? h("div", { class: "acoes" }, botao("Salvar", async () => {
         try { await zap("config", { metodo: "POST", corpo: { ...Object.fromEntries(Object.entries(ent).map(([k, e]) => [k, e.value])), sobre: sobre.value, modelo_ia: modelo.value, limite_ia_dia: Number(limite.value), avisar_buscas: avisar.checked, exibicao_inicio: exibIni.value, fuso: fuso.value, bloqueados: bloqueadosZ.value, modo: modo.value, ativo: ativo.checked, modelo_conversa: modeloConversa.value, ...Object.fromEntries(Object.entries(treino).map(([k, e]) => [k, e.value])) } }); aviso("Salvo.", "ok"); }
         catch (e) { aviso(e.message, "erro"); }
