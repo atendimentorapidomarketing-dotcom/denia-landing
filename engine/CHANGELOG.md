@@ -1,5 +1,9 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.136.0 (motor 34.71.0)
+- A escolha entre **IA** e **chatbot** agora fica no WhatsApp da própria empresa: item "Conectar: IA ou chatbot" no topo do menu do WhatsApp (saiu do cadastro de empresa nova).
+- A opção IA é a mesma IA da Central (a DENIA, com o mesmo núcleo e as mesmas regras); só o treinamento é da empresa. Novo item "Treinar a IA" no WhatsApp (empresas sem o motor próprio); "Treinar IA" do painel também leva para lá.
+
 ## Plataforma 3.135.0 (motor 34.71.0)
 - Empresa nova escolhe como vai atender no WhatsApp: **IA de atendimento** (conversa como uma pessoa) ou **Chatbot com botões**. A escolha aparece no cadastro da empresa nova, no painel inicial e no topo da tela de conexão do WhatsApp, vale assim que o número for conectado e pode ser trocada depois.
 - Ao criar a empresa, o painel leva direto para conectar o WhatsApp (antes ia para Integrações).
