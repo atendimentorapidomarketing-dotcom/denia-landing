@@ -4945,25 +4945,33 @@ Botão só com texto = resposta.` })),
       h("strong", { style: "font-size:17px", text: titulo }), h("span", { style: "color:var(--texto-2);font-size:14px", text: texto }),
       acao ? h("div", { class: "acoes" }, botao(rotulo, acao, principal ? "btn-primario" : "btn-secundario")) : null);
     const pronto = emb.disponivel && pode("ADMIN");
+    let ativar = null;
+    // Sem a ativação, o botão nunca fica mudo: explica o que falta (e leva a administradora geral ao quadro de ativação).
+    const naoPronto = () => {
+      if (emb.disponivel) { aviso("Somente administradores da empresa conectam o número.", "erro"); return; }
+      if (ativar) { ativar.scrollIntoView({ behavior: "smooth", block: "center" }); ativar.style.outline = "3px solid var(--primaria,#4f8cff)"; aviso("Falta uma etapa única: cole o ID da configuração da Meta no quadro destacado e clique em Ativar.", "erro"); return; }
+      aviso("A conexão pelo Facebook ainda não foi ativada pela equipe da DENIA. Avise a administradora geral.", "erro");
+    };
     const caixa = h("section", { class: "cartao vidro destaque-ia" },
       h("h3", { style: "margin:0 0 4px", text: c.conectada ? "Trocar ou reconectar o número" : "Como conectar o número" }),
       h("p", { class: "sub", style: "margin:0 0 12px", text: "Entre com o Facebook da empresa e escolha o número. Leva uns 5 minutos." }),
       h("div", { class: "grade grade-2" },
-        opcao("📱 Coexistência — igual à Central de Atendimento (recomendado)", "O MESMO número continua funcionando no aplicativo WhatsApp Business do celular. A DENIA atende; quando alguém da equipe responde pelo celular, a mensagem aparece aqui e a DENIA pausa naquela conversa. Os contatos e o histórico recente vêm junto.", pronto ? () => conectarPeloFacebook(emb, true) : null, "Conectar por coexistência", true),
-        opcao("🆕 Número novo só para a DENIA", "Um número que não está no aplicativo do celular. Depois de conectado, ele funciona só pela DENIA.", pronto ? () => conectarPeloFacebook(emb, false) : null, "Conectar um número novo", false)));
+        opcao("📱 Coexistência — igual à Central de Atendimento (recomendado)", "O MESMO número continua funcionando no aplicativo WhatsApp Business do celular. A DENIA atende; quando alguém da equipe responde pelo celular, a mensagem aparece aqui e a DENIA pausa naquela conversa. Os contatos e o histórico recente vêm junto.", pronto ? () => conectarPeloFacebook(emb, true) : naoPronto, "Conectar por coexistência", true),
+        opcao("🆕 Número novo só para a DENIA", "Um número que não está no aplicativo do celular. Depois de conectado, ele funciona só pela DENIA.", pronto ? () => conectarPeloFacebook(emb, false) : naoPronto, "Conectar um número novo", false)));
     if (emb.disponivel && !pode("ADMIN")) caixa.appendChild(h("p", { class: "nota", text: "Somente administradores da empresa conectam o número." }));
     if (!emb.disponivel && !emb.pode_ativar) caixa.appendChild(h("p", { class: "nota", text: "A conexão pelo Facebook está sendo ativada pela equipe da DENIA. Enquanto isso, se o número já está em coexistência por outro sistema (como o Botpress), use a conexão manual abaixo." }));
     if (!emb.disponivel && emb.pode_ativar) {
       const id = h("input", { class: "entrada", inputmode: "numeric", placeholder: "Ex.: 1234567890123456" });
       const falta = (emb.falta || []).filter(x => x !== "config");
-      caixa.appendChild(h("div", { class: "cartao vidro", style: "margin-top:12px" },
-        h("strong", { text: "Ativar a conexão pelo Facebook (só você, uma vez, vale para todas as empresas)" }),
+      caixa.appendChild(ativar = h("div", { class: "cartao vidro", style: "margin-top:12px" },
+        h("strong", { text: "⚠️ Falta ativar a conexão pelo Facebook (só você, uma vez, vale para todas as empresas)" }),
         falta.length ? h("p", { class: "nota", text: `Falta no servidor: ${falta.join(" e ")} (os dados do app da Meta, os mesmos do Instagram e Facebook). Coloque nas variáveis da Hostinger e implante de novo.` }) : null,
         h("ol", { class: "lista-simples", style: "margin:8px 0" },
-          h("li", { text: "Abra developers.facebook.com → Meus apps → o app da DENIA." }),
-          h("li", { text: "No menu: Login do Facebook para empresas → Configurações → Criar configuração." }),
-          h("li", { text: "Escolha o modelo \"Cadastro incorporado do WhatsApp\" (WhatsApp Embedded Signup), marque as permissões whatsapp_business_management e whatsapp_business_messaging e salve." }),
-          h("li", { text: "Copie o \"ID da configuração\" e cole aqui." })),
+          h("li", { text: "Abra developers.facebook.com → Meus apps → o mesmo app usado no Instagram e Facebook da DENIA." }),
+          h("li", { text: "Confira se o produto WhatsApp está no app (menu Adicionar produto → WhatsApp → Configurar). Se já estiver, pule." }),
+          h("li", { text: "No menu do app: Login do Facebook para empresas → Configurações → Criar configuração. Nome: DENIA WhatsApp." }),
+          h("li", { text: "Em tipo de login escolha \"Cadastro incorporado do WhatsApp\" (WhatsApp Embedded Signup). Marque as permissões whatsapp_business_management, whatsapp_business_messaging e business_management e conclua." }),
+          h("li", { text: "Copie o número que aparece como \"ID da configuração\" (Configuration ID), cole aqui e clique em Ativar." })),
         h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, id, botao("Ativar", async (_e, b) => {
           b.disabled = true;
           try { await zap("embedded/ativar", { metodo: "POST", corpo: { config_id: id.value.trim() } }); aviso("Conexão pelo Facebook ativada. Agora é só escolher coexistência.", "ok"); navegar(); }
