@@ -1,5 +1,8 @@
 # Changelog — DENIA Engine
 
+## Plataforma 3.139.0 (motor 34.71.0)
+- Os botões "Conectar por coexistência" e "Conectar um número novo" aparecem sempre. Sem a ativação, em vez de não fazer nada, explicam o que falta e levam a administradora geral ao quadro "Falta ativar a conexão pelo Facebook" (destacado), com o passo a passo da Meta for Developers.
+
 ## Plataforma 3.138.0 (motor 34.71.0)
 - Corrigido: clicar em "Conectar por coexistência" não fazia nada. A janela flutuante do Facebook (SDK) dependia de o site estar liberado no "Login com o SDK do JavaScript" do app da Meta e podia ser bloqueada como pop-up sem aviso. Agora a página vai até a Meta e volta sozinha, pelo mesmo endereço já liberado na conexão do Instagram/Facebook (/api/meta/retorno). Na volta, a DENIA descobre a conta e o número liberados, assina o webhook, traz contatos e histórico (coexistência) e mostra "WhatsApp conectado".
 
