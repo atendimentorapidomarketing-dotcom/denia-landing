@@ -85,6 +85,14 @@ async function hmacHex(segredo, texto) {
   return [...new Uint8Array(await crypto.subtle.sign("HMAC", k, e.encode(texto)))].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 function iguais(a, b) { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0; }
+// ID da configuração do Cadastro incorporado do WhatsApp: a variável do servidor vale primeiro; senão, o que a
+// administradora geral colou no painel.
+async function configCadastroWa(env) {
+  const doServidor = String(env.META_WA_CONFIG_ID || "").trim();
+  if (doServidor) return doServidor;
+  const r = await env.DB.prepare("SELECT valor FROM plt_meta WHERE chave='meta_wa_config_id'").first().catch(() => null);
+  return String(r?.valor || "").trim();
+}
 // Modo de atendimento que o plano permite: IA completa > botões + IA > só botões.
 function modoPermitido(modo, rec) {
   if (modo === "IA") return rec.includes("ia_completa") ? "IA" : rec.includes("chatbot_ia") ? "MISTO" : "BOTOES";
@@ -1249,8 +1257,21 @@ export async function rotasZap(request, env, k, orgId, papel, resto) {
   // Cadastro incorporado da Meta: a pessoa entra com o Facebook e escolhe o número. Com coexistência, o mesmo
   // número continua funcionando no aplicativo WhatsApp Business do celular.
   if (r === "embedded" && metodo === "GET") {
-    const ok = Boolean(String(env.META_APP_ID || "").trim() && String(env.META_APP_SECRET || "").trim() && String(env.META_WA_CONFIG_ID || "").trim());
-    return json({ disponivel: ok, app_id: ok ? String(env.META_APP_ID).trim() : null, config_id: ok ? String(env.META_WA_CONFIG_ID).trim() : null, versao: GRAPH.split("/").pop() });
+    const app = String(env.META_APP_ID || "").trim(), segredo = String(env.META_APP_SECRET || "").trim(), cfgId = await configCadastroWa(env);
+    const ok = Boolean(app && segredo && cfgId);
+    const falta = [!app ? "META_APP_ID" : "", !segredo ? "META_APP_SECRET" : "", !cfgId ? "config" : ""].filter(Boolean);
+    return json({ disponivel: ok, app_id: ok ? app : null, config_id: ok ? cfgId : null, versao: GRAPH.split("/").pop(), falta, pode_ativar: Boolean(k.sessao?.usuario?.super_admin) });
+  }
+  // Administradora geral: liga a conexão pelo Facebook (coexistência) colando o ID da configuração do Cadastro
+  // incorporado do WhatsApp (app da Meta → Login do Facebook para empresas → Configurações). É um ID, não um segredo.
+  if (r === "embedded/ativar" && metodo === "POST") {
+    if (!k.sessao?.usuario?.super_admin) return json({ erro: "Só a administradora geral da DENIA ativa a conexão pelo Facebook." }, 403);
+    const { corpo, erro } = await ler(); if (erro) return erro;
+    const id = digitos(corpo.config_id);
+    if (corpo.config_id !== "" && !/^\d{8,25}$/.test(id)) return json({ erro: "Cole o ID da configuração (só números, como aparece no app da Meta)." }, 400);
+    await env.DB.prepare("INSERT OR REPLACE INTO plt_meta(chave,valor) VALUES('meta_wa_config_id',?)").bind(id).run();
+    await auditar(env, request, sessao, orgId, "INTEGRACAO", id ? "Conexão do WhatsApp pelo Facebook (coexistência) ativada" : "Conexão do WhatsApp pelo Facebook desativada");
+    return json({ ok: true, ativa: Boolean(id) });
   }
   if (r === "embedded" && metodo === "POST") {
     const negado = precisa("ADMIN"); if (negado) return negado;

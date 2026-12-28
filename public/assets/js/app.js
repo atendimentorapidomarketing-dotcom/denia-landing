@@ -4966,6 +4966,40 @@ Botão só com texto = resposta.` })),
     carregar();
     return caixa;
   }
+  // Como conectar o número: por coexistência (igual à Central: o número continua no app WhatsApp Business do celular)
+  // ou um número novo só para a DENIA. Os dois pelo login do Facebook da empresa (Cadastro incorporado da Meta).
+  function cartaoConectarNumero(emb, c) {
+    const opcao = (titulo, texto, acao, rotulo, principal) => h("div", { class: "cartao vidro", style: "display:grid;gap:8px;align-content:start" + (principal ? ";border:2px solid var(--primaria,#4f8cff)" : "") },
+      h("strong", { style: "font-size:17px", text: titulo }), h("span", { style: "color:var(--texto-2);font-size:14px", text: texto }),
+      acao ? h("div", { class: "acoes" }, botao(rotulo, acao, principal ? "btn-primario" : "btn-secundario")) : null);
+    const pronto = emb.disponivel && pode("ADMIN");
+    const caixa = h("section", { class: "cartao vidro destaque-ia" },
+      h("h3", { style: "margin:0 0 4px", text: c.conectada ? "Trocar ou reconectar o número" : "Como conectar o número" }),
+      h("p", { class: "sub", style: "margin:0 0 12px", text: "Entre com o Facebook da empresa e escolha o número. Leva uns 5 minutos." }),
+      h("div", { class: "grade grade-2" },
+        opcao("📱 Coexistência — igual à Central de Atendimento (recomendado)", "O MESMO número continua funcionando no aplicativo WhatsApp Business do celular. A DENIA atende; quando alguém da equipe responde pelo celular, a mensagem aparece aqui e a DENIA pausa naquela conversa. Os contatos e o histórico recente vêm junto.", pronto ? () => conectarPeloFacebook(emb, true) : null, "Conectar por coexistência", true),
+        opcao("🆕 Número novo só para a DENIA", "Um número que não está no aplicativo do celular. Depois de conectado, ele funciona só pela DENIA.", pronto ? () => conectarPeloFacebook(emb, false) : null, "Conectar um número novo", false)));
+    if (emb.disponivel && !pode("ADMIN")) caixa.appendChild(h("p", { class: "nota", text: "Somente administradores da empresa conectam o número." }));
+    if (!emb.disponivel && !emb.pode_ativar) caixa.appendChild(h("p", { class: "nota", text: "A conexão pelo Facebook está sendo ativada pela equipe da DENIA. Enquanto isso, se o número já está em coexistência por outro sistema (como o Botpress), use a conexão manual abaixo." }));
+    if (!emb.disponivel && emb.pode_ativar) {
+      const id = h("input", { class: "entrada", inputmode: "numeric", placeholder: "Ex.: 1234567890123456" });
+      const falta = (emb.falta || []).filter(x => x !== "config");
+      caixa.appendChild(h("div", { class: "cartao vidro", style: "margin-top:12px" },
+        h("strong", { text: "Ativar a conexão pelo Facebook (só você, uma vez, vale para todas as empresas)" }),
+        falta.length ? h("p", { class: "nota", text: `Falta no servidor: ${falta.join(" e ")} (os dados do app da Meta, os mesmos do Instagram e Facebook). Coloque nas variáveis da Hostinger e implante de novo.` }) : null,
+        h("ol", { class: "lista-simples", style: "margin:8px 0" },
+          h("li", { text: "Abra developers.facebook.com → Meus apps → o app da DENIA." }),
+          h("li", { text: "No menu: Login do Facebook para empresas → Configurações → Criar configuração." }),
+          h("li", { text: "Escolha o modelo \"Cadastro incorporado do WhatsApp\" (WhatsApp Embedded Signup), marque as permissões whatsapp_business_management e whatsapp_business_messaging e salve." }),
+          h("li", { text: "Copie o \"ID da configuração\" e cole aqui." })),
+        h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, id, botao("Ativar", async (_e, b) => {
+          b.disabled = true;
+          try { await zap("embedded/ativar", { metodo: "POST", corpo: { config_id: id.value.trim() } }); aviso("Conexão pelo Facebook ativada. Agora é só escolher coexistência.", "ok"); navegar(); }
+          catch (e) { aviso(e.message, "erro"); b.disabled = false; }
+        }, "btn-primario"))));
+    }
+    return caixa;
+  }
   async function abaZapConexao(area, vivo) {
     const [c, tg, emb, cfgModo] = await Promise.all([zap("conta"), zap("telegram").catch(() => ({})), zap("embedded").catch(() => ({})), zap("config").catch(() => ({}))]);
     if (!vivo()) return;
@@ -4980,10 +5014,7 @@ Botão só com texto = resposta.` })),
       h("section", { class: "cartao vidro", style: "margin-bottom:14px" }, h("h3", { style: "margin:0 0 4px", text: "Como esta empresa vai atender no WhatsApp?" }),
         h("p", { class: "sub", style: "margin:0 0 12px", text: "Escolha IA ou chatbot. Vale assim que o número estiver conectado e pode ser trocado quando quiser." }),
         escolhaAtendimento(cfgModo.modo || "BOTOES")),
-      h("section", { class: "cartao vidro destaque-ia" }, h("h3", { style: "margin:0", text: "Conectar com o Facebook — o jeito mais fácil" }),
-        h("p", { class: "sub", style: "margin:0", text: "Entre com o Facebook da empresa e escolha o número. Com a coexistência, o MESMO número continua no aplicativo WhatsApp Business do celular: a DENIA atende, e quando você responde pelo celular a mensagem aparece aqui e o robô pausa naquela conversa. O histórico recente e os contatos vêm junto." }),
-        emb.disponivel && pode("ADMIN") ? h("div", { class: "acoes" }, botao("Conectar o número que já uso no WhatsApp Business (coexistência)", () => conectarPeloFacebook(emb, true), "btn-primario"), botao("Conectar um número novo", () => conectarPeloFacebook(emb, false), "btn-secundario"))
-          : h("p", { class: "nota", text: emb.disponivel ? "Somente administradores conectam o número." : "Em ativação: o administrador geral precisa criar no Worker da plataforma o secret META_WA_CONFIG_ID (a configuração de Cadastro incorporado do WhatsApp no app da Meta). Enquanto isso, use a conexão manual abaixo." })),
+      cartaoConectarNumero(emb, c),
       h("section", { class: "grade grade-2" },
         h("section", { class: "cartao vidro" }, h("h3", { style: "margin-top:0", text: "1. Número do WhatsApp — conexão manual (avançado)" }),
           c.assinatura_falhou_ms ? h("p", { class: "fx-empresa", style: "border-color:rgba(239,68,68,.6);background:rgba(239,68,68,.1)" }, "⚠️ ", h("strong", { text: "A Meta mandou mensagens que a DENIA não conseguiu conferir" }), ` (${quandoFrase(c.assinatura_falhou_ms)}). Por segurança elas foram ignoradas. Cole abaixo a Chave secreta do app que esse número usa (se veio do Botpress, é o Client Secret da integração do WhatsApp) e salve.`) : null,
