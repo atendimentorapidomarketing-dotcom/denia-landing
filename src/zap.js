@@ -1353,7 +1353,7 @@ export async function rotasZap(request, env, k, orgId, papel, resto) {
     if (!["gpt-5-mini", "gpt-5-nano", "gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1"].includes(cfg.modelo_conversa)) cfg.modelo_conversa = "gpt-5-mini";
     const ativo = typeof corpo.ativo === "boolean" ? (corpo.ativo ? 1 : 0) : c ? c.ativo : 1;
     await env.DB.prepare("INSERT INTO plt_zap_contas(org_id,config,modo,ativo,atualizado_ms) VALUES(?,?,?,?,?) ON CONFLICT(org_id) DO UPDATE SET config=excluded.config, modo=excluded.modo, ativo=excluded.ativo, atualizado_ms=excluded.atualizado_ms").bind(orgId, JSON.stringify(cfg), modo, ativo, agora).run();
-    await auditar(env, request, sessao, orgId, "CHATBOT", `Mensagens e modo do chatbot (${modo === "MISTO" ? "botões + IA" : "só botões"}${ativo ? "" : ", desligado"})`);
+    await auditar(env, request, sessao, orgId, "CHATBOT", `Mensagens e modo do atendimento (${modo === "IA" ? "IA de atendimento" : modo === "MISTO" ? "botões + IA" : "só botões"}${ativo ? "" : ", desligado"})`);
     return json({ ok: true, config: cfg, modo, ativo: Boolean(ativo) });
   }
   if (r === "itens" && metodo === "GET") {

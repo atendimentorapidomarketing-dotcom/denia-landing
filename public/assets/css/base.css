@@ -232,3 +232,9 @@ html.i18n-carregando body { visibility: hidden; }
 /* Tema claro: seletor de idioma */
 :root[data-tema="claro"] .idioma-botao, :root[data-tema="claro"] .seletor-idioma { background-color: #ffffff; border-color: var(--borda-forte); color: var(--texto); }
 :root[data-tema="claro"] .idioma-lista { box-shadow: 0 20px 50px -20px rgba(15, 23, 42, 0.35); }
+
+/* Escolha do tipo de atendimento no WhatsApp (IA ou chatbot) */
+.escolha-atendimento { display: grid; gap: 8px; text-align: left; cursor: pointer; font: inherit; color: inherit; border: 2px solid transparent; transition: border-color .15s, transform .15s; }
+.escolha-atendimento:hover { transform: translateY(-1px); }
+.escolha-atendimento.escolhida { border-color: var(--primaria, #4f8cff); box-shadow: 0 0 0 3px rgba(79, 140, 255, .18); }
+.escolha-atendimento:disabled { opacity: .6; cursor: wait; }

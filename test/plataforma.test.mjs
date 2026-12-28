@@ -5718,3 +5718,20 @@ test("Administradora geral: visão de todas as empresas; trocar o e-mail do admi
   // Conta comum não vê a visão geral.
   assert.equal((await p.req("/api/admin/visao-geral", { quem: "admin" })).status, 401);
 });
+
+test("Empresa nova escolhe IA ou chatbot antes de conectar o número, e a escolha continua depois da conexão", async () => {
+  const p = await criarPlataforma();
+  await p.entrar("admin", ADMIN, SENHA_ADMIN);
+  const nova = (await p.req("/api/admin/organizacoes", { metodo: "POST", quem: "admin", corpo: { nome: "Loja Nova", segmento: "Varejo" } })).dados.id;
+  const z = (c, op) => p.req(`/api/orgs/${nova}/zap/${c}`, { quem: "admin", ...(op || {}) });
+  assert.equal((await z("config")).dados.modo, "BOTOES", "sem escolha: chatbot com botões");
+  const r = await z("config", { metodo: "POST", corpo: { modo: "IA" } });
+  assert.equal(r.status, 200, JSON.stringify(r.dados));
+  assert.equal(r.dados.modo, "IA");
+  const c = await z("conta", { metodo: "POST", corpo: { phone_number_id: "333333333333", token: TOKEN_META } });
+  assert.equal(c.status, 200, JSON.stringify(c.dados));
+  assert.equal((await z("config")).dados.modo, "IA", "conectar o número não volta para o chatbot");
+  const aud = JSON.stringify((await p.req(`/api/orgs/${nova}/auditoria`, { quem: "admin" })).dados);
+  assert.match(aud, /modo do atendimento \(IA de atendimento\)/);
+  assert.equal((await z("config", { metodo: "POST", corpo: { modo: "BOTOES" } })).dados.modo, "BOTOES", "dá para trocar depois");
+});
